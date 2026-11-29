@@ -70,6 +70,10 @@
   stroke: #748c80;
   stroke-width: 1.7;
 }
+/* Preserve the library's focus stroke when its layered defaults lose to app CSS. */
+.react-flow__edge:is(.selected, .selectable:focus) .react-flow__edge-path {
+  stroke: var(--xy-edge-stroke-selected, var(--xy-edge-stroke-selected-default));
+}
 .react-flow__edge.membership path {
   stroke-dasharray: 6 4;
 }
@@ -109,8 +113,6 @@
   .react-flow__minimap {
     width: 100px;
     height: 74px;
-    bottom: 4px;
-    right: 4px;
   }
   .react-flow__controls button {
     min-width: 44px;

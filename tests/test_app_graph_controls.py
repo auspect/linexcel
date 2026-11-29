@@ -948,3 +948,170 @@ def test_cards_with_the_same_links_keep_the_order_their_links_were_given(graph_a
     drawn = sorted(sources, key=lambda node: cards[node][axis])
     assert drawn == sources, {node: round(cards[node][axis]) for node in sources}
     assert not errors
+
+
+def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app):
+    page, _, _, errors, _ = graph_app
+    page.emulate_media(color_scheme="dark")
+    page.locator("#tab-graph").click()
+    canvas = page.locator("#graph-canvas")
+    minimap = canvas.locator(".react-flow__minimap")
+    playwright.expect(minimap).to_have_css("background-color", "rgb(255, 255, 255)")
+    playwright.expect(canvas.locator(".react-flow__background")).to_have_css(
+        "background-color", "rgba(0, 0, 0, 0)"
+    )
+    playwright.expect(minimap).to_have_css("bottom", "0px")
+    playwright.expect(minimap).to_have_css("right", "0px")
+    playwright.expect(canvas.locator(".react-flow__controls-zoomout")).to_have_css(
+        "display", "flex"
+    )
+
+    edge = canvas.locator(".react-flow__edge").first
+    edge.focus()
+    playwright.expect(edge.locator(".react-flow__edge-path")).to_have_css(
+        "stroke", "rgb(85, 85, 85)"
+    )
+
+    card = canvas.locator('.react-flow__node[data-id="Z first!A2"]')
+    selected = card.locator(".flow-card.is-selected")
+    card.press("Enter")
+    playwright.expect(selected).to_be_visible()
+    # Keyboard selection highlights the card without changing the reader's cell.
+    reader = page.locator("#graph-preview .graph-reader-heading h3")
+    playwright.expect(reader).to_have_text("Z first · A1")
+    card.press("Escape")
+    playwright.expect(selected).to_have_count(0)
+    assert not errors
+
+
+@pytest.mark.parametrize("color_scheme", ["light", "dark"])
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
+    graph_app, color_scheme, language
+):
+    """Positions, camera and colours measured on the bundle built with 12.12.1."""
+    page, _, _, errors, _ = graph_app
+    page.emulate_media(color_scheme=color_scheme)
+    page.locator("#ui-language").select_option(language)
+    page.locator("#tab-graph").click()
+    page.wait_for_function("()=>document.querySelector('#graph-canvas')._flow")
+    page.locator("#graph-canvas").evaluate(
+        """(e,language)=>{
+          const range=language==='en'?'Range':'Plage';
+          const formula=language==='en'?'Formula':'Formule';
+          e._flow.render(
+          [
+            {id:'Sales!J6:J45',title:'Sales!J6:J45',kindLabel:range,tone:'source'},
+            {id:'Summary!C6',title:'Summary · C6',kindLabel:formula,tone:'focus'},
+            {id:'Summary!C10',title:'Summary · C10',kindLabel:formula,tone:'usage'},
+            {id:'Summary!C7',title:'Summary · C7',kindLabel:formula,tone:'usage'},
+            {id:'Summary!C9',title:'Summary · C9',kindLabel:formula,tone:'usage'},
+          ],
+          [
+            {source:'Sales!J6:J45',target:'Summary!C6'},
+            {source:'Summary!C6',target:'Summary!C10'},
+            {source:'Summary!C6',target:'Summary!C7'},
+            {source:'Summary!C6',target:'Summary!C9'},
+          ],
+          {language});
+          e._flow.fit();
+        }""",
+        language,
+    )
+    wide = page.viewport_size["width"] > 650
+    expected_viewport = (
+        {"x": 26.217703349282317, "y": 199.92822966507177, "zoom": 0.7260765550239234}
+        if wide
+        else {"x": 50.78048780487805, "y": 72.9451219512195, "zoom": 0.3018292682926829}
+    )
+    # The camera settles on the fitted framing: wait for it instead of reading early.
+    page.wait_for_function(
+        """expected=>{
+          const e=document.querySelector('#graph-canvas');
+          if(e.querySelectorAll('.react-flow__node').length!==5)return false;
+          const v=e._flow.getViewport();
+          return ['x','y','zoom'].every(k=>Math.abs(v[k]-expected[k])<1e-4);
+        }""",
+        arg=expected_viewport,
+    )
+    result = page.locator("#graph-canvas").evaluate(
+        """e=>({
+          canvas:{width:e.clientWidth,height:e.clientHeight},
+          nodes:e._flow.getNodes().map(n=>({id:n.id,x:n.position.x,y:n.position.y})),
+          cards:[...e.querySelectorAll('.flow-card')]
+            .map(card=>getComputedStyle(card).backgroundColor),
+          minimap:getComputedStyle(e.querySelector('.react-flow__minimap')).backgroundColor,
+        })"""
+    )
+    assert result["canvas"] == (
+        {"width": 703, "height": 699} if wide else {"width": 372, "height": 271}
+    )
+    assert result["nodes"] == [
+        {"id": "Sales!J6:J45", "x": 30, "y": 154 if wide else 30},
+        {"id": "Summary!C6", "x": 332, "y": 154 if wide else 30},
+        {"id": "Summary!C10", "x": 634, "y": 30},
+        {"id": "Summary!C7", "x": 634, "y": 154 if wide else 142},
+        {"id": "Summary!C9", "x": 634, "y": 278 if wide else 254},
+    ]
+    # The page is designed for a light theme, whatever the system prefers.
+    assert result["cards"] == [
+        "rgb(227, 242, 234)",
+        "rgb(20, 91, 75)",
+        "rgb(251, 241, 221)",
+        "rgb(251, 241, 221)",
+        "rgb(251, 241, 221)",
+    ]
+    assert result["minimap"] == "rgb(255, 255, 255)"
+    assert not errors
+
+
+def test_graph_controls_keep_their_layout_and_hover_colour(graph_app):
+    """The library's stylesheet moved into a cascade layer: the page's rules now win."""
+    page, _, _, errors, _ = graph_app
+    page.locator("#tab-graph").click()
+    canvas = page.locator("#graph-canvas")
+    zoom_in = canvas.locator(".react-flow__controls-zoomin")
+    playwright.expect(zoom_in).to_have_css("display", "flex")
+    playwright.expect(zoom_in).to_have_css("color", "rgb(56, 74, 68)")
+    zoom_in.hover()
+    playwright.expect(zoom_in).to_have_css("color", "rgb(20, 36, 31)")
+    if page.viewport_size["width"] <= 650:
+        # In a row on a phone: a divider to the right, none below.
+        playwright.expect(zoom_in).to_have_css("border-bottom-width", "0px")
+        playwright.expect(zoom_in).to_have_css("border-right-width", "1px")
+        playwright.expect(zoom_in).to_have_css(
+            "border-right-color", "rgb(238, 238, 238)"
+        )
+    else:
+        playwright.expect(zoom_in).to_have_css("border-bottom-width", "1px")
+        playwright.expect(zoom_in).to_have_css("border-right-width", "0px")
+    assert not errors
+
+
+def test_a_click_on_the_empty_canvas_clears_the_selection_despite_a_wobble(graph_app):
+    page, _, _, errors, _ = graph_app
+    page.locator("#tab-graph").click()
+    canvas = page.locator("#graph-canvas")
+    card = canvas.locator('.react-flow__node[data-id="Z first!A2"]')
+    selected = card.locator(".flow-card.is-selected")
+    card.press("Enter")
+    playwright.expect(selected).to_be_visible()
+    # A point of the canvas where nothing but its background is drawn.
+    point = canvas.evaluate(
+        """e=>{
+          const box=e.getBoundingClientRect();
+          for(let y=box.top+8;y<box.bottom-8;y+=12)
+            for(let x=box.left+8;x<box.right-8;x+=12)
+              if(document.elementFromPoint(x,y)?.classList.contains('react-flow__pane')
+                &&document.elementFromPoint(x+1,y+1)?.classList.contains('react-flow__pane'))
+                return [x,y];
+          return null;
+        }"""
+    )
+    assert point, "no free point on the canvas"
+    page.mouse.move(*point)
+    page.mouse.down()
+    page.mouse.move(point[0] + 1, point[1])
+    page.mouse.up()
+    playwright.expect(selected).to_have_count(0)
+    assert not errors

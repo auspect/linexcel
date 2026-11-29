@@ -883,6 +883,7 @@ pre {
   box-shadow: var(--shadow-hud);
 }
 .react-flow__controls-button {
+  display: flex;
   min-height: 0;
   width: 32px;
   height: 32px;
@@ -895,6 +896,18 @@ pre {
 }
 .react-flow__controls-button:last-child {
   border-bottom: 0;
+}
+.react-flow__controls.horizontal .react-flow__controls-button {
+  border-bottom: 0;
+  border-right: 1px solid var(--xy-controls-button-border-color-default);
+}
+.react-flow__controls.horizontal .react-flow__controls-button:last-child {
+  border-right: 0;
+}
+/* The library's own hover rule, restated: its stylesheet now sits in a cascade
+   layer, where the colour set above would win over it. */
+.react-flow__controls-button:hover {
+  color: inherit;
 }
 .react-flow__controls-button:active:not(:disabled) {
   transform: none;

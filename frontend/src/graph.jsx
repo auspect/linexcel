@@ -12,7 +12,6 @@ import {
   Handle,
   Position,
   MarkerType,
-  applyNodeChanges,
   Panel,
   BaseEdge,
 } from "@xyflow/react";
@@ -349,10 +348,13 @@ export function mount(element, options) {
           element._flow = api;
         }}
         onNodesChange={(changes) => {
+          const movedOrSelected =
+            changes.getByType("position").length > 0 ||
+            changes.getByType("select").length > 0;
           current = {
             ...current,
-            fit: changes.some(c=>c.type==='position'||c.type==='select')?false:current.fit,
-            nodes: applyNodeChanges(changes, current.nodes),
+            fit: movedOrSelected ? false : current.fit,
+            nodes: changes.applyTo(current.nodes),
           };
           setModel(current);
         }}
@@ -362,6 +364,9 @@ export function mount(element, options) {
         onMove={(_, viewport) => options.onMove?.(viewport)}
         onMoveStart={(event) => {if(event)current.fit=false;}}
         nodesConnectable={false}
+        // React Flow 13 follows the system colour mode unless told otherwise;
+        // the page is designed for a light theme only.
+        forceColorMode="light"
         deleteKeyCode={null}
         minZoom={0.001}
         maxZoom={3}
