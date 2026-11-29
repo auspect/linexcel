@@ -61,6 +61,21 @@ OPERATIONS = {
 AI_OPERATIONS = {"document", "describe_capture"}
 MAX_RESULT_BYTES = 16 * 1024 * 1024
 MAX_PREVIEW_STEPS = 200
+WORKBOOK_EXTENSIONS = {"xlsx", "xlsm", "xlam", "xla"}
+# Separators, drive colons and control characters; the one-character class
+# is scanned once, never backtracked.
+_FILENAME_FORBIDDEN = re.compile(r"[/\\:\x00-\x1f]")
+# Windows opens a device, not a file, for these names, whatever follows the
+# first dot and with or without spaces before it.
+_WINDOWS_DEVICE_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
+    *(f"{port}{digit}" for port in ("COM", "LPT") for digit in "123456789¹²³"),
+}
 
 
 def _write(path: Path, value: Any) -> None:
@@ -71,6 +86,20 @@ def _write(path: Path, value: Any) -> None:
 
 def _read(path: Path) -> Any:
     return json.loads(path.read_text("utf-8"))
+
+
+def inside(base: Path, name: str) -> Path:
+    """`base` joined with `name`, refused unless the result stays below `base`.
+
+    A path built from a value of the request goes through here. Identifiers
+    are already matched against a fixed pattern where they enter; this states
+    the same promise on the path itself, for every caller at once.
+    """
+    root = os.path.normpath(base)
+    target = os.path.normpath(os.path.join(root, name))
+    if not target.startswith(os.path.join(root, "")):
+        raise ValueError("Path leaves its directory")
+    return Path(target)
 
 
 @dataclass(frozen=True)
@@ -445,7 +474,10 @@ class TaskStore:
     def project_path(self, owner: str, project_id: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{32}", project_id):
             raise APIError(404, "Classeur introuvable")
-        path = self.root / owner / "projects" / project_id
+        try:
+            path = inside(self.root / owner / "projects", project_id)
+        except ValueError:
+            raise APIError(404, "Classeur introuvable") from None
         if (owner, project_id) in self.unreadable_projects:
             raise APIError(
                 409, "Métadonnées illisibles ; fichiers conservés pour récupération"
@@ -528,18 +560,19 @@ class TaskStore:
 
     @staticmethod
     def _filename(name: Any) -> str:
+        text = name if isinstance(name, str) else ""
+        stem, _, extension = text.rpartition(".")
         if (
-            not isinstance(name, str)
-            or len(name) > 180
-            or not re.fullmatch(
-                r"[^/\\:\x00-\x1f]+\.(?:xlsx|xlsm|xlam|xla)", name, re.I
-            )
-            or name.startswith(".")
-            or name.rstrip(". ") != name
-            or re.match(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\.", name, re.I)
+            len(text) > 180
+            or not stem
+            or extension.lower() not in WORKBOOK_EXTENSIONS
+            or _FILENAME_FORBIDDEN.search(text)
+            or text.startswith(".")
+            or text.rstrip(". ") != text
+            or text.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES
         ):
             raise APIError(400, "Nom de fichier .xlsx/.xlsm/.xlam/.xla invalide")
-        return name
+        return text
 
     @staticmethod
     def _file(value: Any) -> tuple[str, bytes]:
@@ -584,7 +617,7 @@ class TaskStore:
             (path / "references").mkdir(parents=True)
             (path / "workbook.xlsx").write_bytes(workbook[1])
             for name, data in files[1:]:
-                (path / "references" / name).write_bytes(data)
+                inside(path / "references", name).write_bytes(data)
             revision = self._revision(path)
             project = {
                 "id": project_id,
@@ -845,7 +878,9 @@ class TaskStore:
         task.update(result=None, resultAvailable=True)
 
     def public(self, task: dict, *, include_result: bool = True) -> dict:
-        public = {k: v for k, v in task.items() if k != "owner"}
+        # The cache key is derived from the provider credential: it is for the
+        # server's own lookup and is not handed to a client.
+        public = {k: v for k, v in task.items() if k not in {"owner", "aiCacheKey"}}
         if not include_result:
             public["result"] = None
         elif public.get("resultAvailable") and public.get("result") is None:
@@ -869,7 +904,7 @@ class TaskStore:
         if task["operation"] == "ask":
             raise APIError(404, "Utilisez la trace de question autorisée")
         path = self.project_path(owner, task["projectId"])
-        result = path / "tasks" / task_id / "result-data.json"
+        result = inside(path / "tasks", task_id) / "result-data.json"
         if not task.get("resultAvailable") or not result.is_file():
             raise APIError(404, "Résultat indisponible")
         return result
@@ -885,7 +920,7 @@ class TaskStore:
             ):
                 raise APIError(404, "Rapport indisponible")
             path = self.project_path(owner, task["projectId"])
-            artifact = path / "tasks" / task_id / "investigation.html"
+            artifact = inside(path / "tasks", task_id) / "investigation.html"
             if not artifact.is_file():
                 raise APIError(404, "Rapport indisponible")
             return artifact
@@ -1142,6 +1177,9 @@ class TaskStore:
                                 self.config.ai_chat_template_thinking
                             ),
                         },
+                        # Results are not shared between credentials. This
+                        # digest only ever enters the cache key, which stays
+                        # on the server: see `public` and the backup.
                         "credentialDigest": hashlib.sha256(
                             (self.config.ai_api_key or "").encode()
                         ).hexdigest(),
@@ -1255,7 +1293,7 @@ class TaskStore:
             ):
                 raise APIError(404, "Capture introuvable")
             filename = f"{index}.thumb.png" if thumbnail else f"{index}.png"
-            path = project / "captures" / task_id / filename
+            path = inside(inside(project / "captures", task_id), filename)
             path.resolve().relative_to(project.resolve())
             if not path.is_file():
                 raise APIError(404, "Capture introuvable")
@@ -2413,8 +2451,18 @@ def serve(args) -> int:
     )
     try:
         try:
+            # A plain function, so that code scanning sees this entry point as
+            # the place where remote data comes in: it does not follow an
+            # object with `__call__` handed to `make_server`.
+            def application(environ, start_response):
+                return app(environ, start_response)
+
             server = make_server(
-                "127.0.0.1", args.port, app, server_class=Server, handler_class=Handler
+                "127.0.0.1",
+                args.port,
+                application,
+                server_class=Server,
+                handler_class=Handler,
             )
         except OSError as exc:
             if exc.errno == errno.EADDRINUSE:

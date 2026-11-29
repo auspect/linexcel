@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The web application no longer hands out the cache key of an AI result. The
+  key is derived from the provider's API key; it was part of every task the
+  API returned and of every backup. It now stays on the server: responses and
+  backups leave it out, and a key found in a restored archive is dropped.
+  Cached AI results keep working, also after a restart. A result restored
+  from a backup stays in the history but is no longer reused as a cache.
+- Every path the web application builds from a value of a request (project,
+  task, reference file, capture) goes through one function that refuses a
+  path leaving its directory. The identifiers were already checked where they
+  enter; no traversal was found.
+- An uploaded workbook or reference named after a Windows device (`NUL .xlsx`,
+  `CONIN$.xlsx`, `LPT¹.xlsx`) is refused. The file name check no longer uses a
+  regular expression that could backtrack.
+- `linexcel serve` hands a plain function to its HTTP server, so code scanning
+  follows requests from the real entry point instead of from a test.
+
 ## [1.21.0] — 2026-11-22
 
 ### Added

@@ -535,6 +535,165 @@ def test_invalid_inputs_are_rejected_before_task_submission(app):
     assert app.store.tasks == {}
 
 
+@pytest.mark.parametrize(
+    "name,valid",
+    [
+        ("book.xlsx", True),
+        ("BOOK.XLSM", True),
+        ("a.b.c.xla", True),
+        ("add in.xlam", True),
+        ("book.xls", False),
+        ("book.xlsx.exe", False),
+        (".xlsx", False),
+        ("x" * 177 + ".xla", False),
+        ("x" * 176 + ".xla", True),
+        ("." * 170 + "x.xlsx", False),
+        ("sub/book.xlsx", False),
+        ("sub\\book.xlsx", False),
+        ("C:book.xlsx", False),
+        ("book\n.xlsx", False),
+        ("book.xlsx ", False),
+        ("CON.xlsx", False),
+        ("con.2026.xlsx", False),
+        ("NUL .xlsx", False),
+        ("LPT¹.xlsx", False),
+        ("CONIN$.xlsx", False),
+        ("CONSOLE.xlsx", True),
+        ("book.xlſx", False),
+        ("", False),
+        (None, False),
+        (["book.xlsx"], False),
+    ],
+)
+def test_workbook_filenames_are_checked_without_a_backtracking_pattern(name, valid):
+    if valid:
+        assert TaskStore._filename(name) == name
+    else:
+        with pytest.raises(APIError) as error:
+            TaskStore._filename(name)
+        assert error.value.status == 400
+
+
+def test_the_ai_cache_key_stays_on_the_server_and_still_serves_after_a_restart(
+    tmp_path, monkeypatch
+):
+    """A cache key is derived from the provider credential: nobody is handed one."""
+    import hashlib
+    import zipfile
+    from dataclasses import replace
+
+    from linexcel.web_backup import backup, restore
+
+    def documented(*args):
+        return {"result": {"markdown": "Documented."}}
+
+    app = create_app(
+        tmp_path,
+        resolve_user=lambda env: env.get("user"),
+        ai_enabled=True,
+        ai_api_key="first-credential",
+    )
+    store, config = app.store, app.store.config
+    # The directory of the person the requests below come from.
+    owner = hashlib.sha256(b"alice").hexdigest()
+    try:
+        created = store.create(owner, {"workbook": workbook()})
+        wait(store, created["task"]["id"])
+        project = created["project"]["id"]
+        monkeypatch.setattr(store, "_worker", documented)
+        first = store.submit(owner, project, "document", None, {})
+        assert wait(store, first["id"])["status"] == "succeeded"
+        # The cache works, and results are not shared between credentials.
+        assert store.submit(owner, project, "document", None, {})["id"] == first["id"]
+        store.config = replace(config, ai_api_key="second-credential")
+        second = store.submit(owner, project, "document", None, {})
+        assert wait(store, second["id"])["status"] == "succeeded"
+        assert second["id"] != first["id"]
+
+        # No answer to a client carries a key.
+        assert "aiCacheKey" not in first and "aiCacheKey" not in second
+        for path in (
+            f"/api/tasks/{first['id']}",
+            f"/api/projects/{project}",
+            f"/api/projects/{project}/export",
+        ):
+            code, body, _ = request(app, "GET", path)
+            assert code == 200, path
+            assert first["id"].encode() in body, path
+            assert b"aiCacheKey" not in body, path
+
+        # Neither does a backup, and a key written into an archive is dropped.
+        archive = backup(store, owner, project)
+        try:
+            with zipfile.ZipFile(archive) as zf:
+                assert b"aiCacheKey" not in zf.read("manifest.json")
+                members = {i.filename: zf.read(i) for i in zf.infolist()}
+            manifest = json.loads(members.pop("manifest.json"))
+            documents = [t for t in manifest["tasks"] if t["operation"] == "document"]
+            assert len(documents) == 2
+            for task in documents:
+                task["aiCacheKey"] = "planted"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("manifest.json", json.dumps(manifest))
+                for name, data in members.items():
+                    zf.writestr(name, data)
+            restored = restore(store, "bob", archive)
+            wait(store, restored["task"]["id"])
+        finally:
+            archive.unlink(missing_ok=True)
+        restored_path = store.project_path("bob", restored["project"]["id"])
+        manifests = list(restored_path.glob("tasks/*/task.json"))
+        assert len(manifests) >= 2
+        assert not any(b"planted" in path.read_bytes() for path in manifests)
+    finally:
+        app.close()
+
+    # The key is kept where the server looks it up: after a restart the same
+    # request with the same credential is still answered from the cache.
+    reopened = TaskStore(replace(config, ai_api_key="second-credential"))
+    try:
+        monkeypatch.setattr(reopened, "_worker", documented)
+        again = reopened.submit(owner, project, "document", None, {})
+        assert again["id"] == second["id"]
+    finally:
+        reopened.close()
+
+
+def test_inside_refuses_every_way_out_of_its_directory(tmp_path):
+    from linexcel.web import inside
+
+    base = tmp_path / "projects"
+    assert inside(base, "a" * 32) == base / ("a" * 32)
+    assert inside(base, "book.xlsx") == base / "book.xlsx"
+    for escape in (
+        "..",
+        ".",
+        "",
+        "../elsewhere",
+        "x/../../elsewhere",
+        "../projects-evil/x",
+        str(tmp_path / "elsewhere"),
+    ):
+        with pytest.raises(ValueError):
+            inside(base, escape)
+
+
+def test_project_and_capture_paths_stay_inside_the_owner_directory(app):
+    created = app.store.create("owner", {"workbook": workbook()})
+    project = created["project"]["id"]
+    wait(app.store, created["task"]["id"])
+    projects = app.store.root / "owner" / "projects"
+    assert app.store.project_path("owner", project) == projects / project
+    for identifier in ("..", "../" + project, project + "/..", project.upper(), ""):
+        with pytest.raises(APIError) as error:
+            app.store.project_path("owner", identifier)
+        assert error.value.status == 404
+    for hostile in ("../" + project, project + "/..", "..", ""):
+        with pytest.raises(APIError) as error:
+            app.store.capture_path("owner", project, hostile, 0)
+        assert error.value.status == 404
+
+
 def test_timeout_preserves_previous_graph_and_diagnostic(app, monkeypatch):
     imported = app.store.create("owner", {"workbook": workbook()})
     project = imported["project"]["id"]
