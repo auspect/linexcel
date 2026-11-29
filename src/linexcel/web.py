@@ -74,7 +74,7 @@ _WINDOWS_DEVICE_NAMES = {
     "NUL",
     "CONIN$",
     "CONOUT$",
-    *(f"{port}{digit}" for port in ("COM", "LPT") for digit in "123456789¹²³"),
+    *(f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"),
 }
 
 
@@ -93,12 +93,13 @@ def inside(base: Path, name: str) -> Path:
 
     A path built from a value of the request goes through here. Identifiers
     are already matched against a fixed pattern where they enter; this states
-    the same promise on the path itself, for every caller at once.
+    the same promise on the path itself, for every caller at once. What is
+    refused does not exist for the person asking: the answer is a 404.
     """
     root = os.path.normpath(base)
     target = os.path.normpath(os.path.join(root, name))
     if not target.startswith(os.path.join(root, "")):
-        raise ValueError("Path leaves its directory")
+        raise APIError(404, "Ressource introuvable")
     return Path(target)
 
 
@@ -474,10 +475,7 @@ class TaskStore:
     def project_path(self, owner: str, project_id: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{32}", project_id):
             raise APIError(404, "Classeur introuvable")
-        try:
-            path = inside(self.root / owner / "projects", project_id)
-        except ValueError:
-            raise APIError(404, "Classeur introuvable") from None
+        path = inside(self.root / owner / "projects", project_id)
         if (owner, project_id) in self.unreadable_projects:
             raise APIError(
                 409, "Métadonnées illisibles ; fichiers conservés pour récupération"

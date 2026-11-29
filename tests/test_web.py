@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from openpyxl import Workbook
@@ -557,6 +558,8 @@ def test_invalid_inputs_are_rejected_before_task_submission(app):
         ("con.2026.xlsx", False),
         ("NUL .xlsx", False),
         ("LPT¹.xlsx", False),
+        ("COM0.xlsx", False),
+        ("COM10.xlsx", True),
         ("CONIN$.xlsx", False),
         ("CONSOLE.xlsx", True),
         ("book.xlſx", False),
@@ -662,20 +665,25 @@ def test_the_ai_cache_key_stays_on_the_server_and_still_serves_after_a_restart(
 def test_inside_refuses_every_way_out_of_its_directory(tmp_path):
     from linexcel.web import inside
 
-    base = tmp_path / "projects"
-    assert inside(base, "a" * 32) == base / ("a" * 32)
-    assert inside(base, "book.xlsx") == base / "book.xlsx"
-    for escape in (
-        "..",
-        ".",
-        "",
-        "../elsewhere",
-        "x/../../elsewhere",
-        "../projects-evil/x",
-        str(tmp_path / "elsewhere"),
-    ):
-        with pytest.raises(ValueError):
-            inside(base, escape)
+    bases = [tmp_path / "projects"]
+    if os.name == "nt":
+        # The store works under an extended-length root on Windows.
+        bases.append(Path("\\\\?\\" + str(tmp_path / "projects")))
+    for base in bases:
+        assert inside(base, "a" * 32) == base / ("a" * 32)
+        assert inside(base, "book.xlsx") == base / "book.xlsx"
+        for escape in (
+            "..",
+            ".",
+            "",
+            "../elsewhere",
+            "x/../../elsewhere",
+            "../projects-evil/x",
+            str(tmp_path / "elsewhere"),
+        ):
+            with pytest.raises(APIError) as error:
+                inside(base, escape)
+            assert error.value.status == 404, escape
 
 
 def test_project_and_capture_paths_stay_inside_the_owner_directory(app):
@@ -692,6 +700,50 @@ def test_project_and_capture_paths_stay_inside_the_owner_directory(app):
         with pytest.raises(APIError) as error:
             app.store.capture_path("owner", project, hostile, 0)
         assert error.value.status == 404
+
+
+def test_a_task_record_with_a_hostile_id_cannot_point_outside_its_project(
+    app, tmp_path_factory
+):
+    """The second line: the first one, the check of the identifier, is skipped here.
+
+    No request can create such a record. If one existed all the same, the
+    files it names outside the project must stay out of reach.
+    """
+    store = app.store
+    created = store.create("owner", {"workbook": workbook()})
+    project = created["project"]["id"]
+    wait(store, created["task"]["id"])
+    # A directory outside the data directory, holding the three file names
+    # the store serves. An absolute path replaces what it is joined to.
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "result-data.json").write_text("{}", "utf-8")
+    (outside / "investigation.html").write_text("<p>outside</p>", "utf-8")
+    (outside / "0.png").write_bytes(b"outside")
+    hostile = str(outside)
+    record = {
+        "id": hostile,
+        "owner": "owner",
+        "projectId": project,
+        "status": "succeeded",
+        "resultAvailable": True,
+        "result": {"screenshots": [{}]},
+    }
+    with store.lock:
+        store.tasks[hostile] = record
+    try:
+        for operation, read in (
+            ("evaluate", lambda: store.task_export("owner", hostile)),
+            ("export_html", lambda: store.task_artifact("owner", hostile)),
+            ("capture", lambda: store.capture_path("owner", project, hostile, 0)),
+        ):
+            record["operation"] = operation
+            with pytest.raises(APIError) as error:
+                read()
+            assert error.value.status == 404, operation
+    finally:
+        with store.lock:
+            del store.tasks[hostile]
 
 
 def test_timeout_preserves_previous_graph_and_diagnostic(app, monkeypatch):
