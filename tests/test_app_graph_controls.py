@@ -408,15 +408,18 @@ def rest_camera(page):
     """Wait until the camera of the graph has stopped moving.
 
     The view is framed one animation frame after the cards are drawn; a zoom
-    made before that framing is undone by it.
+    made before that framing is undone by it. At rest means five frames in a
+    row without a move.
     """
     page.wait_for_function(
         """()=>{
           const view=JSON.stringify(
             document.querySelector('#graph-canvas')._flow?.getViewport());
-          const rested=view!==undefined&&window.__restingView===view;
+          window.__restingFrames=
+            view!==undefined&&window.__restingView===view
+              ?(window.__restingFrames||0)+1:0;
           window.__restingView=view;
-          return rested;
+          return window.__restingFrames>=5;
         }"""
     )
 
@@ -425,8 +428,7 @@ def test_small_neighborhood_uses_its_own_zoom_hint(graph_app):
     page, _, _, errors, _ = graph_app
     page.locator("#ui-language").select_option("en")
     page.locator("#tab-graph").click()
-    page.wait_for_function("""() => document.querySelector('#graph-canvas')._flow
-      ?.getViewport().zoom !== 1""")
+    page.locator("#graph-canvas .react-flow__node").first.wait_for()
     rest_camera(page)
     page.locator("#graph-canvas").evaluate(
         "e => e._flow.setViewport({x:0,y:0,zoom:.4})"
@@ -1068,6 +1070,10 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     # Activating a card with the keyboard follows the same path as a click.
     reader = page.locator("#graph-preview .graph-reader-heading h3")
     playwright.expect(reader).to_have_text("Z first · A2")
+    # Opening a card draws its neighbourhood again around it, selected. Escape
+    # pressed before that drawing would be undone by it.
+    playwright.expect(card.locator(".flow-card.focus")).to_be_visible()
+    rest_camera(page)
     card.press("Escape")
     playwright.expect(selected).to_have_count(0)
     canvas.locator('.react-flow__node[data-id="Z first!A1"]').press("Space")
