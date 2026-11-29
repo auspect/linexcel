@@ -122,6 +122,7 @@ def backup(store, owner: str, project_id: str) -> Path:
         for task in tasks:
             task.pop("owner", None)
             task.pop("projectId", None)
+            task.pop("aiCacheKey", None)
             for name in (
                 "result-data.json",
                 "result-preview.json",
@@ -386,6 +387,8 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                 restored_tasks = []
                 for original in tasks:
                     task = dict(original)
+                    # A cache key belongs to the server that computed it.
+                    task.pop("aiCacheKey", None)
                     old_id, new_id = task["id"], task_ids[task["id"]]
                     task.update(
                         id=new_id,

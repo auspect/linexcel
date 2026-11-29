@@ -615,6 +615,32 @@ def test_ai_cache_tracks_language_config_and_exact_recent_calculation(
         assert CONFIG["baseUrl"] not in path.read_text("utf-8")
 
 
+def test_ai_cache_separates_credentials(store, monkeypatch):
+    from dataclasses import replace
+
+    created = store.create("alice", {"workbook": workbook()})
+    wait(store, created["task"]["id"])
+    project = created["project"]["id"]
+    original = store._worker
+
+    def fake(task, root, event):
+        if task["operation"] == "document":
+            return {"result": {"markdown": "Fake", "sources": {}, "language": "fr"}}
+        return original(task, root, event)
+
+    monkeypatch.setattr(store, "_worker", fake)
+    first = store.submit("alice", project, "document", "Sheet!B1", {})
+    assert wait(store, first["id"])["status"] == "succeeded"
+    original_config = store.config
+    store.config = replace(original_config, ai_api_key="another-credential")
+    other = store.submit("alice", project, "document", "Sheet!B1", {})
+    wait(store, other["id"])
+    assert other["id"] != first["id"]
+    store.config = original_config
+    again = store.submit("alice", project, "document", "Sheet!B1", {})
+    assert again["id"] == first["id"]
+
+
 @pytest.mark.parametrize(
     "options",
     [
