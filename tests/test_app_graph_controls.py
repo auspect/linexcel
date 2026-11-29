@@ -384,6 +384,97 @@ def test_pan_keeps_text_nodes_and_translation_ignores_flow_owned_mutations(graph
     assert not errors
 
 
+def test_neighborhood_list_reaches_the_same_indirect_cards_and_links(graph_app):
+    page, _, _, errors, _ = graph_app
+    page.locator("#ui-language").select_option("en")
+    page.locator("#tab-graph").click()
+    open_graph_depth(page)
+    page.locator("#graph-depth-plus").click(click_count=2)
+    page.wait_for_function("""() => document.querySelector('#graph-canvas')._flow
+      ?.getNodes().some(node => node.id === 'Z first!A4')""")
+    relationships = page.locator("#graph-list")
+    page.keyboard.press("Escape")
+    relationships.locator(":scope > summary").click()
+    playwright.expect(
+        relationships.locator('[data-graph-node="Z first!A4"]')
+    ).to_be_visible()
+    playwright.expect(
+        relationships.locator("li").filter(has_text="Z first · A3 → Z first · A4")
+    ).to_have_count(1)
+    assert not errors
+
+
+def rest_camera(page):
+    """Wait until the camera of the graph has stopped moving.
+
+    The view is framed one animation frame after the cards are drawn; a zoom
+    made before that framing is undone by it. At rest means five frames in a
+    row without a move.
+    """
+    page.wait_for_function(
+        """()=>{
+          const view=JSON.stringify(
+            document.querySelector('#graph-canvas')._flow?.getViewport());
+          window.__restingFrames=
+            view!==undefined&&window.__restingView===view
+              ?(window.__restingFrames||0)+1:0;
+          window.__restingView=view;
+          return window.__restingFrames>=5;
+        }"""
+    )
+
+
+def test_small_neighborhood_uses_its_own_zoom_hint(graph_app):
+    page, _, _, errors, _ = graph_app
+    page.locator("#ui-language").select_option("en")
+    page.locator("#tab-graph").click()
+    page.locator("#graph-canvas .react-flow__node").first.wait_for()
+    rest_camera(page)
+    page.locator("#graph-canvas").evaluate(
+        "e => e._flow.setViewport({x:0,y:0,zoom:.4})"
+    )
+    playwright.expect(page.locator("#graph-readability")).to_have_text(
+        "Zoom in to read cards or use the relationship list below."
+    )
+    assert not errors
+
+
+def test_phone_graph_options_stack_the_workbook_sheet_label(graph_app):
+    page, _, _, errors, _ = graph_app
+    if page.viewport_size["width"] != 390:
+        pytest.skip("the options stack on a phone only")
+    page.locator("#ui-language").select_option("en")
+    page.locator("#tab-graph").click()
+    open_graph_options(page)
+    label = page.locator("label[for='graph-sheet']").bounding_box()
+    select = page.locator("#graph-sheet").bounding_box()
+    assert label and select
+    assert label["y"] + label["height"] + 3 <= select["y"]
+    assert select["height"] >= 44
+    assert not errors
+
+
+def test_the_two_arrows_of_a_circular_pair_run_on_separate_paths(graph_app):
+    page, _, _, errors, _ = graph_app
+    page.locator("#tab-graph").click()
+    page.wait_for_function("() => document.querySelector('#graph-canvas')._flow")
+    canvas = page.locator("#graph-canvas")
+    canvas.evaluate("""e => {
+      const nodes = ['A','B'].map(id => ({id, title:id}));
+      const edges = [{source:'A',target:'B'},{source:'B',target:'A'}];
+      e._flow.render(nodes,edges);
+    }""")
+    paths = canvas.locator(".react-flow__edge-path")
+    playwright.expect(paths).to_have_count(2)
+    assert paths.evaluate_all("""paths => {
+      const midpoint = path => path.getPointAtLength(path.getTotalLength() / 2);
+      const [a,b] = paths.map(midpoint);
+      return Math.hypot(a.x-b.x,a.y-b.y) >= 20
+        && paths.every(path => path.hasAttribute('marker-end'));
+    }""")
+    assert not errors
+
+
 def test_search_escapes_canvas_clip_and_uniform_bus_labels_are_hidden(graph_app):
     page, _, _, errors, _ = graph_app
     page.locator("#tab-graph").click()
@@ -976,11 +1067,17 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     selected = card.locator(".flow-card.is-selected")
     card.press("Enter")
     playwright.expect(selected).to_be_visible()
-    # Keyboard selection highlights the card without changing the reader's cell.
+    # Activating a card with the keyboard follows the same path as a click.
     reader = page.locator("#graph-preview .graph-reader-heading h3")
-    playwright.expect(reader).to_have_text("Z first · A1")
+    playwright.expect(reader).to_have_text("Z first · A2")
+    # Opening a card draws its neighbourhood again around it, selected. Escape
+    # pressed before that drawing would be undone by it.
+    playwright.expect(card.locator(".flow-card.focus")).to_be_visible()
+    rest_camera(page)
     card.press("Escape")
     playwright.expect(selected).to_have_count(0)
+    canvas.locator('.react-flow__node[data-id="Z first!A1"]').press("Space")
+    playwright.expect(reader).to_have_text("Z first · A1")
     assert not errors
 
 
@@ -1114,4 +1211,41 @@ def test_a_click_on_the_empty_canvas_clears_the_selection_despite_a_wobble(graph
     page.mouse.move(point[0] + 1, point[1])
     page.mouse.up()
     playwright.expect(selected).to_have_count(0)
+    assert not errors
+
+
+def test_a_count_is_drawn_clear_of_other_counts_and_of_other_links(graph_app):
+    page, _, _, errors, _ = graph_app
+    page.locator("#tab-graph").click()
+    page.wait_for_function("document.querySelector('#graph-canvas')._flow")
+    canvas = page.locator("#graph-canvas")
+    canvas.evaluate("""el=>el._flow.render(
+        [{id:'a'},{id:'b'},{id:'c'}],
+        [{source:'a',target:'b',id:'one',label:'11'},
+         {source:'c',target:'b',id:'other',label:'1'}]
+    )""")
+    labels = canvas.locator(".react-flow__edge-text")
+    playwright.expect(labels).to_have_count(2)
+    assert labels.evaluate_all("""([a,b])=>{
+      a=a.getBoundingClientRect(); b=b.getBoundingClientRect();
+      return a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top;
+    }""")
+    canvas.evaluate("""el=>el._flow.render(
+        [{id:'a'},{id:'b'},{id:'c'}],
+        [{source:'a',target:'b',id:'weighted',label:'11'},
+         {source:'c',target:'b',id:'unlabelled'}]
+    )""")
+    playwright.expect(labels).to_have_count(1)
+    assert canvas.evaluate("""el=>{
+      const box = el.querySelector('.react-flow__edge-text').getBoundingClientRect();
+      const path = el.querySelector('path[id="unlabelled"]');
+      const transform = path.getScreenCTM();
+      const length = path.getTotalLength();
+      for (let i=0; i<=100; i++){
+        const p=path.getPointAtLength(length*i/100).matrixTransform(transform);
+        if (p.x>box.left && p.x<box.right && p.y>box.top && p.y<box.bottom)
+          return false;
+      }
+      return true;
+    }""")
     assert not errors

@@ -369,6 +369,10 @@ def test_done_refuses_an_invalid_limit_and_closing_puts_the_last_valid_value_bac
         )
         playwright.expect(page.locator("#limit-memory-gb-error")).to_be_visible()
         playwright.expect(seconds).to_be_focused()
+        for selector in ("#limits-summary", "#settings-limits-state"):
+            playwright.expect(page.locator(selector)).to_have_text(
+                "25 min · 90 s · 4,5 Go"
+            )
 
         # Escape closes and puts each invalid field back to its last valid value.
         page.keyboard.press("Escape")
@@ -384,7 +388,8 @@ def test_done_refuses_an_invalid_limit_and_closing_puts_the_last_valid_value_bac
         page.locator("#settings-close").click()
         playwright.expect(dialog).to_be_hidden()
         playwright.expect(line).to_contain_text("Limites : 25 min · 90 s · 4,5 Go")
-        assert page.locator("#limit-long-minutes").input_value() == "25"
+        # The dialog is hidden before its close event has put the value back.
+        playwright.expect(page.locator("#limit-long-minutes")).to_have_value("25")
 
         _start_capture(page)
         _wait_for(page, lambda: len(server.submitted) == 1)
@@ -654,6 +659,23 @@ def test_english_sidebar_and_settings_show_no_french(browser, viewport):
         assert (
             "Server ceiling: 9 GB (option --memory-mb 9216)" in texts["settings-limits"]
         )
+        assert server.errors == []
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("viewport", [DESKTOP, PHONE])
+def test_sidebar_upload_limit_uses_the_french_unit(browser, viewport):
+    page, server = _open(browser, viewport=viewport, lang="fr")
+    try:
+        open_workspace_menu(page)
+        retention = page.locator("#retention")
+        playwright.expect(retention).to_be_visible()
+        mb = server.config["limits"]["uploadMb"]
+        playwright.expect(retention).to_contain_text(f"{mb} Mio")
+        playwright.expect(
+            retention.locator(".keep-together", has_text=f"{mb} Mio")
+        ).to_have_css("white-space", "nowrap")
         assert server.errors == []
     finally:
         page.close()

@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-11-29T16:25:38.941154+00:00",
+  "capturedAt": "2026-11-29T19:18:01.893954+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -15,9 +15,9 @@
     "scale": 2
   },
   "sources": {
-    "src/linexcel/assets/app.html": "a31a8e24256c440171540c9490d98a113d4824e7c8346dd221c8a423e217397e",
-    "src/linexcel/assets/app-graph.js": "f1dac7b4511551608e0d3763df6e27e10f52ab6df414332346d9cd0f07f90cdf",
-    "src/linexcel/assets/app-graph.css": "23228412843471280ca71eaece7a694d561f55290484cf2d1e76e84071500ecd",
+    "src/linexcel/assets/app.html": "9b24dfd337200c3cf8b55f6a17a14a10c0a32d6543b7187e7b77bd64957d53d0",
+    "src/linexcel/assets/app-graph.js": "0638991acc542f2bcb2bd410e2dc28c4818e922d7f92c0738b75276b28b53080",
+    "src/linexcel/assets/app-graph.css": "017a7f5340b9ba7eab3d0ee7742e99ede57fd7787d64d743e997984df79cd344",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "scripts/capture_app.py": "e4e55bbca65eefc3598d1cefefe5b859fc8c46c44b63e79ca11a161c7975a22d"
   },
@@ -39,7 +39,7 @@
     },
     "app_graph_documented.png": {
       "caption": "Wide graph reader with deterministic dependency values; AI documentation skipped",
-      "sha256": "c070aee67d46158c80fdf886db28bcfbdf6cc1444f3d654955fab32b0f88350d",
+      "sha256": "ff9571dc5cd93737ed4d5257f7c3e710a1680bd01dd1abb578d012e82fe8d66d",
       "pixels": [
         2880,
         1800
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "cf5b1dd173431737933f0ddf25e63c7886194621c0606f8d2882067ebe255e41",
+      "sha256": "4670fb650a4fe6e83cb9c038f4828ab1a38c2f806dcd625ca6bf15cfbd78ad1e",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "951d7cf5858e458bb2042d652746de6e",
+    "taskId": "84f4943b808948a8b92253032f659d16",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0

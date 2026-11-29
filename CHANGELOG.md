@@ -16,6 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing, and after an arrow key a screen reader hears the position the card
   reached, not the one it left.
 
+### Fixed
+
+- Keep active limits visible while editing invalid settings, explain formulas
+  whose dependencies could not be analyzed before recalculation starts, and
+  show the partial-import notice on the Graph tab on phones.
+- Match the accessible neighborhood list to the graph's cards and links.
+  Use neighborhood-specific zoom guidance, accept unquoted sheet names in
+  cell searches, show readable cell addresses and clear the sheet picker for
+  workbook-level names.
+- Separate the arrows of circular dependencies in the workbook graph, and
+  move a relationship count along its link when another link or another
+  count would be drawn over it.
+  Give the mobile sheet picker its own row
+  and open the reader when a graph card is activated with Enter or Space.
+- Correct the Diagnostics formula count, Data labels and French typography
+  in the web application.
+
 ### Security
 
 - The web application no longer hands out the cache key of an AI result. The

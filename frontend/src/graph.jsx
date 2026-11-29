@@ -54,6 +54,13 @@ function countLabel(count, english, french, en) {
   const singular = Number(count) === 1 || (!english && Number(count) === 0);
   return `${count} ${forms[singular ? 0 : 1]}`;
 }
+function reciprocalPort({ x, y }, side, source) {
+  const outward = side === 'left' || side === 'top' ? -1 : 1;
+  const across = 12 * (source ? outward : -outward);
+  return side === 'left' || side === 'right'
+    ? { x: x + outward * 4, y: y + across }
+    : { x: x + across, y: y + outward * 4 };
+}
 function LayeredEdge({
   id,
   sourceX,
@@ -74,13 +81,14 @@ function LayeredEdge({
   ).map((p) => ({ ...p }));
   if (!data?.bundle) {
     const boundary=(x,y,side)=>({x:x+(side==='right'?-3:side==='left'?3:0),y:y+(side==='bottom'?-3:side==='top'?3:0)});
-    const start=boundary(sourceX,sourceY,sourcePosition),end=boundary(targetX,targetY,targetPosition);
+    const start=data?.reciprocal?reciprocalPort({x:sourceX,y:sourceY},sourcePosition,true):boundary(sourceX,sourceY,sourcePosition);
+    const end=data?.reciprocal?reciprocalPort({x:targetX,y:targetY},targetPosition,false):boundary(targetX,targetY,targetPosition);
     const first=points[0],last=points.at(-1);
     // Dagre's terminal intersection need not be at the handle's midpoint.
     // Join along the card border; replacing the intersection with the handle
     // made a new diagonal that could cut through an unrelated card.
-    points.unshift(start,sourcePosition==='left'||sourcePosition==='right'?{x:first.x,y:start.y}:{x:start.x,y:first.y});
-    points.push(targetPosition==='left'||targetPosition==='right'?{x:last.x,y:end.y}:{x:end.x,y:last.y},end);
+    if(!data?.reciprocal||Math.hypot(start.x-first.x,start.y-first.y)>4)points.unshift(start,sourcePosition==='left'||sourcePosition==='right'?{x:first.x,y:start.y}:{x:start.x,y:first.y});
+    if(!data?.reciprocal||Math.hypot(end.x-last.x,end.y-last.y)>4)points.push(targetPosition==='left'||targetPosition==='right'?{x:last.x,y:end.y}:{x:end.x,y:last.y},end);
   }
   const path = points.map((p, i) => `${i ? "L" : "M"}${p.x},${p.y}`).join(" "),
     center = data?.labelPoint || (data?.bundle ? {x:(points[0].x+points.at(-1).x)/2,y:(points[0].y+points.at(-1).y)/2} : points[Math.floor(points.length / 2)]);
@@ -98,6 +106,66 @@ function LayeredEdge({
   );
 }
 const edgeTypes = { layered: LayeredEdge };
+
+// The two directions of a cycle use distinct ports on the same card sides.
+function separateReciprocalEdge(edge, points, sourceSide, targetSide) {
+  const movePort = (end, next, side, source) => {
+    const port = reciprocalPort(end, side, source);
+    const across = side === 'left' || side === 'right' ? 'y' : 'x';
+    next[across] += port[across] - end[across];
+    Object.assign(end, port);
+  };
+  movePort(points[0], points[1], sourceSide, true);
+  movePort(points.at(-1), points.at(-2), targetSide, false);
+  edge.data = { ...edge.data, reciprocal: true };
+}
+
+// A count drawn on its link is moved along that link when it would sit on
+// another count or on the stroke of another link. A count that is clear stays
+// where it was.
+function placeEdgeLabels(nodes, edges) {
+  const occupied = [];
+  const cards = nodes.map(({position: {x, y}}) => ({left:x, right:x+232, top:y, bottom:y+104}));
+  const intersects = (a, b) =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const strokes = edges.flatMap(edge => {
+    const points = edge.data?.points;
+    if (edge.hidden || !points) return [];
+    return points.slice(1).map((end, index) => {
+      const start = points[index];
+      return {edge, left: Math.min(start.x, end.x)-1, right: Math.max(start.x, end.x)+1,
+        top: Math.min(start.y, end.y)-1, bottom: Math.max(start.y, end.y)+1};
+    });
+  });
+  for (const edge of edges) {
+    const {data, label, hidden} = edge;
+    if (!label || hidden || data?.bundle || !data?.points) continue;
+    const {points} = data;
+    const original = data.labelPoint || points[Math.floor(points.length / 2)];
+    const box = ({x, y}) => ({left:x-7-4*String(label).length, right:x+7+4*String(label).length, top:y-10, bottom:y+10});
+    const clear = point => {
+      const bounds = box(point);
+      return !occupied.some(other => intersects(bounds, other)) &&
+        !strokes.some(stroke => stroke.edge !== edge && intersects(bounds, stroke));
+    };
+    let point = original;
+    if (!clear(point)) {
+      const candidates = points.slice(1).flatMap((end, index) => {
+        const start = points[index];
+        return [.5, .25, .75].map(fraction => ({
+          x: start.x + (end.x-start.x)*fraction,
+          y: start.y + (end.y-start.y)*fraction,
+        }));
+      });
+      candidates.sort((a,b) =>
+        Math.hypot(a.x-original.x,a.y-original.y) - Math.hypot(b.x-original.x,b.y-original.y));
+      point = candidates.find(candidate => clear(candidate) &&
+        !cards.some(card => intersects(box(candidate), card))) || original;
+    }
+    edge.data = {...data, labelPoint: point};
+    occupied.push(box(point));
+  }
+}
 
 function Dock({ elements = [] }) {
   const ref = useRef(null);
@@ -118,6 +186,8 @@ function Dock({ elements = [] }) {
 }
 
 function layered(nodes, edges, portrait, aspect, availableWidth, availableHeight, stack = false) {
+  const links = new Set(edges.map(({ source, target }) => JSON.stringify([source, target])));
+  const reciprocal = ({ source, target }) => source !== target && links.has(JSON.stringify([target, source]));
   if (stack) {
     const positions = new Map(nodes.map((node, index) => [node.id, { x: 30, y: 30 + index * 144 }]));
     for (const [index, edge] of edges.entries()) {
@@ -127,7 +197,9 @@ function layered(nodes, edges, portrait, aspect, availableWidth, availableHeight
       edge.targetHandle = 'target-left';
       // The narrow left corridor holds the path; keep its label in the gap
       // above the lower card so the viewport never clips the relationship.
-      edge.data = { ...edge.data, labelPoint: { x: lane + 42, y: Math.max(a.y, b.y) - 20 }, points: [{ x: a.x, y: a.y + 52 }, { x: lane, y: a.y + 52 }, { x: lane, y: b.y + 52 }, { x: b.x, y: b.y + 52 }] };
+      const points = [{ x: a.x, y: a.y + 52 }, { x: lane, y: a.y + 52 }, { x: lane, y: b.y + 52 }, { x: b.x, y: b.y + 52 }];
+      if (reciprocal(edge)) separateReciprocalEdge(edge, points, 'left', 'left');
+      edge.data = { ...edge.data, labelPoint: { x: lane + 42, y: Math.max(a.y, b.y) - 20 }, points };
     }
     return nodes.map(node => ({ ...node, position: positions.get(node.id) }));
   }
@@ -251,7 +323,9 @@ function layered(nodes, edges, portrait, aspect, availableWidth, availableHeight
       // whole graph, so no link cuts through a sibling card.
       const points=portrait?[s,{x:s.x,y:s.y+18},{x:left,y:s.y+18},{x:left,y:t.y-18},{x:t.x,y:t.y-18},t]
         :[s,{x:s.x+18,y:s.y},{x:s.x+18,y:top},{x:t.x-18,y:top},{x:t.x-18,y:t.y},t];
-      edge.sourceHandle='source-'+(portrait?'bottom':'right');edge.targetHandle='target-'+(portrait?'top':'left');
+      const sourceSide=portrait?'bottom':'right',targetSide=portrait?'top':'left';
+      if(reciprocal(edge))separateReciprocalEdge(edge,points,sourceSide,targetSide);
+      edge.sourceHandle='source-'+sourceSide;edge.targetHandle='target-'+targetSide;
       edge.data={...edge.data,points};
     }
     return nodes.map(n=>({...n,position:{x:graph.node(n.id).x-116,y:graph.node(n.id).y-52}}));
@@ -276,6 +350,7 @@ function layered(nodes, edges, portrait, aspect, availableWidth, availableHeight
       else if(!direction){sourceSide=targetSide='top';s.y=a.y-52;t.y=b.y-52;const y=Math.min(s.y,t.y)-24;points=[s,{x:s.x,y},{x:t.x,y},t];}
       else points=[s,{x:s.x,y:s.y+direction*24},{x:left,y:s.y+direction*24},{x:left,y:t.y-direction*24},{x:t.x,y:t.y-direction*24},t];
     }
+    if(reciprocal(edge))separateReciprocalEdge(edge,points,sourceSide,targetSide);
     edge.sourceHandle='source-'+sourceSide;edge.targetHandle='target-'+targetSide;
     edge.data = {...edge.data,points};
   });
@@ -360,6 +435,13 @@ export function mount(element, options) {
         }}
         onNodeClick={(_, node) => {
           if (node.data.original) options.onSelect(node.data.original);
+        }}
+        onKeyDown={(event) => {
+          if (event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+          const element = event.target;
+          if (!(element instanceof HTMLElement) || !element.matches('.react-flow__node')) return;
+          event.preventDefault();
+          api.select(element.dataset.id);
         }}
         onMove={(_, viewport) => options.onMove?.(viewport)}
         onMoveStart={(event) => {if(event)current.fit=false;}}
@@ -462,6 +544,7 @@ export function mount(element, options) {
       const padding=api.fitOptions().padding;
       const placed = layered(mapped, links, element.clientWidth<550,aspect,
         element.clientWidth-96,Math.max(60,element.clientHeight-parseFloat(padding.top)-parseFloat(padding.bottom)), options.stack && element.clientWidth < 550);
+      placeEdgeLabels(placed, links);
       current = { nodes: placed, edges: links, language, fit, focus,portrait:element.clientWidth<550 };
       flushSync(() => update(current));
     },
