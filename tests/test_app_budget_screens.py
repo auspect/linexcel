@@ -198,6 +198,99 @@ def test_the_refused_result_badge_is_translated(browser, viewport):
 
 
 @pytest.mark.parametrize("viewport", VIEWPORTS)
+def test_unanalyzed_formula_is_explained_before_a_result_exists(browser, viewport):
+    page, errors = open_app(browser, viewport, "en")
+    try:
+        # The index already holds the diagnostic. Hold the operation without a result.
+        queued = {
+            "task": {
+                "id": "queued",
+                "operation": "evaluate",
+                "nodeId": "Third!A7",
+                "status": "queued",
+            }
+        }
+        for path in ("projects/p1/tasks", "tasks/queued"):
+            page.route("**/api/" + path, lambda route: route.fulfill(json=queued))
+        select(page, "Third!A7")
+        warning = "Formula not analyzed within the import's time budget"
+        playwright.expect(
+            page.locator("#node-detail .notice.error").filter(has_text=warning)
+        ).to_be_visible()
+        page.locator("#tab-graph").click()
+        playwright.expect(
+            page.locator("#graph-preview .notice.error").filter(has_text=warning)
+        ).to_be_visible()
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    "language,partial", [("en", "Partial import"), ("fr", "Import partiel")]
+)
+def test_partial_notice_is_visible_in_the_mobile_graph(browser, language, partial):
+    page, errors = open_app(browser, (390, 844), language)
+    try:
+        page.locator("#tab-graph").click()
+        notice = page.locator("#graph-partial-import")
+        playwright.expect(notice).to_be_visible()
+        playwright.expect(notice).to_contain_text(partial)
+        page.locator("#tab-sheets").click()
+        playwright.expect(notice).to_be_hidden()
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("finding", ["unquoted search", "apostrophe", "defined name"])
+def test_graph_uses_the_correct_sheet_address_or_scope(browser, finding):
+    cells = [
+        ("'Cross Refs'!B15", "Cross Refs", "B15"),
+        ("'O''Brien''s Café'!B3", "O'Brien's Café", "B3"),
+    ]
+    graph = {
+        "nodes": [
+            {"id": node_id, "sheet": sheet, "cell": cell, "kind": "input"}
+            for node_id, sheet, cell in cells
+        ]
+        + [{"id": "name:*:WorkbookRate", "name": "WorkbookRate", "kind": "name"}],
+        "edges": [],
+        "meta": {"sheets": [sheet for _, sheet, _ in cells]},
+    }
+    page, errors = open_app(browser, (1440, 900), "en", graph=graph)
+    try:
+        page.locator("#tab-graph").click()
+        picker = page.locator("#graph-sheet")
+
+        def choose(query, node_id):
+            page.locator("#graph-search").fill(query)
+            page.locator(f'#graph-results [data-related="{node_id}"]').click()
+
+        if finding == "unquoted search":
+            choose("Cross Refs!B15", cells[0][0])
+            playwright.expect(picker).to_have_value("Cross Refs")
+        else:
+            quoted, sheet, _ = cells[1]
+            choose(quoted, quoted)
+            playwright.expect(picker).to_have_value(sheet)
+            if finding == "defined name":
+                choose("WorkbookRate", "name:*:WorkbookRate")
+                playwright.expect(picker).to_have_value("")
+            else:
+                for selector in (
+                    "#graph-notice",
+                    ".graph-reader-heading .section-label",
+                ):
+                    playwright.expect(page.locator(selector)).to_contain_text(
+                        "O'Brien's Café!B3"
+                    )
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("viewport", VIEWPORTS)
 def test_a_formula_not_analyzed_is_explained_in_french(browser, viewport):
     """U2. The refusal of a formula not analyzed showed the server's English
     message in the French interface."""
@@ -321,6 +414,17 @@ def test_the_stops_name_the_budget_used(browser, language, texts):
         shown = page.locator("#import-estimate").inner_text()
         for text in texts:
             assert text in shown, (text, shown)
+        count = page.locator(".diagnostic-sheet", has_text="First")
+        playwright.expect(count).to_contain_text(
+            "1 Formula" if language == "en" else "1 Formule"
+        )
+        if language == "en":
+            assert "1 Formulas" not in count.inner_text()
+        else:
+            duration = page.locator(
+                "#import-estimate .keep-together", has_text="20 s :"
+            )
+            playwright.expect(duration).to_have_css("white-space", "nowrap")
         assert not errors
     finally:
         page.close()

@@ -838,9 +838,19 @@
   .graph-hud #graph-fullscreen {
     font-size: 0 !important;
   }
-  .graph-hud #graph-options[open] .graph-sheet-control,
   .graph-hud #graph-options[open] .graph-depth-control {
     display: flex;
+  }
+  .graph-hud #graph-options[open] .graph-sheet-control:not([hidden]) {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+  }
+  .graph-hud #graph-options[open] .graph-sheet-control label {
+    margin: 0;
+  }
+  .graph-hud #graph-options[open] .graph-sheet-control select {
+    width: 100%;
   }
   .graph-hud #graph-options[open] > summary {
     width: 100%;

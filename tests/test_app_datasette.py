@@ -338,6 +338,13 @@ def test_excel_presentation_preserves_source_details_and_datasette(
     )
     try:
         page.locator("#excel-window td[data-cell='B2']").wait_for()
+        status = page.locator("#excel-status").text_content()
+        if language == "en":
+            assert status.startswith("Displayed area: ") and " · dimensions: " in status
+        else:
+            assert (
+                status.startswith("Zone affichée : ") and " · dimensions : " in status
+            )
         assert page.locator("#data-frame").is_hidden()
         assert (
             page.locator("#excel-window td[data-cell='A1']").inner_text() == "<script>"

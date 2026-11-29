@@ -59,7 +59,8 @@ Preconditions:
   `click #import-panel > summary`, `select #import-source :: local`,
   `fill #local-path :: {stress}`, `fill #project-name :: Verify stress`,
   `click #import-button`, `expect-text #project-title :: Verify stress`,
-  `wait-tasks`, `expect-text #stats :: 0 active operation(s)`,
+  `wait-tasks`, `expect-text #stats :: 1943 nodes`, `expect-text #stats :: 1012 relationships`,
+  `expect-text #stats :: 0 active operation(s)`,
   `text stats :: #stats`, `shot stress`. The sidebar lists both workspaces.
 
 ## Gotchas
@@ -83,7 +84,9 @@ Preconditions:
 - Each import adds a workspace to the sidebar, newest first. A recipe that
   expects `Verify sales` to be open must run before one that imports another
   workbook, or reopen it with `click #projects [data-project] >> text=Verify sales`.
-- The stress fixture indexes to 1945 nodes and 1014 relationships.
+- The stress fixture indexes to 1943 nodes and 1012 relationships. The earlier
+  count of 1945 nodes and 1014 relationships included the local `LET` variables
+  `total` and `n` in `Lookups!B10` as unresolved dependencies.
 - The node counts of the application (531) and of `analyze` (20) differ on
   purpose: the application indexes cells one by one, the report groups them.
 - `File on the server` is offered only by the standalone launcher on loopback.
