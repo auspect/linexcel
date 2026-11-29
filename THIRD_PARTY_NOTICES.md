@@ -405,13 +405,13 @@ is bundled. React Flow attribution remains visible in the graph.
 | react | 19.3.1 | MIT |
 | react-dom | 19.3.1 | MIT |
 | scheduler | 0.28.0 | MIT |
-| @xyflow/react | 12.12.1 | MIT |
-| @xyflow/system | 0.0.84 | MIT |
+| @xyflow/react | 13.0.2 | MIT |
+| @xyflow/system | 1.0.0 | MIT |
 | @dagrejs/dagre | 3.1.3 | MIT |
 | @dagrejs/graphlib | 4.0.6 | MIT |
 | classcat | 5.0.5 | MIT |
-| zustand | 4.5.7 | MIT |
-| use-sync-external-store | 1.7.0 | MIT |
+| zustand | 5.1.0 | MIT |
+| react-compiler-runtime | 1.0.0 | MIT |
 | d3-drag | 3.0.1 | ISC |
 | d3-dispatch | 3.0.2 | ISC |
 | d3-selection | 3.0.1 | ISC |
@@ -422,7 +422,7 @@ is bundled. React Flow attribution remains visible in the graph.
 | d3-ease | 3.0.2 | BSD-3-Clause |
 | d3-timer | 3.0.2 | ISC |
 
-### react
+### react and react-compiler-runtime
 
 ```text
 MIT License
@@ -618,32 +618,6 @@ THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 MIT License
 
 Copyright (c) 2019 Paul Henschel
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### use-sync-external-store
-
-```text
-MIT License
-
-Copyright (c) Meta Platforms, Inc. and affiliates.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

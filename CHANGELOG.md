@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The graph of the web application runs on React Flow 13.0.2. Framing, cards,
+  links, colours and controls are where they were, on a desktop and on a phone,
+  also when the system is in dark mode. Two things differ: a click on a card
+  that moves the pointer by a pixel or two now selects it instead of doing
+  nothing, and after an arrow key a screen reader hears the position the card
+  reached, not the one it left.
+
 ### Security
 
 - The web application no longer hands out the cache key of an AI result. The
