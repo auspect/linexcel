@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.1] — 2026-11-30
+
 ### Changed
 
 - The graph of the web application runs on React Flow 13.0.2. Framing, cards,
@@ -27,8 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workbook-level names.
 - Separate the arrows of circular dependencies in the workbook graph, and
   move a relationship count along its link when another link or another
-  count would be drawn over it.
-  Give the mobile sheet picker its own row
+  count would be drawn over it. Give the mobile sheet picker its own row
   and open the reader when a graph card is activated with Enter or Space.
 - Correct the Diagnostics formula count, Data labels and French typography
   in the web application.
