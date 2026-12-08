@@ -404,6 +404,96 @@ def test_neighborhood_list_reaches_the_same_indirect_cards_and_links(graph_app):
     assert not errors
 
 
+def test_the_relationship_list_never_translates_the_workbooks_own_words(graph_app):
+    """A defined name "Modifier" holding "Entrée" read "Change" and "Input" in
+    English: the list translated the workbook's names and values like the
+    words of the interface."""
+    page, _, _, errors, _ = graph_app
+    center, cell, name = "Z first!A1", "Z first!A2", "name:*:Modifier"
+    page.route(
+        "**/api/projects/p/neighborhood?*",
+        lambda route: route.fulfill(
+            json={
+                "nodes": [
+                    {"id": center, "sheet": "Z first", "cell": "A1", "kind": "cell"},
+                    {"id": cell, "sheet": "Z first", "cell": "A2", "kind": "cell"},
+                    {"id": name, "name": "Modifier", "kind": "name", "value": "Entrée"},
+                ],
+                "edges": [
+                    {"source": cell, "target": center},
+                    {"source": name, "target": cell},
+                ],
+                "pagination": {"truncated": False},
+            }
+        ),
+    )
+    page.locator("#tab-graph").click()
+    open_graph_depth(page)
+    page.locator("#graph-depth-plus").click()
+    page.wait_for_function(
+        """id => document.querySelector('#graph-canvas')._flow
+          ?.getNodes().some(node => node.id === id)""",
+        arg=name,
+    )
+    page.keyboard.press("Escape")
+    relationships = page.locator("#graph-list")
+    relationships.locator(":scope > summary").click()
+    card = relationships.locator(f'[data-graph-node="{name}"]')
+    links = relationships.locator("li").filter(has_text="Modifier → Z first · A2")
+    for language in ("en", "fr", "en"):
+        page.locator("#ui-language").select_option(language)
+        # The list is written again in the language chosen...
+        heading = (
+            "More cards in this view"
+            if language == "en"
+            else "Autres cartes dans cette vue"
+        )
+        playwright.expect(
+            relationships.locator("h4").filter(has_text=heading)
+        ).to_have_count(1)
+        # ...with the workbook's own words as they are.
+        playwright.expect(card.locator("strong")).to_have_text("Modifier")
+        playwright.expect(card.locator("small")).to_have_text("Entrée")
+        playwright.expect(links).to_have_count(1)
+    assert not errors
+
+
+def test_arrow_keys_move_a_selected_card_and_leave_the_camera(graph_app):
+    """React Flow moves a selected card with the arrow keys and lets the event
+    go on: the page then moved the camera by as much, so the card did not seem
+    to move. A card that is not selected still pans the camera."""
+    page, _, _, errors, _ = graph_app
+    page.locator("#tab-graph").click()
+    canvas = page.locator("#graph-canvas")
+    card = canvas.locator('.react-flow__node[data-id="Z first!A2"]')
+    card.press("Enter")
+    playwright.expect(card.locator(".flow-card.is-selected.focus")).to_be_visible()
+    rest_camera(page)
+    read = """id => {const flow = document.querySelector('#graph-canvas')._flow;
+      return {viewport: flow.getViewport(), position: flow.getNode(id).position}}"""
+    before = page.evaluate(read, "Z first!A2")
+    card.press("ArrowRight")
+    page.wait_for_function(
+        """x => document.querySelector('#graph-canvas')._flow
+          .getNode('Z first!A2').position.x > x""",
+        arg=before["position"]["x"],
+    )
+    moved = page.evaluate(read, "Z first!A2")
+    assert moved["position"]["y"] == before["position"]["y"]
+    assert moved["viewport"] == before["viewport"]
+    # The arrow on a card that is not selected moves the camera, not the card.
+    other = canvas.locator('.react-flow__node[data-id="Z first!A1"]')
+    playwright.expect(other.locator(".is-selected")).to_have_count(0)
+    other.press("ArrowLeft")
+    page.wait_for_function(
+        """x => document.querySelector('#graph-canvas')._flow.getViewport().x > x""",
+        arg=moved["viewport"]["x"],
+    )
+    panned = page.evaluate(read, "Z first!A1")
+    assert panned["viewport"]["x"] == moved["viewport"]["x"] + 40
+    assert not errors
+
+
 def rest_camera(page):
     """Wait until the camera of the graph has stopped moving.
 

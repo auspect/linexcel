@@ -1271,8 +1271,10 @@ function renderNeighborhoodList(cards,edges){
  const root=$('graph'),listed=new Set([...root.querySelectorAll('[data-graph-node]')].map(button=>button.dataset.graphNode));
  const extra=cards.filter(card=>!listed.has(card.id)),names=new Map(cards.map(card=>[card.id,card.title]));
  const section=document.createElement('section'),en=uiLanguage==='en';
- section.innerHTML=(extra.length?'<h4>'+(en?'More cards in this view':'Autres cartes dans cette vue')+'</h4>'+extra.map((card,i)=>'<button class="related" data-neighborhood-card="'+i+'" '+(card.aggregate?'':'data-graph-node="'+esc(card.id)+'"')+'><strong>'+esc(card.title)+'</strong><small>'+esc(card.aggregate?card.kindLabel+' · '+card.count:card.subtitle)+'</small></button>').join(''):'')
-  +(edges.length?'<h4>'+(en?'Links in this view':'Liaisons dans cette vue')+' · '+edges.length+'</h4><ul>'+edges.map(e=>'<li>'+esc(names.get(e.source))+' → '+esc(names.get(e.target))+(e.weight>1?' · '+e.weight:'')+(e.membership?(en?' · Range membership':' · Appartenance à une plage'):'')+'</li>').join('')+'</ul>':'');
+ // Names, formulas and values are the workbook's own words: never translated. The rest is
+ // written in the language of the interface, and written again when it changes.
+ section.innerHTML=(extra.length?'<h4>'+(en?'More cards in this view':'Autres cartes dans cette vue')+'</h4>'+extra.map((card,i)=>'<button class="related" data-neighborhood-card="'+i+'" '+(card.aggregate?'':'data-graph-node="'+esc(card.id)+'"')+'><strong data-no-i18n>'+esc(card.title)+'</strong><small data-no-i18n>'+esc(card.aggregate?card.kindLabel+' · '+card.count:card.subtitle)+'</small></button>').join(''):'')
+  +(edges.length?'<h4>'+(en?'Links in this view':'Liaisons dans cette vue')+' · '+edges.length+'</h4><ul>'+edges.map(e=>'<li><span data-no-i18n>'+esc(names.get(e.source))+'</span> → <span data-no-i18n>'+esc(names.get(e.target))+'</span>'+(e.weight>1?' · '+e.weight:'')+(e.membership?(en?' · Range membership':' · Appartenance à une plage'):'')+'</li>').join('')+'</ul>':'');
  section.querySelectorAll('[data-neighborhood-card]').forEach(button=>button.onclick=()=>{const card=extra[Number(button.dataset.neighborhoodCard)];if(card.aggregate)loadStructureView(0,card.anchorId,null,true);else selectNode(card.id)});
  root.append(section);
 }
@@ -1330,7 +1332,9 @@ $('graph-depth').onchange=()=>changeGraphDepth($('graph-depth').value);$('graph-
  }catch(e){if(current?.id===projectId&&request===graphSheetRequest)$('graph-sheet-status').textContent=e.message}
 };
 for(const event of ['pointerdown','wheel'])$('graph-canvas').addEventListener(event,()=>{graphCameraTouched=true;graphFramePending=false;graphFlow?.resize()},{passive:true});
-$('graph-canvas').onkeydown=e=>{if(!graphFlow||e.target.closest('input,select,textarea,button,summary'))return;graphCameraTouched=true;graphFramePending=false;const delta={ArrowLeft:{x:40,y:0},ArrowRight:{x:-40,y:0},ArrowUp:{x:0,y:40},ArrowDown:{x:0,y:-40}}[e.key];if(delta){e.preventDefault();graphFlow.panBy(delta)}else if(['+','=','-','0'].includes(e.key)){e.preventDefault();if(e.key==='0')fitGraph();else zoomGraph(e.key==='-'?.8:1.25)}};
+// The arrow keys pan the camera, except on a selected card, which React Flow
+// moves with them without stopping the event: the camera then stays put.
+$('graph-canvas').onkeydown=e=>{if(!graphFlow||e.target.closest('input,select,textarea,button,summary'))return;const delta={ArrowLeft:{x:40,y:0},ArrowRight:{x:-40,y:0},ArrowUp:{x:0,y:40},ArrowDown:{x:0,y:-40}}[e.key];if(delta&&e.target.closest('.react-flow__node.selected.draggable,.react-flow__nodesselection'))return;graphCameraTouched=true;graphFramePending=false;if(delta){e.preventDefault();graphFlow.panBy(delta)}else if(['+','=','-','0'].includes(e.key)){e.preventDefault();if(e.key==='0')fitGraph();else zoomGraph(e.key==='-'?.8:1.25)}};
 $('graph-back').onclick=()=>{const entry=graphHistory.at(-1);if(entry)selectNode(entry.id,false,false,true)};
 $('graph-selected').onclick=async()=>{const n=graphCenter();if(n){if(selected!==n.id||nodeAccessErrors.has(nodeAccessKey(n.id)))await selectNode(n.id);switchTab('nodes');$('node-detail').scrollIntoView({block:'start'})}};
 function dismissGraphSearch(){clearTimeout(graphSearchTimer);graphSearchRequest++;const box=$('graph-results');box.hidePopover?.();box.innerHTML=''}

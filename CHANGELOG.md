@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   typing 999 over 25 minutes and pressing Escape gives back 25, not the 9 typed
   on the way. The budget line of the Diagnostics tab shows the kept values,
   also while a field is being edited, in Mio in French and MiB in English.
+- In the graph, the arrow keys move a selected card without moving the camera
+  as well; on another card or on the canvas they still move the camera. The
+  relationship list beside the graph keeps the workbook's names, formulas and
+  values as they are written: in English, a defined name called "Modifier" no
+  longer reads "Change".
 
 ## [1.22.0] — 2026-12-08
 
