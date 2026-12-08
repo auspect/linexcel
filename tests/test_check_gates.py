@@ -1,5 +1,6 @@
 """CI and the commit hook run the same gates, through scripts/check.py only."""
 
+import ast
 import fnmatch
 import importlib.util
 import re
@@ -152,31 +153,44 @@ def test_every_browser_test_runs_in_the_browser_job():
         "viewer-browser"
     ]["steps"]
     selected = [arg for step in steps for arg in browser_arguments(step.get("run", ""))]
-    # Playwright needed, a page opened, or a browser launched; a test that only
-    # stands in for Playwright does none of these.
+    # Playwright needed, a page opened, a browser launched, or the browser
+    # fixture of another browser test borrowed; a test that only stands in for
+    # Playwright does none of these.
     drives = re.compile(
         r"importorskip\(\s*[\"']playwright|\.new_page\(|sync_playwright\(\)"
+        r"|^browser = \w+\.browser$|^from test_\w+ import [^\n]*\bbrowser\b",
+        re.MULTILINE,
     )
-    browser_files = sorted(
-        path.relative_to(ROOT).as_posix()
+    sources = {
+        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
         for path in (ROOT / "tests").glob("test_*.py")
-        if drives.search(path.read_text(encoding="utf-8"))
+    }
+    browser_files = sorted(
+        name for name, text in sources.items() if drives.search(text)
     )
-    missing = [
-        name
-        for name in browser_files
-        if not any(fnmatch.fnmatch(name, arg.split("::")[0]) for arg in selected)
-    ]
+    whole = [arg for arg in selected if "::" not in arg]
+    missing = []
+    for name in browser_files:
+        if any(fnmatch.fnmatch(name, arg) for arg in whole):
+            continue
+        # Chosen test by test: every test of the file that drives a browser.
+        chosen = {arg.split("::")[1] for arg in selected if arg.split("::")[0] == name}
+        tree = ast.parse(sources[name])
+        missing += [
+            f"{name}::{node.name}"
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name.startswith("test_")
+            and drives.search(ast.get_source_segment(sources[name], node) or "")
+            and node.name not in chosen
+        ] or ([] if chosen else [name])
     assert not missing, (
         f"{missing} drive a browser, but the viewer-browser job of ci.yml does not"
         " run them: add them to its pytest command and to the one of AGENTS.md"
     )
     # The job leaves out the ai marker: a whole file under it would not run.
-    marked = [
-        name
-        for name in browser_files
-        if "pytestmark = pytest.mark.ai" in (ROOT / name).read_text(encoding="utf-8")
-    ]
+    ai = re.compile(r"^pytestmark\s*=.*\bmark\.ai\b", re.MULTILINE)
+    marked = [name for name in browser_files if ai.search(sources[name])]
     assert not marked, f"{marked} are marked ai: the viewer-browser job skips them"
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     command = next(

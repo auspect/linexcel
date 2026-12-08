@@ -641,12 +641,12 @@ def test_project_intent_cancels_old_selection_before_project_response(app):
     )
     page.route("**/api/projects/next", lambda route: project_pending.append(route))
     page.locator("#node-list [data-node='Second!A2']").click()
-    page.wait_for_timeout(100)
+    # The neighbourhood is asked for before the other workspace is opened.
+    wait_until(page, lambda: old_pending)
     open_workspace_menu(page)
     page.locator("[data-project='next']").click()
     posted_at_intent = len([p for path, p in requests if path.endswith("/tasks")])
-    page.wait_for_timeout(100)
-    assert old_pending and project_pending
+    wait_until(page, lambda: project_pending)
     fulfill(
         old_pending.pop(),
         {
@@ -774,14 +774,16 @@ def test_explicit_group_navigation_cancels_staged_node_selection(app, stage):
     page.route(f"**/api/projects/p/{stage}?*", delay_first)
     page.locator("#graph-search").fill("First!A1")
     page.locator('#graph-results [data-related="First!A1"]').click()
-    page.wait_for_timeout(100)
-    assert pending
+    wait_until(page, lambda: pending)
     playwright.expect(heading).to_contain_text("First")
     page.locator("#graph-list").evaluate("e=>e.open=true")
     page.locator("[data-structure-node='0']").click()
-    page.wait_for_timeout(100)
-    assert any(
-        path.endswith("/graph-view") and p.get("view") == ["1"] for path, p in requests
+    wait_until(
+        page,
+        lambda: any(
+            path.endswith("/graph-view") and p.get("view") == ["1"]
+            for path, p in requests
+        ),
     )
     response = {
         "nodes": [

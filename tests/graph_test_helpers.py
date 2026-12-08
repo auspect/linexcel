@@ -67,17 +67,38 @@ def close_graph_options(page):
     assert not options.evaluate("element => element.open")
 
 
+def rest_camera(page):
+    """Wait until the camera of the graph has stopped moving.
+
+    The view is framed one animation frame after the cards are drawn; a zoom
+    made before that framing is undone by it. At rest means five frames in a
+    row without a move.
+    """
+    page.wait_for_function(
+        """()=>{
+          const view=JSON.stringify(
+            document.querySelector('#graph-canvas')._flow?.getViewport());
+          window.__restingFrames=
+            view!==undefined&&window.__restingView===view
+              ?(window.__restingFrames||0)+1:0;
+          window.__restingView=view;
+          return window.__restingFrames>=5;
+        }"""
+    )
+
+
 def tap_graph_node(page, node_id):
-    """Click the rendered HTML card, falling back to its accessible relation."""
+    """Click the rendered HTML card, falling back to its accessible relation,
+    then to Enter, which a card answers as it answers a click."""
     canvas = page.locator("#graph-canvas")
     canvas.scroll_into_view_if_needed()
     # Titles can be user-facing sheet labels; data-id is the stable identity.
     card = page.locator(".react-flow__node").locator(
         f'xpath=./self::*[@data-id="{node_id}"]'
     )
-    page.evaluate(
-        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
-    )
+    # A card is measured where the camera has framed it, not on the way:
+    # under the toolbar, a card the next frame moves would take no click.
+    rest_camera(page)
     box = card.bounding_box()
     if box:
         point = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
@@ -96,8 +117,7 @@ def tap_graph_node(page, node_id):
             details.locator(":scope > summary").click()
         relation.click()
         return
-    card.click()
-    return
+    card.press("Enter")
 
 
 def open_neighborhood(page):

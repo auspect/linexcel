@@ -10,6 +10,7 @@ from graph_test_helpers import (
     open_graph_depth,
     open_graph_options,
     open_workspace_menu,
+    rest_camera,
     wait_until,
 )
 
@@ -510,26 +511,6 @@ def rest_drawing(page):
             &&cards.every(card=>getComputedStyle(card).visibility!=='hidden')
             &&e.querySelectorAll('.react-flow__edge-path').length
               ===flow.getEdges().filter(edge=>!edge.hidden).length;
-        }"""
-    )
-
-
-def rest_camera(page):
-    """Wait until the camera of the graph has stopped moving.
-
-    The view is framed one animation frame after the cards are drawn; a zoom
-    made before that framing is undone by it. At rest means five frames in a
-    row without a move.
-    """
-    page.wait_for_function(
-        """()=>{
-          const view=JSON.stringify(
-            document.querySelector('#graph-canvas')._flow?.getViewport());
-          window.__restingFrames=
-            view!==undefined&&window.__restingView===view
-              ?(window.__restingFrames||0)+1:0;
-          window.__restingView=view;
-          return window.__restingFrames>=5;
         }"""
     )
 

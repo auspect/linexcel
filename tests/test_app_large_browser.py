@@ -7,7 +7,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from graph_test_helpers import open_graph_depth, open_graph_options, open_workspace_menu
+from graph_test_helpers import (
+    open_graph_depth,
+    open_graph_options,
+    open_workspace_menu,
+    rest_camera,
+    wait_until,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
@@ -664,12 +670,15 @@ def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
         ).to_contain_text("205")
         assert operations[-1]["operation"] == "evaluate"
         assert operations[-1]["force"] is False
+        # The view set below is the one the recalculation must keep: set it
+        # once the reader's growth has framed the cards again, not before.
+        rest_camera(page)
         page.evaluate("""()=>{window.savedGraph=document.querySelector('#graph-canvas')._flow;
           window.savedGraph.setViewport({zoom:.8,x:123,y:234});}""")
         count = len(operations)
         page.locator("#graph-recalculate").click()
-        page.wait_for_timeout(100)
-        assert len(operations) == count + 1 and operations[-1]["force"] is True
+        wait_until(page, lambda: len(operations) == count + 1)
+        assert operations[-1]["force"] is True
         assert operations[-1]["budget"]["seconds"] == 120
         assert page.evaluate(
             "document.querySelector('#graph-canvas')._flow===window.savedGraph"
@@ -960,9 +969,10 @@ def test_selection_survives_delayed_workbook_overview_after_import(
         while not build_state["polled_done"] and time.monotonic() < deadline:
             page.wait_for_timeout(100)
         assert build_state["polled_done"]
-        page.wait_for_timeout(300)
-        assert page.locator("#graph-preview").is_visible()
-        assert page.locator("#graph-calculation-steps .step-card").first.is_visible()
+        playwright.expect(page.locator("#graph-preview")).to_be_visible()
+        playwright.expect(
+            page.locator("#graph-calculation-steps .step-card").first
+        ).to_be_visible()
         playwright.expect(page.locator("#graph-preview")).to_contain_text(
             "Selected cell · Summary!C10"
         )
@@ -988,8 +998,7 @@ def test_selection_survives_delayed_workbook_overview_after_import(
         build_state["hold_post"] = False
         held_route, held_body = held_posts.pop(0)
         held_route.fulfill(json=held_body)
-        page.wait_for_timeout(300)
-        assert page.locator("#graph-preview").is_visible()
+        playwright.expect(page.locator("#graph-preview")).to_be_visible()
         playwright.expect(page.locator("#graph-preview")).to_contain_text(
             "Selected cell · Sales!J10"
         )
