@@ -3559,7 +3559,68 @@ def get_node(index_path: Path, node_id: str) -> dict | None:
         return store.node(node_id)
 
 
-def _filters(sheet=None, query=None, kind=None):
+#: An address as it is being typed: nothing yet, ``$``, ``B``, ``$B$``,
+#: ``B15``, ``B15:``, ``$B$15:$C$2``. A row alone is not one.
+_TYPED_ADDRESS = re.compile(
+    r"\$?(?:[A-Za-z]{1,3}\$?\d*)?(?::\$?(?:[A-Za-z]{1,3}\$?\d*)?)?"
+)
+
+
+def _search_reference(query: str, sheets) -> str | None:
+    """The node id, or start of one, that a search names; None if it names none.
+
+    A person types a reference the way they read it: without the quotes its
+    sheet needs, with the ``$`` of a formula, in lower case, or only its
+    beginning. The sheet must be one of ``sheets``, compared without case.
+    ``app.html`` reads a query the same way (``referenceQuery``).
+
+    >>> sheets = ["Cross Refs", "O'Brien's Café", "Data"]
+    >>> _search_reference("Cross Refs!B15", sheets)
+    "'Cross Refs'!B15"
+    >>> _search_reference("cross refs!$b$15", sheets)
+    "'Cross Refs'!B15"
+    >>> _search_reference("Cross Refs!B", sheets)
+    "'Cross Refs'!B"
+    >>> _search_reference("Cross Refs!", sheets)
+    "'Cross Refs'!"
+    >>> _search_reference("O'Brien's Café!B3", sheets)
+    "'O''Brien''s Café'!B3"
+    >>> _search_reference("'O''Brien''s Café'!$B$3", sheets)
+    "'O''Brien''s Café'!B3"
+    >>> _search_reference("'Data'!a1:$B$2", sheets)
+    'Data!A1:B2'
+    >>> [_search_reference(q, sheets) for q in ("Data!12", "Dat!A1", "=Data!A1*2")]
+    [None, None, None]
+    """
+    from linexcel.refs import quote_sheet
+
+    name, bang, address = query.rpartition("!")
+    if not bang or not name or not _TYPED_ADDRESS.fullmatch(address):
+        return None
+    # A sheet name never starts or ends with an apostrophe: these quote it.
+    if len(name) > 1 and name[0] == name[-1] == "'":
+        name = name[1:-1].replace("''", "'")
+    folded = name.lower()
+    sheet = next((s for s in sheets if s.lower() == folded), None)
+    if sheet is None:
+        return None
+    return quote_sheet(sheet) + "!" + address.replace("$", "").upper()
+
+
+def _like_pattern(text: str) -> str:
+    """``%text%`` for ``LIKE … ESCAPE '\\'``, its metacharacters escaped."""
+    return (
+        "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    )
+
+
+def _filters(sheet=None, query=None, kind=None, reference=None):
+    """``WHERE`` clause and values of a node search.
+
+    ``reference`` is what ``_search_reference`` read in ``query``: ids and
+    formulas are searched for it as well, the text typed stays searched for
+    in formulas and values.
+    """
     conditions, values = [], []
     if sheet:
         conditions.append("sheet=?")
@@ -3569,16 +3630,19 @@ def _filters(sheet=None, query=None, kind=None):
         values.append(kind)
     if query:
         # Literal substring search, with SQL metacharacters escaped.
+        searched = ("id", "formula", "search_value")
+        if reference and reference != query:
+            searched = (("id", reference), ("formula", reference)) + tuple(
+                (column, query) for column in searched[1:]
+            )
+        else:
+            searched = tuple((column, query) for column in searched)
         conditions.append(
-            "(id LIKE ? ESCAPE '\\' OR formula LIKE ? ESCAPE '\\' OR search_value "
-            "LIKE ? ESCAPE '\\')"
+            "("
+            + " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column, _ in searched)
+            + ")"
         )
-        pattern = (
-            "%"
-            + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            + "%"
-        )
-        values += [pattern] * 3
+        values += [_like_pattern(text) for _, text in searched]
     return " WHERE " + " AND ".join(conditions) if conditions else "", values
 
 
@@ -3679,16 +3743,22 @@ def graph_page(
         # An exact Excel reference uses the unique id index, or the grid.
         # Substring search remains available when no exact node matches.
         exact = None
+        # ``Cross Refs!$B$15`` is looked for as the id it names,
+        # ``'Cross Refs'!B15``; ``Cross Refs!B`` as the start of such ids.
+        reference = (
+            _search_reference(query, store.meta.get("sheets") or []) if query else None
+        )
         if query:
+            wanted = reference or query
             hit = store.db.execute(
                 "SELECT data,pattern_id,kind,sheet FROM nodes WHERE id=?"
                 + (" AND sheet=?" if sheet else ""),
-                [query, sheet] if sheet else [query],
+                [wanted, sheet] if sheet else [wanted],
             ).fetchone()
             if hit is not None:
                 exact = (hit[2], lambda: store._decode(hit[:2], context=True))
             else:
-                found = store._grid_cell(query)
+                found = store._grid_cell(wanted)
                 if found is not None and (not sheet or found[0] == sheet):
                     exact = (
                         "input",
@@ -3701,24 +3771,28 @@ def graph_page(
             total = len(matches)
             nodes = [make() for make in matches[offset : offset + limit]]
         else:
-            where, args = _filters(sheet, query, kind)
+            where, args = _filters(sheet, query, kind, reference)
             total = store.db.execute("SELECT count(*) FROM nodes" + where, args)
             total = total.fetchone()[0]
-            where, args = _filters(None, query, kind)
+            where, args = _filters(None, query, kind, reference)
             condition = where.removeprefix(" WHERE ")
             accept = None
             if query:
                 from linexcel.refs import num_to_col
 
+                # Ids are searched for the reference the query names, if it
+                # names one; values for the text typed.
                 like = _like_search(query)
+                like_id = _like_search(reference or query)
                 search = store.grid.search_text
                 needle = _ascii_lower(query)
+                id_needle = _ascii_lower(reference or query)
                 prefixes: dict[str, tuple[str, bool, bool]] = {}
                 letters: dict[int, str] = {}
                 columns: dict[tuple[str, int], bool] = {}
                 # The row number ends an id, so a query without a digit can
                 # only lie in ``Sheet!B``: one test per sheet and column.
-                digits = any(c.isdigit() for c in needle)
+                digits = any(c.isdigit() for c in id_needle)
 
                 def accept(name, row, col, raw):
                     # The id, ``Sheet!B12``, built once per sheet and column.
@@ -3730,18 +3804,18 @@ def graph_page(
                         # be an end of the prefix followed by such characters.
                         lower = _ascii_lower(text)
                         possible = any(
-                            lower.endswith(needle[:cut])
-                            and set(needle[cut:]) <= _ADDRESS
-                            for cut in range(len(needle) + 1)
+                            lower.endswith(id_needle[:cut])
+                            and set(id_needle[cut:]) <= _ADDRESS
+                            for cut in range(len(id_needle) + 1)
                         )
-                        prefix = prefixes[name] = (text, like(text), possible)
+                        prefix = prefixes[name] = (text, like_id(text), possible)
                     if prefix[1]:
                         return True
                     if prefix[2]:
                         if not digits:
                             hit = columns.get((name, col))
                             if hit is None:
-                                hit = columns[(name, col)] = like(
+                                hit = columns[(name, col)] = like_id(
                                     prefix[0] + num_to_col(col)
                                 )
                             if hit:
@@ -3750,7 +3824,7 @@ def graph_page(
                             column = letters.get(col)
                             if column is None:
                                 column = letters[col] = num_to_col(col)
-                            if like(prefix[0] + column + str(row)):
+                            if like_id(prefix[0] + column + str(row)):
                                 return True
                     value = raw[0]
                     if type(value) is str:

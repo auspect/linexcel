@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the same directory guard as exports, reports and captures: a record
   or upload manifest naming a path outside its own directory is refused, and a
   restarted server drops such an upload instead of truncating the file it names.
+- The searches of the Nodes and Graph tabs find a reference typed the way it
+  reads: `Cross Refs!B15` without the quotes its sheet name needs,
+  `Cross Refs!$B$15` with the `$` of a formula, in lower case, or only begun,
+  such as `Cross Refs!B` while it is being typed. The server reads the query of
+  an indexed workbook as the page reads one of a workbook held in memory; the
+  text typed is still searched for in formulas and values.
 
 ## [1.22.0] — 2026-12-08
 
