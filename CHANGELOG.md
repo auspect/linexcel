@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   relationship list beside the graph keeps the workbook's names, formulas and
   values as they are written: in English, a defined name called "Modifier" no
   longer reads "Change".
+- Switching the interface language while an Excel presentation is open in the
+  Data tab rewrites its status line, notices, selected cell and cell tooltips in
+  the new language; the status line stayed in the language it was drawn in.
 
 ## [1.22.0] — 2026-12-08
 
