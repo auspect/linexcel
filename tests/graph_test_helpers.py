@@ -114,3 +114,13 @@ def open_neighborhood(page):
         button.click()
     if page.locator("#graph-sheet").is_hidden():
         open_graph_options(page)
+
+
+def wait_until(page, condition, seconds=10):
+    """Let the page run until ``condition()``, a state held by the test's own
+    routes, is true: the routes answer while Playwright waits."""
+    for _ in range(seconds * 20):
+        if condition():
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError("the page never reached the state waited for")

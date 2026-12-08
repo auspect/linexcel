@@ -62,18 +62,25 @@ def slow_browser():
     if rate <= 1:
         yield
         return
-    from playwright.sync_api import Browser
+    from playwright.sync_api import Browser, BrowserContext
 
-    new_page = Browser.new_page
+    # A page opened from a context of its own, as a test without JavaScript
+    # or with a recorded network does, is slowed as well.
+    originals = {owner: owner.new_page for owner in (Browser, BrowserContext)}
 
-    def throttled(self, *args, **kwargs):
-        page = new_page(self, *args, **kwargs)
-        session = page.context.new_cdp_session(page)
-        session.send("Emulation.setCPUThrottlingRate", {"rate": rate})
-        return page
+    def throttling(new_page):
+        def throttled(self, *args, **kwargs):
+            page = new_page(self, *args, **kwargs)
+            session = page.context.new_cdp_session(page)
+            session.send("Emulation.setCPUThrottlingRate", {"rate": rate})
+            return page
 
-    Browser.new_page = throttled
+        return throttled
+
+    for owner, new_page in originals.items():
+        owner.new_page = throttling(new_page)
     try:
         yield
     finally:
-        Browser.new_page = new_page
+        for owner, new_page in originals.items():
+            owner.new_page = new_page

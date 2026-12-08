@@ -6,7 +6,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from graph_test_helpers import open_graph_depth, open_graph_options, open_workspace_menu
+from graph_test_helpers import (
+    open_graph_depth,
+    open_graph_options,
+    open_workspace_menu,
+    wait_until,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
@@ -218,7 +223,7 @@ def test_search_dismissal_focus_overlay_and_bidirectional_routes(graph_app):
     page.wait_for_function(
         "()=>document.querySelectorAll('.react-flow__edge-path').length===2"
     )
-    page.wait_for_timeout(100)
+    rest_drawing(page)
     crossed = page.locator("#graph-canvas").evaluate("""e=>{
       const boxes=e._flow.getNodes().map(n=>({x:n.position.x,y:n.position.y}));
       return [...e.querySelectorAll('.react-flow__edge-path')].some(path=>{
@@ -318,7 +323,7 @@ def test_large_fanout_stays_readable_and_opens_bounded_indexed_cells(graph_app):
         "()=>document.querySelector('#graph-canvas')._flow?.getNodes().some(n=>n.data.original.aggregate)"
     )
     page.locator(".react-flow__controls-fitview").click()
-    page.wait_for_timeout(150)
+    rest_camera(page)
     data = page.locator("#graph-canvas").evaluate("""e=>{
       const flow=e._flow,group=flow.getNodes().find(n=>n.data.original.aggregate);
       return {cards:flow.getNodes().length,zoom:flow.getViewport().zoom,
@@ -355,7 +360,7 @@ def test_pan_keeps_text_nodes_and_translation_ignores_flow_owned_mutations(graph
     page.wait_for_function(
         "()=>document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
     )
-    page.wait_for_timeout(100)
+    rest_camera(page)
     result = page.evaluate("""async()=>{
       const frame=()=>new Promise(r=>requestAnimationFrame(r));
       const flow=document.querySelector('#graph-canvas')._flow;
@@ -492,6 +497,21 @@ def test_arrow_keys_move_a_selected_card_and_leave_the_camera(graph_app):
     panned = page.evaluate(read, "Z first!A1")
     assert panned["viewport"]["x"] == moved["viewport"]["x"] + 40
     assert not errors
+
+
+def rest_drawing(page):
+    """Wait until the graph shows every card it was given, measured, and
+    every link drawn between them: what a measure of the drawing reads."""
+    page.wait_for_function(
+        """()=>{
+          const e=document.querySelector('#graph-canvas'),flow=e._flow;
+          const cards=[...e.querySelectorAll('.react-flow__node')];
+          return cards.length===flow.getNodes().length
+            &&cards.every(card=>getComputedStyle(card).visibility!=='hidden')
+            &&e.querySelectorAll('.react-flow__edge-path').length
+              ===flow.getEdges().filter(edge=>!edge.hidden).length;
+        }"""
+    )
 
 
 def rest_camera(page):
@@ -798,9 +818,9 @@ def test_fixed_workbook_neighborhood_matrix_has_readable_fit_and_clear_routes(
         }""",
             case,
         )
-        page.wait_for_timeout(120)
+        rest_drawing(page)
         page.locator("#graph-canvas").evaluate("e=>e._flow.fit()")
-        page.wait_for_timeout(80)
+        rest_camera(page)
         quality = page.locator("#graph-canvas").evaluate("""e=>{
           const f=e._flow,boxes=f.getNodes().map(n=>(
             {...f.getNodeBounds(n.id),id:n.id}));
@@ -917,8 +937,7 @@ def test_pending_depth_keeps_the_previous_view_truthfully_labelled(graph_app):
     open_graph_depth(page)
     page.locator("#graph-depth").fill("3")
     page.locator("#graph-depth").press("Tab")
-    page.wait_for_timeout(100)
-    assert held
+    wait_until(page, lambda: held)
     open_graph_options(page)
     page.locator("#graph-reset").click()
     assert "profondeur 1" in page.locator("#graph-notice").inner_text()
@@ -1061,7 +1080,7 @@ def test_lazy_range_in_another_node_page_cannot_invent_neighborhood_edges(graph_
     page.locator("[data-project='p']").click()
     page.locator("#tab-graph").click()
     canvas = page.locator("#graph-canvas")
-    page.wait_for_timeout(50)
+    wait_until(page, lambda: held)
     assert len(held) == 1
     pending_notice = page.locator("#graph-notice").inner_text()
     held[0].fulfill(json=neighborhood)
@@ -1255,8 +1274,10 @@ def test_open_options_float_without_stretching_the_toolbar(graph_app):
         assert canvas["x"] <= body["x"] and body["right"] <= canvas["right"]
         assert body["y"] >= opened["summary"]["bottom"]
     page.locator("#graph-focus").click()
-    page.wait_for_timeout(400)
-    assert not page.locator("#graph-options").evaluate("element => element.open")
+    # The click closes the panel and frames the centre; a frame may frame it
+    # again once the panel is closed. Measure the camera once it is at rest.
+    playwright.expect(page.locator("#graph-options")).to_have_js_property("open", False)
+    rest_camera(page)
     focused = page.evaluate(measure)
     # The centre stays readable: the fit is not computed under an open panel.
     assert focused["zoom"] >= min(closed["zoom"], 0.5)
@@ -1272,7 +1293,11 @@ def test_cards_with_the_same_links_keep_the_order_their_links_were_given(graph_a
     row on a tall one, whatever the order of the nodes and of their ids."""
     page, _, _, errors, _ = graph_app
     page.locator("#tab-graph").click()
-    page.wait_for_function("()=>document.querySelector('#graph-canvas')._flow")
+    # The page draws its own neighbourhood first: drawn after it, the cases
+    # below are not replaced by it.
+    page.wait_for_function(
+        "()=>document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
+    )
     sources = ["Summary!C8", "name:*:RebateRate", "Assumptions!D8", "Summary!C6"]
     case = {
         "center": "Total!C1",
@@ -1290,7 +1315,12 @@ def test_cards_with_the_same_links_keep_the_order_their_links_were_given(graph_a
     }""",
         case,
     )
-    page.wait_for_timeout(120)
+    # The layout is computed as the cards are given: they are placed now.
+    page.wait_for_function(
+        """ids=>ids.every(id=>document.querySelector('#graph-canvas')._flow
+          .getNode(id))""",
+        arg=sources,
+    )
     boxes = page.locator("#graph-canvas").evaluate(
         "e=>e._flow.getNodes().map(n=>({...e._flow.getNodeBounds(n.id),id:n.id}))"
     )

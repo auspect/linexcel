@@ -245,8 +245,10 @@ def test_limit_fields_show_server_defaults_in_their_units_and_budgets_convert_th
         page.locator("#project-name").fill("Big")
         page.locator("#import-button").click()
         page.locator("#project-title").get_by_text("Big").wait_for()
-        assert server.submitted[-1]["operation"] == "import"
-        assert server.submitted[-1]["budget"] == {"seconds": 2400, "memoryMb": 6144}
+        # The new workspace may calculate its selected formula as soon as it
+        # opens: the import is not always the last thing submitted.
+        imports = [s for s in server.submitted if s["operation"] == "import"]
+        assert [s["budget"] for s in imports] == [{"seconds": 2400, "memoryMb": 6144}]
         assert server.errors == []
     finally:
         page.close()

@@ -102,7 +102,9 @@ jobs:
   # The browser tests run twice: at full speed, and on pages slowed four times
   # (tests/conftest.py). A test that reads the page before the page has
   # finished passes at full speed on most runs and fails now and then; slowed,
-  # it fails every time, in the pull request that wrote it.
+  # it fails every time, in the pull request that wrote it. Every test file
+  # that drives a browser is listed below; tests/test_check_gates.py fails on
+  # one left out, and on an AGENTS.md command that lists other files.
   viewer-browser:
     runs-on: ubuntu-latest
     strategy:
@@ -122,7 +124,13 @@ jobs:
       - run: uv run playwright install --with-deps chromium
       - run: >
           uv run pytest tests/test_viewer*.py tests/test_app*.py
-          tests/test_ui_navigation_polish.py -v -m "not ai"
+          tests/test_ui_navigation_polish.py tests/test_ask_browser.py
+          tests/test_formula_proof_browser.py tests/test_library_search_browser.py
+          tests/test_library_search_transitions.py
+          tests/test_persona_followups_browser.py tests/test_search_entry_browser.py
+          tests/test_vision_disclosure.py
+          tests/test_web_report.py::test_report_reads_as_file_without_javascript_or_network
+          -v -m "not ai"
 
   build:
     runs-on: ubuntu-latest

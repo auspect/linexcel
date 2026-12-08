@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs every browser test at full speed and on pages slowed four times.
+  Eight files never ran in CI: the test job, without Playwright, skips them,
+  and two of them carried the `ai` marker although they call no model. A page
+  opened from a browser context of its own is slowed too, and
+  `tests/test_check_gates.py` fails on a browser test left out of the job or
+  marked `ai`. Tests that read a page after a fixed pause, or a request list
+  that the connection check can interleave, wait for the state they read.
+
 ### Fixed
 
 - The web application refuses a workbook or reference whose name holds a

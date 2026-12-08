@@ -150,7 +150,12 @@ def test_capture_tab_renders_while_loading_and_finds_older_nonempty_result(
         assert len(pending) == 1
         pending[0].fulfill(json={"task": {**tasks[1], "result": {"screenshots": []}}})
         page.locator("#capture-selected h3").get_by_text("Older", exact=True).wait_for()
-        assert requests[-2:] == ["tasks/empty", "tasks/old"]
+        # The connection check asks for the configuration every two seconds;
+        # on a slow page one falls between the two results.
+        assert [path for path in requests if path != "config"][-2:] == [
+            "tasks/empty",
+            "tasks/old",
+        ]
         assert (
             "dernières images disponibles"
             in page.locator("#capture-results").inner_text()
