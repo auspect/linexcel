@@ -32,7 +32,7 @@ class UploadStore:
         self._recover()
 
     def _recover(self):
-        from linexcel.web import _read
+        from linexcel.web import APIError, _read
 
         for directory in self.store.root.glob("*/uploads/*"):
             path = directory / "upload.json"
@@ -57,7 +57,8 @@ class UploadStore:
                             stream.truncate(received)
                 self.sessions[session["id"]] = session
                 self.locks[session["id"]] = threading.Lock()
-            except (OSError, ValueError, KeyError, TypeError):
+            # APIError: a manifest naming a file outside its own directory.
+            except (APIError, OSError, ValueError, KeyError, TypeError):
                 self._remove_path(directory)
         for path in self.store.root.glob("*/projects/*/project.json"):
             try:
@@ -91,11 +92,11 @@ class UploadStore:
 
     @staticmethod
     def _file_path(path: Path, session: dict, index: int) -> Path:
-        return (
-            path / "workbook.xlsx"
-            if index == 0
-            else path / "references" / session["files"][index]["name"]
-        )
+        from linexcel.web import inside
+
+        if index == 0:
+            return path / "workbook.xlsx"
+        return inside(path / "references", session["files"][index]["name"])
 
     @staticmethod
     def public(session: dict) -> dict:

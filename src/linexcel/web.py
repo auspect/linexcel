@@ -62,9 +62,11 @@ AI_OPERATIONS = {"document", "describe_capture"}
 MAX_RESULT_BYTES = 16 * 1024 * 1024
 MAX_PREVIEW_STEPS = 200
 WORKBOOK_EXTENSIONS = {"xlsx", "xlsm", "xlam", "xla"}
-# Separators, drive colons and control characters; the one-character class
-# is scanned once, never backtracked.
-_FILENAME_FORBIDDEN = re.compile(r"[/\\:\x00-\x1f]")
+# Separators, drive colons, the other characters Windows refuses in a file
+# name, control characters and DEL: a name the server could not write is a
+# 400, not a 500 from the write. The one-character class is scanned once,
+# never backtracked.
+_FILENAME_FORBIDDEN = re.compile(r'[/\\:<>"|?*\x00-\x1f\x7f]')
 # Windows opens a device, not a file, for these names, whatever follows the
 # first dot and with or without spaces before it.
 _WINDOWS_DEVICE_NAMES = {
@@ -612,26 +614,33 @@ class TaskStore:
             )
             project_id = uuid.uuid4().hex
             path = self.root / owner / "projects" / project_id
-            (path / "references").mkdir(parents=True)
-            (path / "workbook.xlsx").write_bytes(workbook[1])
-            for name, data in files[1:]:
-                inside(path / "references", name).write_bytes(data)
-            revision = self._revision(path)
-            project = {
-                "id": project_id,
-                "name": workspace_name,
-                "filename": workbook[0],
-                "revision": revision,
-                "references": [name for name, _ in files[1:]],
-                "createdAt": time.time(),
-            }
-            from linexcel.catalog import revision as workbook_revision
+            try:
+                (path / "references").mkdir(parents=True)
+                (path / "workbook.xlsx").write_bytes(workbook[1])
+                for name, data in files[1:]:
+                    inside(path / "references", name).write_bytes(data)
+                revision = self._revision(path)
+                project = {
+                    "id": project_id,
+                    "name": workspace_name,
+                    "filename": workbook[0],
+                    "revision": revision,
+                    "references": [name for name, _ in files[1:]],
+                    "createdAt": time.time(),
+                }
+                from linexcel.catalog import revision as workbook_revision
 
-            project["workbookRevision"] = workbook_revision(
-                project_id, hashlib.sha256(workbook[1]).hexdigest()
-            )
-            _write(path / "project.json", project)
-            task = self.submit(owner, project_id, "import", None, budget)
+                project["workbookRevision"] = workbook_revision(
+                    project_id, hashlib.sha256(workbook[1]).hexdigest()
+                )
+                _write(path / "project.json", project)
+                task = self.submit(owner, project_id, "import", None, budget)
+            except BaseException:
+                # Until its import is queued nothing refers to the directory:
+                # a write that failed half-way leaves no workspace behind.
+                if not any(t["projectId"] == project_id for t in self.tasks.values()):
+                    shutil.rmtree(path, ignore_errors=True)
+                raise
             return {"project": project, "task": task}
 
     def _revision(self, path: Path) -> str:
@@ -895,7 +904,7 @@ class TaskStore:
         if not task.get("resultAvailable"):
             return None
         path = self.project_path(task["owner"], task["projectId"])
-        return _read(path / "tasks" / task["id"] / "result-preview.json")
+        return _read(inside(path / "tasks", task["id"]) / "result-preview.json")
 
     def task_export(self, owner: str, task_id: str) -> Path:
         task = self.get_task(owner, task_id, include_result=False)

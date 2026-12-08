@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The web application refuses a workbook or reference whose name holds a
+  character Windows cannot write in a file name (`<`, `>`, `"`, `|`, `?`, `*`
+  or DEL) as an invalid file name (400), instead of failing on the write with a
+  server error. A workspace whose files could not all be written, or whose
+  import could not be queued, no longer leaves its directory behind.
+- The stored result of a task and the files of a resumed upload are read
+  through the same directory guard as exports, reports and captures: a record
+  or upload manifest naming a path outside its own directory is refused, and a
+  restarted server drops such an upload instead of truncating the file it names.
+
 ## [1.22.0] — 2026-12-08
 
 ### Changed
