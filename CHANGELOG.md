@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   such as `Cross Refs!B` while it is being typed. The server reads the query of
   an indexed workbook as the page reads one of a workbook held in memory; the
   text typed is still searched for in formulas and values.
+- A formula not analyzed within the import's time budget is explained once in
+  the Nodes tab after its recalculation is refused, as in the Graph tab: the
+  refusal no longer repeats the same explanation in a second banner.
 
 ## [1.22.0] — 2026-12-08
 

@@ -315,10 +315,19 @@ def test_a_formula_not_analyzed_is_explained_in_french(browser, viewport):
     try:
         select(page, "Third!A7")
         detail = page.locator("#node-detail")
-        detail.get_by_text(
-            "Third!A7: Formule non analysée dans le budget de temps de l’import",
-            exact=False,
-        ).first.wait_for()
+        # The refused calculation has come back: before it the banner of the
+        # index was alone anyway.
+        playwright.expect(detail.locator(".inspector-values")).to_contain_text(
+            "Résultat Linexcel · Non pris en charge"
+        )
+        # Said once: the refusal repeats what the index already said of it.
+        playwright.expect(
+            detail.get_by_text(
+                "Third!A7: Formule non analysée dans le budget de temps de l’import",
+                exact=False,
+            )
+        ).to_have_count(1)
+        playwright.expect(detail.locator(".notice.error:visible")).to_have_count(1)
         assert "Formula not analyzed" not in detail.inner_text()
         assert not errors
     finally:
