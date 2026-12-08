@@ -41,12 +41,13 @@ engine-normalized syntax does not establish Excel's original formula text. Exter
 reading provenance carried through their dependent calculations; this batch
 path reads supplied files' saved values rather than recalculating their closure.
 
-Excel-saved array children are removed from the engine's
-private input copy so their anchor can calculate a fresh spill; the original
-workbook and saved values remain available for provenance. Changed spill extents
-and unsupported visibility readings invalidate dependent calculations, including
-error-handler fallbacks. Active filters still prevent include-hidden modes from
-distinguishing filtered rows from rows hidden manually.
+Excel-saved dynamic-array children (`cm` / `XLDAPR`) are ignored natively by
+formualizer so their anchor calculates a fresh spill, while legacy CSE arrays
+(`<f t="array">` without dynamic-array metadata) evaluate within their declared
+extent; the original workbook and saved values remain available for provenance.
+Changed spill extents and unsupported visibility readings invalidate dependent
+calculations, including error-handler fallbacks. Active filters still prevent
+include-hidden modes from distinguishing filtered rows from rows hidden manually.
 
 The versioned `capabilities` metadata lists extraction, resolution, calculation,
 verification and limitations independently. Unsupported prerequisites produce an
@@ -121,21 +122,15 @@ tested cases and proposed parser improvements.
 
 ### Formulas the engine does not implement
 
-The range intersection operator, such as `=SUM(D2:D10 D5:D20)`, is the one met in
-practice. Such a cell keeps the value stored in the file, says so in its card,
-and is named in the workbook warnings rather than being shown as a
-recalculation that never happened.
+When formualizer reports an unimplemented function or operator (`NImpl`), the
+cell keeps the value stored in the file, says so in its card, and is named in
+the workbook warnings rather than being shown as a recalculation that never
+happened.
 
-Ranges written high to low, whether bounded (`=SUM(A7:$A$5)`, `=SUM(B5:A7)`) or
-whole-column and whole-row (`=SUM(B:A)`, `=SUM(7:5)`), are also not calculated
-by formualizer 0.10.1 and 0.14.0
-([PSU3D0/formualizer#599](https://github.com/PSU3D0/formualizer/issues/599)).
-In `linexcel analyze`, a bounded reversed range makes global evaluation fail
-with a warning and leaves the cell with the value stored in the file, whereas a
-whole-column or whole-row one shows `#REF!` as an engine result. `linexcel serve`
-reorders the range endpoints before evaluation and calculates both, and because
-Excel reorders range ends on entry or fill, these ranges appear only in
-workbooks written by other tools.
+Since formualizer 0.17.0, the range intersection operator (for example
+`=SUM(D2:D10 D5:D20)`) and ranges written high to low (`=SUM(A7:$A$5)`,
+`=SUM(B5:A7)`, `=SUM(B:A)`, `=SUM(7:5)`) are evaluated natively in both
+`linexcel analyze` and `linexcel serve`.
 
 ### Volatile functions
 
