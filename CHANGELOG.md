@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Switching the interface language while an Excel presentation is open in the
   Data tab rewrites its status line, notices, selected cell and cell tooltips in
   the new language; the status line stayed in the language it was drawn in.
+- The two directions of a circular reference in the graph run apart for their
+  whole length, also between cards at different heights and in the corridor
+  around the cards, where they shared one stroke; they leave and reach the card
+  border instead of stopping 4 px off it. On the stacked graph of a phone they
+  no longer cross. A count is moved off a card it would cover, and on a phone
+  two counts on links into the same card sit side by side in the gap above it
+  instead of one being pushed into the corridor where the view may cut it.
 
 ## [1.22.0] — 2026-12-08
 

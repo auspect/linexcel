@@ -565,6 +565,178 @@ def test_the_two_arrows_of_a_circular_pair_run_on_separate_paths(graph_app):
     assert not errors
 
 
+#: Links drawn, and the cycle among them. Dagre places the two cards of a
+#: cycle in adjacent ranks, at different heights when one has other links,
+#: or two ranks apart when a third card lies between them.
+CYCLES = {
+    "adjacent ranks at different heights": (
+        [("A", "B"), ("B", "A"), ("A", "C"), ("A", "D"), ("A", "E")],
+        ("A", "B"),
+    ),
+    "two ranks apart": ([("A", "B"), ("B", "C"), ("C", "A"), ("A", "C")], ("A", "C")),
+}
+
+# The closest two points of the two directions, and whether each starts and
+# ends on the border of its cards, all in the graph's own coordinates.
+MEASURE_CYCLE = """(e, [a, b]) => {
+  const flow = e._flow, path = id => e.querySelector(`path[id="${CSS.escape(id)}"]`);
+  const sample = element => {
+    const length = element.getTotalLength();
+    return Array.from({length: Math.ceil(length / 2) + 1},
+      (_, i) => element.getPointAtLength(Math.min(length, 2 * i)));
+  };
+  const there = sample(path(`${a}>${b}`)), back = sample(path(`${b}>${a}`));
+  let gap = Infinity;
+  for (const p of there)
+    for (const q of back) gap = Math.min(gap, Math.hypot(p.x - q.x, p.y - q.y));
+  const border = (p, id) => {
+    const c = flow.getNodeBounds(id);
+    return p.x >= c.x1 - 1 && p.x <= c.x2 + 1 && p.y >= c.y1 - 1 && p.y <= c.y2 + 1
+      && Math.min(Math.abs(p.x - c.x1), Math.abs(p.x - c.x2),
+                  Math.abs(p.y - c.y1), Math.abs(p.y - c.y2)) <= 1;
+  };
+  const [ca, cb] = [flow.getNodeBounds(a), flow.getNodeBounds(b)];
+  return {gap, aligned: ca.x1 === cb.x1 || ca.y1 === cb.y1,
+    ends: [border(there[0], a), border(there.at(-1), b),
+           border(back[0], b), border(back.at(-1), a)]};
+}"""
+
+
+@pytest.mark.parametrize("case", CYCLES)
+def test_the_two_directions_of_a_cycle_stay_apart_from_card_to_card(graph_app, case):
+    """Only the ends of a cycle were drawn apart, 4 px off the cards: between
+    them both directions ran on one stroke, between two ranks at different
+    heights and in the corridor above the cards."""
+    page, _, _, errors, _ = graph_app
+    page.locator("#tab-graph").click()
+    page.wait_for_function("() => document.querySelector('#graph-canvas')._flow")
+    links, cycle = CYCLES[case]
+    canvas = page.locator("#graph-canvas")
+    canvas.evaluate(
+        """(e, links) => e._flow.render(
+          [...new Set(links.flat())].map(id => ({id, title: id})),
+          links.map(([source, target]) =>
+            ({source, target, id: `${source}>${target}`})))""",
+        links,
+    )
+    playwright.expect(canvas.locator(".react-flow__edge-path")).to_have_count(
+        len(links)
+    )
+    measured = canvas.evaluate(MEASURE_CYCLE, list(cycle))
+    if case.startswith("adjacent"):
+        assert not measured["aligned"], "the case needs cards at different heights"
+    assert measured["gap"] >= 20, measured
+    assert measured["ends"] == [True] * 4, measured
+    assert not errors
+
+
+@pytest.mark.parametrize(
+    "side,there,back",
+    [
+        # A loop left of one rank of a wide layout...
+        (
+            "left",
+            [(0, 40), (-36, 40), (-36, 208), (0, 208)],
+            [(0, 184), (-12, 184), (-12, 64), (0, 64)],
+        ),
+        # ...and above one rank of a tall one.
+        (
+            "top",
+            [(40, 0), (40, -36), (208, -36), (208, 0)],
+            [(184, 0), (184, -12), (64, -12), (64, 0)],
+        ),
+    ],
+)
+def test_a_cycle_within_one_rank_runs_apart_too(graph_app, side, there, back):
+    """Dagre never puts the two cards of a cycle in one rank, yet layered()
+    keeps a route for that case. Given it, the two directions run 24 px apart
+    as well, and start and end on the border of their cards."""
+    page, _, _, errors, _ = graph_app
+    page.wait_for_function("() => window.LinexcelGraph?.separateReciprocalEdge")
+    routes = page.evaluate(
+        """side => {
+          const loop = (from, to) => side === 'left'
+            ? [{x: 0, y: from}, {x: -24, y: from}, {x: -24, y: to}, {x: 0, y: to}]
+            : [{x: from, y: 0}, {x: from, y: -24}, {x: to, y: -24}, {x: to, y: 0}];
+          return [[52, 196], [196, 52]].map(([from, to]) => {
+            const edge = {}, points = loop(from, to);
+            LinexcelGraph.separateReciprocalEdge(edge, points, side);
+            return points.map(p => [p.x, p.y]);
+          });
+        }""",
+        side,
+    )
+    assert routes == [[list(p) for p in there], [list(p) for p in back]]
+    assert not errors
+
+
+def test_a_count_is_moved_off_a_card_it_would_cover(graph_app):
+    """A count clear of the other counts and links stayed where it was even
+    when it covered a card: cards were looked at only once it had to move."""
+    page, _, _, errors, _ = graph_app
+    page.wait_for_function("() => window.LinexcelGraph?.placeEdgeLabels")
+    point = page.evaluate("""() => {
+      const card = (id, x, y) => ({id, position: {x, y}});
+      // A detour under the cards whose middle, where the count goes, lies on C.
+      const points = [{x: 232, y: 52}, {x: 266, y: 52}, {x: 266, y: 380},
+                      {x: 566, y: 380}, {x: 566, y: 52}, {x: 600, y: 52}];
+      const edge = {id: 'A>B', source: 'A', target: 'B', label: '42', data: {points}};
+      LinexcelGraph.placeEdgeLabels(
+        [card('A', 0, 0), card('B', 600, 0), card('C', 400, 330)], [edge]);
+      return edge.data.labelPoint;
+    }""")
+    # The nearest place of its own link that covers no card.
+    assert point == {"x": 566, "y": 298}
+    assert not errors
+
+
+def test_two_counts_into_one_card_of_a_phone_stack_stay_beside_the_cards(graph_app):
+    """On a phone's stack the counts of two links into the same card met in
+    the gap above it; the second was moved along its link into the corridor
+    left of the cards, where a view framed on the cards may cut it."""
+    page, _, _, errors, _ = graph_app
+    page.wait_for_function("() => window.LinexcelGraph?.mount")
+    page.evaluate("""() => {
+      const host = document.createElement('div');
+      host.id = 'stack-probe';
+      host.style.cssText =
+        'position:fixed;inset:0 auto auto 0;width:360px;height:640px;z-index:99';
+      document.body.append(host);
+      const flow = LinexcelGraph.mount(host, {compact: true, stack: true,
+        toolbar: [], breadcrumbs: [], status: [], onSelect: () => {}});
+      flow.render(['A', 'B', 'C'].map(id => ({id, title: id})), [
+        {source: 'A', target: 'C', id: 'A>C', label: '12'},
+        {source: 'B', target: 'C', id: 'B>C', label: '7'}]);
+    }""")
+    host = page.locator("#stack-probe")
+    labels = host.locator(".react-flow__edge-textwrapper")
+    playwright.expect(labels).to_have_count(2)
+    boxes = labels.evaluate_all(
+        "ls => ls.map(l => {const r = l.getBoundingClientRect();"
+        " return {x1: r.left, x2: r.right, y1: r.top, y2: r.bottom}})"
+    )
+    cards = host.locator(".react-flow__node").evaluate_all(
+        "ns => ns.map(n => {const r = n.getBoundingClientRect();"
+        " return {x1: r.left, x2: r.right, y1: r.top, y2: r.bottom}})"
+    )
+
+    def meet(a, b):
+        return (
+            a["x1"] < b["x2"]
+            and b["x1"] < a["x2"]
+            and a["y1"] < b["y2"]
+            and b["y1"] < a["y2"]
+        )
+
+    first, second = boxes
+    assert not meet(first, second), boxes
+    for box in boxes:
+        assert not any(meet(box, card) for card in cards), (box, cards)
+        # Beside the cards, never in the corridor of the links on their left.
+        assert box["x1"] >= min(card["x1"] for card in cards) - 1, (box, cards)
+    assert not errors
+
+
 def test_search_escapes_canvas_clip_and_uniform_bus_labels_are_hidden(graph_app):
     page, _, _, errors, _ = graph_app
     page.locator("#tab-graph").click()
