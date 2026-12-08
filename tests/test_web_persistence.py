@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import time
 import uuid
 import zipfile
@@ -300,6 +301,62 @@ def rewrite_archive(path, transform):
         archive.writestr("manifest.json", json.dumps(manifest))
         for name, value in members.items():
             archive.writestr(name, value)
+
+
+def test_a_backup_named_before_the_portable_rule_still_restores(workspace):
+    """Linux took `Q1?.xlsx` before a name had to suit Windows as it arrives.
+    A backup of such a workspace restores; a new workbook so named does not
+    get in."""
+    store, pid, _ = workspace
+    archive = backup(store, "alice", pid)
+    try:
+        rewrite_archive(
+            archive,
+            lambda manifest, _: manifest["project"].update(filename="Q1?.xlsx"),
+        )
+        restored = restore(store, "bob", archive)
+        assert restored["project"]["filename"] == "Q1?.xlsx"
+        assert wait(store, restored["task"]["id"])["status"] == "succeeded"
+    finally:
+        archive.unlink(missing_ok=True)
+    with pytest.raises(APIError) as refused:
+        TaskStore._filename("Q1?.xlsx")
+    assert refused.value.status == 400
+    # A reference so named, which only Linux and macOS write, is still a file
+    # a backup may carry; a separator or a path still is not.
+    from linexcel.web_backup import _valid_name
+
+    assert _valid_name("references/r?.xlsx")
+    assert not _valid_name("references/r:x.xlsx")
+    assert not _valid_name("references/../x.xlsx")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot hold the reference")
+def test_a_reference_named_before_the_portable_rule_still_backs_up(tmp_path):
+    """Kept on disk under a name only Linux and macOS write, a reference is
+    backed up and restored there, instead of the whole backup being refused."""
+    store = TaskStore(WebConfig(tmp_path, retention_days=None))
+    try:
+        created = store.create(
+            "alice",
+            {"workbook": workbook(), "references": [{**workbook(), "name": "r.xlsx"}]},
+        )
+        wait(store, created["task"]["id"])
+        pid = created["project"]["id"]
+        path = store.project_path("alice", pid)
+        (path / "references" / "r.xlsx").rename(path / "references" / "r?.xlsx")
+        project = json.loads((path / "project.json").read_text("utf-8"))
+        project.update(references=["r?.xlsx"], revision=store._revision(path))
+        _write(path / "project.json", project)
+        archive = backup(store, "alice", pid)
+        try:
+            restored = restore(store, "bob", archive)
+            assert restored["project"]["references"] == ["r?.xlsx"]
+            assert wait(store, restored["task"]["id"])["status"] == "succeeded"
+        finally:
+            archive.unlink(missing_ok=True)
+    finally:
+        store.close()
 
 
 @pytest.mark.parametrize(

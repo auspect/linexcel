@@ -531,12 +531,16 @@ def test_invalid_inputs_are_rejected_before_task_submission(app):
         {"workbook": workbook(), "budget": {"seconds": float("nan")}},
         {"workbook": workbook(), "budget": {"memoryMb": 4096}},
         {"workbook": workbook(), "references": [workbook()]},
-        # Windows refuses the write: the name is refused first, with a 400.
+        # A name Windows cannot hold is refused as it arrives, with a 400: a
+        # reference is written under its own name, where Windows failed the
+        # write with a 500.
         {"workbook": {**workbook(), "name": "budget?.xlsx"}},
+        {"workbook": workbook(), "references": [{**workbook(), "name": "a?.xlsx"}]},
     ]:
         assert request(app, "POST", "/api/projects", body)[0] == 400
     assert app.store.tasks == {}
-    assert not (app.store.root / "alice").exists()
+    # No half-written workspace stays behind, whoever asked.
+    assert not list(app.store.root.glob("*/projects/*"))
 
 
 @pytest.mark.parametrize("failure", ["reference", "import"])

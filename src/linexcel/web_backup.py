@@ -84,7 +84,7 @@ def _valid_name(name: str) -> bool:
         from linexcel.web import TaskStore
 
         try:
-            return TaskStore._filename(parts[1]) == parts[1]
+            return TaskStore._filename(parts[1], kept=True) == parts[1]
         except Exception:
             return False
     if len(parts) != 3 or not re.fullmatch(r"[a-f0-9]{32}", parts[1]):
@@ -250,7 +250,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                 or not isinstance(entries, list)
             ):
                 raise _error("Manifeste de sauvegarde invalide")
-            filename = store._filename(project.get("filename"))
+            filename = store._filename(project.get("filename"), kept=True)
             name = project.get("name")
             references = project.get("references", [])
             if (
@@ -260,7 +260,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                 or len(references) > 32
             ):
                 raise _error("Métadonnées du classeur invalides")
-            references = [store._filename(value) for value in references]
+            references = [store._filename(value, kept=True) for value in references]
             if len(
                 {filename.casefold(), *(value.casefold() for value in references)}
             ) != 1 + len(references):

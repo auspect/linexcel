@@ -62,11 +62,14 @@ AI_OPERATIONS = {"document", "describe_capture"}
 MAX_RESULT_BYTES = 16 * 1024 * 1024
 MAX_PREVIEW_STEPS = 200
 WORKBOOK_EXTENSIONS = {"xlsx", "xlsm", "xlam", "xla"}
-# Separators, drive colons, the other characters Windows refuses in a file
-# name, control characters and DEL: a name the server could not write is a
-# 400, not a 500 from the write. The one-character class is scanned once,
-# never backtracked.
-_FILENAME_FORBIDDEN = re.compile(r'[/\\:<>"|?*\x00-\x1f\x7f]')
+# Separators, drive colons and control characters: no server can write them.
+# A one-character class is scanned once, never backtracked.
+_FILENAME_FORBIDDEN = re.compile(r"[/\\:\x00-\x1f]")
+# The other characters Windows refuses in a file name, and DEL. A name that
+# arrives now is refused for them too, with a 400 rather than a 500 from the
+# write, so that any server can write what one accepted. A name a server
+# already kept (in a workspace, in its backups) may hold them.
+_NOT_PORTABLE = re.compile(r'[<>"|?*\x7f]')
 # Windows opens a device, not a file, for these names, whatever follows the
 # first dot and with or without spaces before it.
 _WINDOWS_DEVICE_NAMES = {
@@ -559,7 +562,13 @@ class TaskStore:
         self._storage_shown = None
 
     @staticmethod
-    def _filename(name: Any) -> str:
+    def _filename(name: Any, *, kept: bool = False) -> str:
+        """A workbook's name, refused with a 400 unless any server can write it.
+
+        ``kept``: a name a workspace or a backup already holds, accepted under
+        the rule of its day. Linux took ``Q1?.xlsx`` before; its workspace
+        still backs up, and its backup still restores where it can be written.
+        """
         text = name if isinstance(name, str) else ""
         stem, _, extension = text.rpartition(".")
         if (
@@ -567,6 +576,7 @@ class TaskStore:
             or not stem
             or extension.lower() not in WORKBOOK_EXTENSIONS
             or _FILENAME_FORBIDDEN.search(text)
+            or (not kept and _NOT_PORTABLE.search(text))
             or text.startswith(".")
             or text.rstrip(". ") != text
             or text.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES
