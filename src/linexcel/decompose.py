@@ -249,8 +249,12 @@ def _render_expr(node: dict) -> str:
         rendered = _render_expr(operand)
         if _needs_parens(operand, _UNARY_PRECEDENCE, right_side=True):
             rendered = f"({rendered})"
-        # Percent is the one postfix operator: 25%, not %25.
-        return f"{rendered}%" if operator == "%" else f"{operator}{rendered}"
+        # Percent and spill-range are postfix operators: 25%, A1#.
+        return (
+            f"{rendered}{operator}"
+            if operator in {"%", "#"}
+            else f"{operator}{rendered}"
+        )
     if ntype == "Reference":
         return str(node.get("reference", "?"))
     if ntype == "Literal":
@@ -305,18 +309,19 @@ def _scratch_eval(engine, expr: str, sheet: str) -> tuple[Any, bool]:
     hence the single retry.
     """
     try:
-        if hasattr(engine, "qualify_formula"):
-            expr = engine.qualify_formula(expr, sheet)
         qualified = qualify_sheet(expr, sheet)
+        if hasattr(engine, "qualify_formula"):
+            qualified = engine.qualify_formula(qualified, sheet)
     except Exception:
         return None, False
+    writer = getattr(engine, "native", engine)
     marker = _scratch_marker()
     for _ in range(2):
         try:
-            engine.set_formula(SCRATCH_SHEET, 1, 1, f'="{marker}"')
+            writer.set_formula(SCRATCH_SHEET, 1, 1, f'="{marker}"')
             if engine.evaluate_cell(SCRATCH_SHEET, 1, 1) != marker:
                 continue
-            engine.set_formula(SCRATCH_SHEET, 1, 1, qualified)
+            writer.set_formula(SCRATCH_SHEET, 1, 1, qualified)
             value = engine.evaluate_cell(SCRATCH_SHEET, 1, 1)
         except Exception:
             continue

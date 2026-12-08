@@ -21,7 +21,7 @@ classifiers = [
 ]
 dependencies = [
     "openpyxl>=3.1",
-    "formualizer>=0.10.1",
+    "formualizer>=0.17.0",
     "oletools>=0.60.2",
     "python-calamine>=0.8.2",
     "datasette>=0.65.5,<1",

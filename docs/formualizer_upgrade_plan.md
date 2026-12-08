@@ -6,6 +6,117 @@
 > [local acceptance](manual_validation.md) and the
 > [continuous improvement plan](continuous_improvement_plan.md).
 
+## Addendum du 8 décembre 2026 : plancher et verrou sur formualizer 0.17.0
+
+La PR Dependabot #182 (`deps: bump formualizer from 0.14.0 to 0.17.0`) a
+échoué en CI sur **28 tests** (reproduits localement par sonde sur 0.10.1,
+0.14.0 et 0.17.0). L'analyse des changelogs amont (`0.15.0` à `0.17.0`) et des
+bindings publics (`inventory.py --compare 0.17.0`) montre qu'aucune API utilisée
+par linexcel n'a été retirée (seul `set_values_batch` est déprécié au profit de
+`set_values` / `set_cells`) et que les 28 échecs reflètent tous des **gains de
+parité Excel** :
+
+1. **Plages inversées (`#599`, `#650`)** : `=SUM(A7:$A$5)`, `=SUM(B5:A7)`,
+   `=SUM(B:A)` et `=SUM(7:5)` s'évaluent nativement et leurs bornes sont
+   normalisées par axe (`A7:$A$5` → `A$5:$A7`).
+2. **Intersection de plages (` `, `#655`)** : `=SUM(A1:A3 A2:A3)` s'évalue
+   nativement (`5.0` ; plages disjointes → `#NULL!`) au lieu de renvoyer `NImpl`.
+3. **Calcul itératif initialisé sur les caches (`#653`)** : le moteur démarre
+   les cycles à partir des valeurs `<v>` enregistrées dans le classeur (et non
+   toujours à `0`), ce qui permet la convergence dans la limite déclarée lorsque
+   le cache est déjà proche du point fixe.
+4. **Tableaux CSE historiques vs tableaux dynamiques (`#597`)** : les formules
+   `<f t="array" ref="...">` sans métadonnées `XLDAPR` (`cm` / `xl/metadata.xml`)
+   s'évaluent désormais dans leur emprise fixe (sans débordement dynamique ni
+   `ANCHORARRAY`), tandis que les vrais tableaux dynamiques Excel (`XLDAPR`)
+   débordent nativement même avec leurs enfants en cache.
+5. **Critères texte dans les familles `COUNTIF` copiées** : le défaut `0.14.0`
+   consigné ci-dessous (`_` et `%` traités comme jokers) est corrigé ; les 4
+   cas passent sans exception de version.
+
+### Relèvement du plancher et simplifications livrées
+
+Le plancher déclaré dans `pyproject.toml` passe de `>=0.10.1` à **`>=0.17.0`**,
+aligné sur le verrou `0.17.0`. Ce plancher permet d'utiliser `Workbook.set_cells`
+et de retirer les contournements Python devenus obsolètes (vérifiés par sondes
+différentielles sur 0.17.0) :
+
+- **`src/linexcel/excel_compat.py`** (réduit de 549 à ~220 lignes) : retrait des
+  7 callbacks Python (`DATE`, `DAY`, `MONTH`, `YEAR`, `SUMPRODUCT`,
+  `LINEXCEL.COMPAT.CONCAT`, `LINEXCEL.COMPAT.COMPARE`) et de la réécriture AST
+  globale (`rewrite_formula`), désormais natifs avec `set_temporal_egress("serial")`.
+  Seules subsistent la qualification des noms à portée feuille pour la feuille
+  scratch (`qualify_sheet_scoped_names`, y compris opérateur `#`, appels `Call`
+  et fonctions `LAMBDA` locales) et la façade `CompatibleWorkbook`.
+- **`src/linexcel/lazy.py`** : remplacement du chargement par colonnes
+  `set_values_batch` (`INPUT_CHUNK_ROWS = 10_000`, contournement de F19) par des
+  lots creux `Workbook.set_cells` (`INPUT_BATCH_CELLS = 50_000`, mesuré linéaire
+  à ~0,12 µs/cellule à 250 000 lignes) et coercition `float` des entiers hors
+  `±2^53` (rejetés par `formualizer 0.16+` avec `ValueError`).
+- **`src/linexcel/engine.py`** :
+  - correction d'un défaut latent de configuration : ne régler
+    `iterate_max_iterations` / `iterate_max_change` que lorsque `iterate` est
+    actif, car leur affectation rebascule silencieusement `cycle_policy` de
+    `"error"` à `"iterate"` ;
+  - suppression des deux réécritures ZIP complètes (`_without_array_result_caches`
+    et `_without_chartsheets`), remplacées par des lectures XML directes
+    (`_read_array_regions` distinguant `XLDAPR` des CSE historiques selon la
+    relation `sheetMetadata` et la valeur par défaut `fDynamic="0"`, et
+    `_chartsheet_names`) ;
+  - retrait du pont `NORMDIST` (natif 4 arguments) et du bloc numérique serial-60
+    dans `_restore_empty_text_inputs` (restreint aux chaînes vides/blancs avec
+    décodage ST_Xstring `_x000A_` et exclusion des enfants de tableaux) ;
+  - expansion en point fixe dans `_evaluate_targets` des noms définis par
+    formule (`NameResolutionKind.Formula`) et des ancres de tableaux dynamiques,
+    avec propagation explicite de `trace_incomplete` pour les plages ouvertes ou
+    hors budget.
+
+### Limites de formualizer 0.17.0 conservées explicitement
+
+Les sondes sur 0.17.0 confirment la nécessité de conserver les garde-fous
+suivants :
+
+- **`NORMSDIST`** : accepte encore un argument surnuméraire (`=NORMSDIST(1,2)`
+  renvoie `0,8413...`) ; la surcharge d'arité unique est conservée.
+- **Chaînes vides/blancs `inlineStr`** sans `xml:space="preserve"` (émises par
+  `openpyxl`) : encore tronquées au chargement natif ; `_restore_empty_text_inputs`
+  est conservé pour les textes vides ou à blancs en bordure.
+- **Références structurées de tableaux (`structured_refs.py`)** :
+  `INDEX(Table[#Headers],1,1)`, `INDEX(Table[#All],1,1)` (`#REF!`) et le nom de
+  table nu `SUM(Table)` (`#NAME?`) restent non pris en charge nativement.
+- **Plages 3D (`_expand_3d_aggregates`)** : évaluées nativement, mais `trace()`
+  et `precedents()` renvoient `Unsupported` sans nœuds sources, ce qui casserait
+  `--target`.
+- **Visibilité `SUBTOTAL`/`AGGREGATE` (`visibility.py`)** : `AutoFilter` n'est
+  pas distingué sur `SUBTOTAL(9)` et aucune API Python `set_row_hidden`
+  n'existe pour la voie indexée `lazy.py`.
+- **Intersection implicite (`implicit_intersection.py`)** : corrigée sur
+  `from_bytes`, encore requise sur la construction en mémoire `set_formula`
+  (`linexcel serve`).
+- **Références de position (F01)** : `ROWS(D1:D10)` en `D1` et `COLUMNS(A1:G1)`
+  en `G1` renvoient encore `#CIRC!` (alors que `ROW(A1)` et
+  `ADDRESS(ROW(E1),COLUMN(E1))` fonctionnent).
+- **Noms définis omis à l'import (`name_import_diagnostics`)** : les noms
+  enveloppant une référence de table, un `SUBTOTAL`, `FORMULATEXT` ou une plage
+  3D restent ignorés par l'importeur natif.
+
+### Vérification locale (8 décembre 2026)
+
+- **Gates CI (`uv run python scripts/check.py`)** : 8/8 verts (`ruff`, `format`,
+  `ty`, `viewer-captures`, `app-captures`, `frontend`, `lineage` avec 663 089
+  vérifications / 0 violation, `lineage-mutants` avec 6/6 mutants détectés).
+- **Suite déterministe (`pytest -m "not ai"` avec dépréciations `formualizer`
+  et `linexcel` en erreur)** : 5 783 réussis, 68 ignorés, 0 échec ; puis 73/73
+  sur les régressions ajoutées après revue de code indépendante.
+- **Suite navigateur (`test_viewer*.py`, `test_app*.py`,
+  `test_ui_navigation_polish.py`)** : 715 réussis, 1 ignoré, 0 échec.
+- **Acceptation manuelle (`validate_manual.py --workbook both --no-ai`)** :
+  `sales` et `stress` verts sur les 9 langues et les captures de feuilles
+  (4/4 `sales`, 9/10 `stress` + `Empty Sheet` exemptée) ; étapes IA
+  (`documentation`, `vision`) explicitement ignorées (`--no-ai`, aucune
+  couverture IA revendiquée). Audit visuel indépendant validé (`PASS`) en
+  bureau (`1440×900`) et mobile (`390×844`).
+
 ## Addendum du 13 novembre 2026 : revue des dépendances et critères copiés
 
 L'inventaire en ligne confirme que la version installée, le verrou et la

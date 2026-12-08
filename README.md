@@ -259,24 +259,26 @@ available from the calculation, not evaluated subexpression steps. The native
 engine can still differ from Excel;
 comparison with a saved value is evidence, not proof of Excel compatibility.
 
-Compatibility corrections run within the calculation graph: `SUMPRODUCT`
-ignores nonnumeric entries in separate array arguments, typed errors propagate
-through concatenation, and comparisons distinguish numbers, text and Booleans.
-An expression inside a `SUMPRODUCT` argument keeps its own arithmetic coercion.
-Dependents consume these corrected values; source formulas and saved caches
-remain unchanged. Reading a literal input requires no formula engine. Formula
-evaluation continues to use formualizer with targeted Python corrections;
-Polars is not required. These corrections are covered by independent arithmetic
-and type-sensitive regression cases, not just agreement with saved values.
-Text ordering involving punctuation or locale-specific collation can still
-differ from Excel (for example, `="+">"^"`). These comparisons retain the
-engine's approximate ordering; a completed calculation is not a claim of full
-Excel compatibility. Saved-value comparisons and source formulas remain visible.
-Date calculations preserve numeric serials in both workbook calendars, including
-Excel's fictitious leap day; source formatting supplies readable date context.
-ISO date text is supported by the corrected date-part functions. Other textual
-date formats still use the native parser and can depend on unsupported locale
-rules; they are not inferred from the computer's regional settings.
+Type-sensitive Excel semantics run natively in formualizer >=0.17.0, with
+targeted Python adaptations where the engine still differs (structured table
+references, `SUBTOTAL`/`AGGREGATE` row-visibility handling, 3D aggregate
+expansion, implicit intersection in indexed evaluation, and legacy `NORMSDIST`
+arity): `SUMPRODUCT` ignores nonnumeric entries in separate array arguments,
+typed errors propagate through concatenation, and comparisons distinguish
+numbers, text and Booleans. An expression inside a `SUMPRODUCT` argument keeps
+its own arithmetic coercion. Source formulas and saved caches remain unchanged.
+Reading a literal input requires no formula engine; Polars is not required.
+These semantics are covered by independent arithmetic and type-sensitive
+regression cases, not just agreement with saved values. Text ordering involving
+punctuation or locale-specific collation can still differ from Excel (for
+example, `="+">"^"`). These comparisons retain the engine's approximate
+ordering; a completed calculation is not a claim of full Excel compatibility.
+Saved-value comparisons and source formulas remain visible. Date calculations
+preserve numeric serials in both workbook calendars, including Excel's
+fictitious leap day; source formatting supplies readable date context. ISO date
+text is supported natively by the date-part functions; other textual date
+formats still depend on the engine's parser and can depend on unsupported
+locale rules rather than the computer's regional settings.
 
 Sources are immutable per imported project. Importing changed workbook or
 reference files creates a new content revision and fresh results. Completed

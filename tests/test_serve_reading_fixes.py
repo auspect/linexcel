@@ -158,11 +158,10 @@ class RecordingWorkbook:
         RecordingWorkbook.calls.append(("set_value", sheet, row, column, 1))
         return self._native.set_value(sheet, row, column, value)
 
-    def set_values_batch(self, sheet, row, column, data):
-        RecordingWorkbook.calls.append(
-            ("set_values_batch", sheet, row, column, len(data), len(data[0]))
-        )
-        return self._native.set_values_batch(sheet, row, column, data)
+    def set_cells(self, sheet, cells):
+        entries = list(cells)
+        RecordingWorkbook.calls.append(("set_cells", sheet, entries))
+        return self._native.set_cells(sheet, entries)
 
     def __getattr__(self, name):
         return getattr(self._native, name)
@@ -173,7 +172,7 @@ def test_range_inputs_are_loaded_in_bounded_chunks_never_over_a_formula(
 ):
     import formualizer
 
-    from linexcel.lazy import evaluate_node
+    from linexcel.lazy import INPUT_BATCH_CELLS, evaluate_node
     from linexcel.lazy_store import build_index
 
     path = tmp_path / "long.xlsx"
@@ -190,14 +189,15 @@ def test_range_inputs_are_loaded_in_bounded_chunks_never_over_a_formula(
     assert result["value"] == expected_long_table()["Calc!A1"]
     data_calls = [c for c in RecordingWorkbook.calls if c[1] == "Data"]
     per_cell = [c for c in data_calls if c[0] == "set_value"]
-    batches = [c for c in data_calls if c[0] == "set_values_batch"]
-    loaded = sum(c[4] for c in data_calls)
-    assert loaded == ROWS - 1 - ROWS // 1000  # every input, no formula, no gap
-    assert len(per_cell) <= 10, "single isolated inputs only"
-    assert batches and all(rows <= 10_000 for *_, rows, _width in batches)
-    for _, _, row, column, rows, *_ in data_calls:
-        assert column == 1
-        assert not row <= 7 < row + rows, "a batch must not write over A7"
+    batches = [c for c in data_calls if c[0] == "set_cells"]
+    assert per_cell == [], "selected inputs should use sparse set_cells batches"
+    assert batches and all(
+        len(entries) <= INPUT_BATCH_CELLS for _, _, entries in batches
+    )
+    written = [(row, column) for _, _, entries in batches for row, column, _ in entries]
+    assert len(written) == ROWS - 1 - ROWS // 1000  # every input, no formula, no gap
+    assert all(column == 1 for _, column in written)
+    assert (7, 1) not in written, "a batch must not write over A7"
 
 
 def test_chunked_loading_matches_cell_by_cell_loading():
@@ -226,6 +226,8 @@ def test_chunked_loading_matches_cell_by_cell_loading():
             "value": "2024-01-31T00:00:00",
             "cached_comparison_value": 45322,
         },
+        # Outside exact f64 integer range (+-2^53): formualizer 0.16+ requires float.
+        {"sheet": "S", "row": 20, "column": 3, "value": (1 << 53) + 1},
     ]
     for offset, text in enumerate(_INPUT_ERROR_KINDS, 8):
         inputs.append(
@@ -253,6 +255,12 @@ def test_chunked_loading_matches_cell_by_cell_loading():
         value = node.get("cached_comparison_value", node.get("value"))
         if node.get("sourceDataType") == "e":
             value = {"type": "Error", "kind": _INPUT_ERROR_KINDS[value]}
+        elif (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and abs(value) > (1 << 53)
+        ):
+            value = float(value)
         if value is not None:
             reference.set_value(
                 alias.get(node["sheet"], node["sheet"]),
@@ -261,7 +269,7 @@ def test_chunked_loading_matches_cell_by_cell_loading():
                 value,
             )
     chunked = engine()
-    _load_inputs(chunked, iter(inputs), alias, chunk_rows=1000)
+    _load_inputs(chunked, iter(inputs), alias, batch_cells=1000)
     for sheet, rows, columns in (("S", 2501, 3), ("_linexcel_ext", 3, 3)):
         for row in range(1, rows):
             for column in range(1, columns + 1):

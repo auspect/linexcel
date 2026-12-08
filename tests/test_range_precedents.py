@@ -119,12 +119,15 @@ class TestAnalyzeRangePrecedents:
         book.save(path)
 
         graph = analyze(path).graph
-        groups = [n for n in graph["nodes"] if n.get("kind") == "group"]
-        assert len(groups) == 1
-        group_id = groups[0]["id"]
-        assert group_id == "g:S!B1#10"
-        expected = {(row, 1) for row in range(1, 11)}
-        assert _wired_cells(graph, group_id) == expected
+        groups = {n["id"]: n for n in graph["nodes"] if n.get("kind") == "group"}
+        # formualizer 0.17.0 canonicalizes reversed ranges on each axis,
+        # matching Excel: B1:B5 keep A{r}:$A$5 (reading A1:A5) and B6:B10
+        # normalize to A$5:$A{r} (reading A5:A10).
+        assert set(groups) == {"g:S!B1#5", "g:S!B6#5"}
+        assert _wired_cells(graph, "g:S!B1#5") == {(row, 1) for row in range(1, 6)}
+        assert _wired_cells(graph, "g:S!B6#5") == {(row, 1) for row in range(5, 11)}
+        assert groups["g:S!B1#5"]["value"] == 15.0
+        assert groups["g:S!B6#5"]["value"] == 11.0
 
     def test_lone_formula_reversed_columns_wires_precedents(self, tmp_path: Path):
         path = tmp_path / "lone_reversed_cols.xlsx"
@@ -164,7 +167,11 @@ class TestAnalyzeRangePrecedents:
         book.save(path)
 
         graph = analyze(path).graph
-        assert _wired_cells(graph, "g:S!A5#2") == {(1, 3), (1, 4)}
+        # A5 (=SUM(C$1:$C$1)) stays ordered while B5 (=SUM(D$1:$C$1))
+        # canonicalizes to =SUM($C$1:D$1) in formualizer 0.17.0, so the two
+        # cells split into exact singletons; A6:B6 both reverse and stay grouped.
+        assert _wired_cells(graph, "c:S!A5") == {(1, 3)}
+        assert _wired_cells(graph, "c:S!B5") == {(1, 3), (1, 4)}
         assert _wired_cells(graph, "g:S!A6#2") == {
             (row, col) for row in (2, 3) for col in (1, 2, 3)
         }
