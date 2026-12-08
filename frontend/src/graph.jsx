@@ -114,6 +114,7 @@ const edgeTypes = { layered: LayeredEdge };
 export function separateReciprocalEdge(edge, points, sourceSide, spacing = { x: 12, y: 12 }) {
   const hand = sourceSide === 'left' || sourceSide === 'right' ? 1 : -1;
   const route = points.filter((p, i) => !i || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
+  if (route.length < 2) return; // A route without a segment has no side.
   // A segment's direction turned a quarter towards its side, scaled per axis.
   const normals = route.slice(1).map((end, i) => ({
     x: -Math.sign(end.y - route[i].y) * spacing.x * hand,
