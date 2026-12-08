@@ -65,11 +65,25 @@ _DYNAMIC = {
 }
 
 
+_MAX_EXACT_F64_INT = 1 << 53
+
+
 def _input_engine_value(node: dict) -> Any:
     """The engine value of a literal input: its saved value, serials for dates."""
     value = node.get("cached_comparison_value", node.get("value"))
     if node.get("sourceDataType") == "e":
         value = {"type": "Error", "kind": _INPUT_ERROR_KINDS[value]}
+    elif (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and abs(value) > _MAX_EXACT_F64_INT
+    ):
+        # Excel stores every numeric cell as IEEE-754 double; formualizer 0.16+
+        # rejects Python ints outside +-2^53 with ValueError.
+        try:
+            value = float(value)
+        except OverflowError:
+            value = {"type": "Error", "kind": "Num"}
     return value
 
 
@@ -749,7 +763,6 @@ def _evaluate_index(
     import formualizer as fz
 
     from linexcel.engine import _register_legacy_normal_functions, is_too_deep
-    from linexcel.excel_compat import register_excel_functions, rewrite_formula
     from linexcel.implicit_intersection import implicit_intersection_reference
 
     for nid in closure:
@@ -784,7 +797,7 @@ def _evaluate_index(
     engine.set_deterministic_clock(
         dt.datetime.fromisoformat(context["timestampUtc"]), context["timezone"]
     )
-    register_excel_functions(engine, config.date_system)
+    engine.set_temporal_egress("serial")
     _register_legacy_normal_functions(engine, config.date_system)
     for sheet in nodes.meta["sheets"]:
         engine.add_sheet(sheet)
@@ -977,12 +990,7 @@ def _evaluate_index(
                         }
                     )
                     return result
-            engine.set_formula(
-                sheet,
-                row,
-                column,
-                rewrite_formula(evaluation_formula, sheet),
-            )
+            engine.set_formula(sheet, row, column, evaluation_formula)
     _load_inputs(engine, nodes.selected_input_cells(), external_sheets)
     array_anchors = [
         nodes[nid] for nid in reversed(topological) if nodes[nid].get("arrayBounds")

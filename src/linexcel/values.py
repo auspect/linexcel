@@ -51,14 +51,14 @@ class SpreadsheetError(str):
 
 #: Error kinds that are *not* a cell value: the engine reporting that it could
 #: not compute, rather than a result. ``NImpl`` is a function or operator it does
-#: not implement, such as the range intersection in ``=SUM(D2:D10 D5:D20)``, and
-#: ``Circ`` a reference cycle, which Excel resolves by convention rather than by
-#: computing. Neither may be shown as "the value linexcel recalculated", because
-#: linexcel recalculated nothing; the cell falls back to what the file stores.
-#: ``Spill`` is here too. formualizer 0.13.0 read a saved spill back as #SPILL!
-#: because the file's cached members blocked the anchor; 0.14.0 recalculates it
-#: (tests/test_formualizer_release_contracts.py). A #SPILL! that remains is still
-#: not a recalculated value, so the cell keeps the file's value, as Excel shows it.
+#: not implement, and ``Circ`` a reference cycle, which Excel resolves by
+#: convention rather than by computing. Neither may be shown as "the value
+#: linexcel recalculated", because linexcel recalculated nothing; the cell falls
+#: back to what the file stores. ``Spill`` is here too: formualizer 0.14+
+#: recalculates saved dynamic spills natively
+#: (tests/test_formualizer_release_contracts.py), and a ``#SPILL!`` that remains
+#: is still not a recalculated value, so the cell keeps the file's value, as
+#: Excel shows it.
 UNCOMPUTED_ERROR_KINDS = frozenset({"NImpl", "Cancelled", "Circ", "Spill"})
 
 

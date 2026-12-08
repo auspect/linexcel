@@ -646,17 +646,17 @@ wheels = [
 
 [[package]]
 name = "formualizer"
-version = "0.14.0"
+version = "0.17.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/4e/44/b49a1d3f0a31aaee440c918cd8cfff8b36140991ead501a34f819b11a0de/formualizer-0.14.0.tar.gz", hash = "sha256:f044980ae3bf90dfae274f0129fa07449a2b5e5286c355ca5b44ce84942d8428", size = 3564187, upload-time = "2026-11-08T15:49:49.795Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cc/60/92ce32af4554d3d7d79870f3ddf8d2a69c058f4abfc30863d55eff10d6cc/formualizer-0.17.0.tar.gz", hash = "sha256:a928da3119876798a14bb9ed3763b0d90139aaf5f9e2829bbad3794f607ea931", size = 4098135, upload-time = "2026-12-04T11:49:33.143Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4f/52/d4b8eed963b56a74bc3b1a033c2a0c82e45e4743bc7b8aa9c8d0f8444577/formualizer-0.14.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:67deaa0d42b0261b0f699f13dde39f9ae5bfd64f2419ffa5404941ac3b6a404a", size = 8878477, upload-time = "2026-11-08T15:49:31.793Z" },
-    { url = "https://files.pythonhosted.org/packages/30/a4/25f280429c9bf0f68f6896e8769f02108370b6892802ec4b1890fc8491c4/formualizer-0.14.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:e8c3b2670ebe614b39480416061e1e593e99bea97b9589c0d84f78f9b83327ed", size = 8390595, upload-time = "2026-11-08T15:49:34.317Z" },
-    { url = "https://files.pythonhosted.org/packages/77/40/c82425880c548bb2a24b616a72ed95407fe1869aacd0b8c36a2ace13b38d/formualizer-0.14.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:8f82ba2b7688bfe72ebd1f608bf487ad31b371e62250605cb638b8fa50d2b458", size = 8816635, upload-time = "2026-11-08T15:49:37.055Z" },
-    { url = "https://files.pythonhosted.org/packages/f3/4a/6588c92050edf67604e1a9201af65fb81bf566c9fc7cd162bf03cc49ad60/formualizer-0.14.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:d236387ac04e9f1c842a818f0cd2f0d4ee1e69a7aa522bc66859cb73ddab5ce5", size = 9199405, upload-time = "2026-11-08T15:49:39.871Z" },
-    { url = "https://files.pythonhosted.org/packages/a0/c7/1839f688f8290a7cd2d07e225ed6f7d260a19f1c19b0c1a8b02f738fee01/formualizer-0.14.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:ab474d4a220933b15ccf9af78d32f75ce3c467ca55cc54bcd18dd39732caa54b", size = 9023220, upload-time = "2026-11-08T15:49:42.572Z" },
-    { url = "https://files.pythonhosted.org/packages/1a/8e/b71c39de62a4ea8c5b41280d96d05106c7d9e2919e5fafc3ddc031688893/formualizer-0.14.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:1aac5cf7cb49b2155f215b598b24688de081174c78f490e534ad4ea86f297c8e", size = 9449373, upload-time = "2026-11-08T15:49:45.073Z" },
-    { url = "https://files.pythonhosted.org/packages/41/02/8c699de04309c2dc1e6cb52b5f25e16fcd67a68ac5e8d2ccdb82fd3cc6de/formualizer-0.14.0-cp310-abi3-win_amd64.whl", hash = "sha256:c42945cf42f0f448aa9c57f40f9e139efcb74136ec443a375c908163af95d9a7", size = 8841238, upload-time = "2026-11-08T15:49:47.602Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/31/5b0427053dc19387a5e98cf118d63cbfc9a799cb4d234d072977857b6da1/formualizer-0.17.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:262170d014609bf79c549ea1b2de47021e7185194eafa3188f6e347d50a76f4d", size = 9550222, upload-time = "2026-12-04T11:49:14.395Z" },
+    { url = "https://files.pythonhosted.org/packages/06/4d/0ec703aed27cc4ef74b00a20367f6fa3c84ea7db69dca30c7e97c358ffff/formualizer-0.17.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:3bf8087cd046ba10990c57ee6c0e18aeed15b2487368590f85688f5ad5ba400c", size = 8893565, upload-time = "2026-12-04T11:49:16.99Z" },
+    { url = "https://files.pythonhosted.org/packages/45/62/bb052b06cf3765fd388f3217e8463742444cdb9435cdb3d0a6915a90cfa6/formualizer-0.17.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:57693cb43323fa874c045e38a818da47814d61bf578e3a8f740344519255ea37", size = 9320354, upload-time = "2026-12-04T11:49:19.329Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/4d/94696e11c71e85264665a5baceb9b94cdb448adf34c84fd541725d975fd1/formualizer-0.17.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ae1c60aa8b05edd59f5bb8e81a35f5b78fb6f4e77c2c01aefa2e19e9235d1462", size = 9960604, upload-time = "2026-12-04T11:49:21.976Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/81/0a297d53fc488490fd468896293d91b66291f0fe993937180162862787fd/formualizer-0.17.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:d5c45615d9df11e5e528899fd0718d1a22788eb99a94fd1f8302c505f0570383", size = 9523322, upload-time = "2026-12-04T11:49:24.972Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/e8/80cd622dbb6507449877b24bc2e92199d02cde0ebfaf7001cd044d2ae407/formualizer-0.17.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:3f5d005c3f046b6e6c89ba71753e90fa91a37d3dd55c4d73d36bc0c7e59fa20a", size = 10208092, upload-time = "2026-12-04T11:49:27.752Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/82/760743ac0c1fa39e6fcf71d48efa7858f9e02102d5a22d892eb254ec4992/formualizer-0.17.0-cp310-abi3-win_amd64.whl", hash = "sha256:6cc5786a0361cc7c3d5dead72c38333ad50b41c8e36dc15d4fb943a6c8f95b48", size = 9787976, upload-time = "2026-12-04T11:49:30.474Z" },
 ]
 
 [[package]]
@@ -1071,7 +1071,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "datasette", specifier = ">=0.65.5,<1" },
-    { name = "formualizer", specifier = ">=0.10.1" },
+    { name = "formualizer", specifier = ">=0.17.0" },
     { name = "httpx", marker = "extra == 'ai'", specifier = ">=0.28,<1" },
     { name = "httpx", marker = "extra == 'all'", specifier = ">=0.28,<1" },
     { name = "httpx", marker = "extra == 'openai'", specifier = ">=0.28,<1" },

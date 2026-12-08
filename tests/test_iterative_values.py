@@ -54,8 +54,10 @@ def iterative_workbook(
 def test_iteration_cap_keeps_cycles_and_dependents_unverified(
     targeted, cache, divergent
 ):
+    # delta=0.0001 ensures three passes stay uncapped neither from 0 nor from
+    # the cached seed 105 (pass-3 delta is 0.000625 > 0.0001).
     graph = analyze_workbook(
-        iterative_workbook(cache=cache, divergent=divergent),
+        iterative_workbook(delta=0.0001, cache=cache, divergent=divergent),
         targets=["Model!C1", "Model!D1"] if targeted else None,
     )["graph"]
     nodes = {node.get("addr"): node for node in graph["nodes"] if node.get("formula")}
@@ -93,10 +95,26 @@ def test_a_converged_declared_iteration_can_be_reported(targeted):
     assert not any("did not converge" in w for w in graph["meta"]["warnings"])
 
 
+def test_cached_seed_can_converge_within_declared_iterations():
+    """formualizer 0.17.0 seeds circular formulas from cached values (#653)."""
+    graph = analyze_workbook(
+        iterative_workbook(count=3, delta=0.001, cache=True, divergent=False)
+    )["graph"]
+    nodes = {node.get("addr"): node for node in graph["nodes"] if node.get("formula")}
+    assert nodes["A1"]["value"] == pytest.approx(105.263125, abs=1e-9)
+    assert nodes["A1"]["valueSource"] == "engine"
+    assert not any("did not converge" in w for w in graph["meta"]["warnings"])
+
+
 def test_undeclared_iteration_does_not_approve_a_circular_result():
-    graph = analyze_workbook(iterative_workbook(count=100, iterate=False, cache=True))[
-        "graph"
-    ]
+    data = iterative_workbook(count=100, iterate=False, cache=True)
+    engine = _open_workbook(data, parallel=False)
+    engine.evaluate_all()
+    telemetry = engine.last_cycle_telemetry()
+    assert telemetry.iterated_sccs == 0
+    assert telemetry.live_cycles_witnessed >= 1
+
+    graph = analyze_workbook(data)["graph"]
     node = next(node for node in graph["nodes"] if node.get("addr") == "A1")
     assert node["valueSource"] == "file"
     assert any(

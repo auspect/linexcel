@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import math
+import posixpath
 import re
 import threading
 import zipfile
@@ -29,12 +30,11 @@ from linexcel.excel_compat import (
     CompatibleWorkbook,
     read_name_bindings,
     register_excel_functions,
-    rewrite_formula,
 )
 from linexcel.limits import limit_or_default
 from linexcel.loader import MAX_CELLS_PER_SHEET, _detect_epoch_1904
 from linexcel.progress import Reporter
-from linexcel.refs import a1, col_to_num, parse_ref, quote_sheet
+from linexcel.refs import a1, col_to_num, parse_ref, quote_sheet, split_sheet_prefix
 
 # Guards to stay responsive on large workbooks.
 SCAN_CHUNK_ROWS = 20_000
@@ -49,10 +49,14 @@ SCAN_CHUNK_CELLS = 1_000_000
 _BRACKETED_RE = re.compile(r"\[[^\]]*\]")
 #: A 3-D sheet span, such as ``'First:Last'!A1`` or ``First:Last!A1``. The engine reads
 #: the span as one sheet name and reports it missing.
-_SPAN_RE = re.compile(r"'[^']*:[^']*'!|(?<![\w$)])[A-Za-z_][\w.]*:[A-Za-z_][\w.]*!")
+_SPAN_RE = re.compile(
+    r"'(?:[^']|'')*:(?:[^']|'')*'!|(?<![\w$)])[^\W\d][\w.]*:[^\W\d][\w.]*!"
+)
 #: Error guards. A formula using one may well have a defined value despite a
 #: reference that cannot be resolved, so it is never isolated.
 _GUARD_RE = re.compile(r"\b(?:IFERROR|IFNA|ISERROR|ISERR|ISNA)\s*\(", re.IGNORECASE)
+#: Visibility-sensitive functions handled by the bounded visibility adapter.
+_VISIBILITY_FN_RE = re.compile(r"\b(?:SUBTOTAL|AGGREGATE)\s*\(", re.IGNORECASE)
 #: A sheet qualifier, quoted or bare. The lookbehind keeps ``#REF!`` out of the
 #: bare form: that is an error literal, not a sheet called REF.
 _SHEET_QUALIFIER_RE = re.compile(r"'((?:[^']|'')+)'!|(?<![#\w.$])([A-Za-z_][\w.]*)!")
@@ -130,20 +134,23 @@ class EngineSession:
 
 def _open_workbook(data: bytes, parallel: bool):
     """Instantiate the engine with the configured evaluation options."""
-    data, array_regions = _without_array_result_caches(data)
+    array_regions, all_array_regions = _read_array_regions(data)
     eval_config = fz.EvaluationConfig()
     eval_config.enable_parallel = parallel
     # The importer uses this option while converting formatted numeric cells
     # into dates; setting it after loading cannot undo a 1,462-day shift.
     eval_config.date_system = "1904" if _detect_epoch_1904(data) else "1900"
     iterate, count, delta = _iteration_options(data)
-    eval_config.cycle_policy = "iterate" if iterate else "error"
-    eval_config.iterate_max_iterations = count
-    eval_config.iterate_max_change = delta
+    if iterate:
+        eval_config.cycle_policy = "iterate"
+        eval_config.iterate_max_iterations = count
+        eval_config.iterate_max_change = delta
+    else:
+        eval_config.cycle_policy = "error"
     workbook = fz.Workbook.from_bytes(
         data, config=fz.WorkbookConfig(eval_config=eval_config)
     )
-    register_excel_functions(workbook, eval_config.date_system)
+    register_excel_functions(workbook)
     _register_legacy_normal_functions(workbook, eval_config.date_system)
     compatible = CompatibleWorkbook(workbook, read_name_bindings(data))
     compatible.array_regions = array_regions
@@ -155,20 +162,27 @@ def _open_workbook(data: bytes, parallel: bool):
     resolve_table, table_names = batch_table_resolver(data)
     registered_visibility = set()
     visibility_resolver = None
-    for sheet, row, col, _source_formula in _iter_formulas_xml(data):
+    for sheet, row, col, source_formula in _iter_formulas_xml(data):
+        folded = source_formula.casefold()
+        if (
+            "[" not in source_formula
+            and "formulatext" not in folded
+            and _SPAN_RE.search(source_formula) is None
+            and _VISIBILITY_FN_RE.search(source_formula) is None
+            and not any(name in folded for name in table_names)
+        ):
+            continue
         # Shared slaves must use the importer's translated formula, not their
         # master's unshifted package text.
         formula = workbook.get_formula(sheet, row, col)
         if formula:
-            rewritten = rewrite_formula(formula, sheet, compatible.names)
-            if not rewritten.startswith("="):
-                rewritten = "=" + rewritten
+            rewritten = formula if formula.startswith("=") else "=" + formula
             try:
                 rewritten = _rewrite_source_references(
                     rewritten, sheet, row, col, resolve_table, table_names
                 )
                 rewritten = _expand_3d_aggregates(rewritten, workbook.sheet_names)
-                if re.search(r"\b(?:SUBTOTAL|AGGREGATE)\s*\(", rewritten, re.I):
+                if _VISIBILITY_FN_RE.search(rewritten):
                     from linexcel.visibility import (
                         batch_visibility_resolver,
                         register_visibility_functions,
@@ -198,14 +212,14 @@ def _open_workbook(data: bytes, parallel: bool):
             if rewritten.removeprefix("=") != formula.removeprefix("="):
                 workbook.set_formula(sheet, row, col, rewritten)
                 compatible.originals[(sheet, row, col)] = formula
-    _restore_empty_text_inputs(compatible, data)
+    _restore_empty_text_inputs(compatible, data, all_array_regions)
 
     def adapt_scratch(formula, sheet):
         rewritten = _rewrite_source_references(
             formula, sheet, None, None, resolve_table, table_names
         )
         rewritten = _expand_3d_aggregates(rewritten, workbook.sheet_names)
-        if re.search(r"\b(?:SUBTOTAL|AGGREGATE)\s*\(", rewritten, re.I):
+        if _VISIBILITY_FN_RE.search(rewritten):
             from linexcel.visibility import (
                 batch_visibility_resolver,
                 register_visibility_functions,
@@ -289,19 +303,94 @@ def _expand_3d_aggregates(formula: str, sheets) -> str:
     return expanded if changed else formula
 
 
-def _without_array_result_caches(data: bytes):
-    """Remove saved array children from the engine's private package copy.
+def _dynamic_array_cm_indices(archive: zipfile.ZipFile) -> set[int]:
+    """Return 1-based cell-metadata (``cm``) indices denoting dynamic arrays."""
+    entries = {name.casefold(): name for name in archive.namelist()}
+    metadata_entry = None
+    rels_entry = entries.get("xl/_rels/workbook.xml.rels")
+    if rels_entry is not None:
+        try:
+            rels_root = ElementTree.fromstring(archive.read(rels_entry))
+            for rel in rels_root.findall(".//{*}Relationship"):
+                if (rel.get("Type") or "").endswith("/sheetMetadata"):
+                    target = (rel.get("Target") or "").replace("\\", "/")
+                    if target:
+                        normalized = (
+                            target.lstrip("/")
+                            if target.startswith("/")
+                            else posixpath.normpath(f"xl/{target}")
+                        )
+                        metadata_entry = entries.get(normalized.casefold())
+                        if metadata_entry is not None:
+                            break
+        except ElementTree.ParseError:
+            pass
+    if metadata_entry is None:
+        metadata_entry = entries.get("xl/metadata.xml")
+    if metadata_entry is None:
+        return set()
+    try:
+        root = ElementTree.fromstring(archive.read(metadata_entry))
+    except ElementTree.ParseError:
+        return set()
+    xldapr_types = {
+        index
+        for index, meta_type in enumerate(
+            root.findall("{*}metadataTypes/{*}metadataType"), 1
+        )
+        if meta_type.get("name") == "XLDAPR"
+    }
+    if not xldapr_types:
+        return set()
+    dynamic_futures: set[int] = set()
+    for future in root.findall("{*}futureMetadata"):
+        if future.get("name") != "XLDAPR":
+            continue
+        for index, block in enumerate(future.findall("{*}bk")):
+            props = block.find(".//{*}dynamicArrayProperties")
+            if props is not None and props.get("fDynamic", "0") in {"1", "true"}:
+                dynamic_futures.add(index)
+    if not dynamic_futures:
+        return set()
+    cm_indices: set[int] = set()
+    for cm_index, block in enumerate(root.findall("{*}cellMetadata/{*}bk"), 1):
+        for record in block.findall("{*}rc"):
+            try:
+                type_idx = int(record.get("t", ""))
+                val_idx = int(record.get("v", ""))
+            except ValueError:
+                continue
+            if type_idx in xldapr_types and val_idx in dynamic_futures:
+                cm_indices.add(cm_index)
+                break
+    return cm_indices
 
-    Excel serializes spill results as ordinary value cells. Importing those
-    values as inputs blocks fresh spilling; setting them to blank afterwards
-    still leaves native cells which shadow the spill. Original package bytes
-    remain available to source/cache readers outside this engine.
+
+def _read_array_regions(
+    data: bytes,
+) -> tuple[dict[tuple[str, int, int], Any], dict[str, list[Any]]]:
+    """Read declared source extents of Excel array anchors without rewriting the ZIP.
+
+    Returns ``(dynamic_regions, all_regions_by_sheet)``:
+
+    * ``dynamic_regions`` maps ``(sheet, row, col)`` to the declared ``Rect``
+      for Excel dynamic-array anchors (``XLDAPR`` ``cm`` metadata) only.
+      Targeted evaluation uses this to pull in anchors reached through saved
+      children, and ``_source_unavailable`` uses it to flag changed spill
+      extents.
+    * ``all_regions_by_sheet`` lists every declared ``<f t="array" ref="...">``
+      rectangle (dynamic and legacy CSE) per sheet so input restoration never
+      writes a saved array child back into the engine as a blocking literal.
+
+    Formualizer 0.14+ ignores saved dynamic-array children on load, and 0.15+
+    evaluates legacy CSE arrays in place in their fixed extent.
     """
     from linexcel.loader import _parse_sheet_targets
 
-    regions = {}
-    replacements = {}
+    dynamic_regions: dict[tuple[str, int, int], Any] = {}
+    all_by_sheet: dict[str, list[Any]] = {}
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        dynamic_cm = _dynamic_array_cm_indices(archive)
         paths = _parse_sheet_targets(
             archive.read("xl/workbook.xml").decode("utf-8"),
             archive.read("xl/_rels/workbook.xml.rels").decode("utf-8"),
@@ -310,7 +399,6 @@ def _without_array_result_caches(data: bytes):
             payload = archive.read(path)
             if b't="array"' not in payload:
                 continue
-            declared = []
             for cell in _CELL_RE.finditer(payload):
                 formula = _F_RE.search(cell.group(3))
                 if formula is None or b't="array"' not in formula.group(1):
@@ -320,47 +408,44 @@ def _without_array_result_caches(data: bytes):
                     parse_ref(reference.group(1).decode()) if reference else None
                 )
                 anchor = (int(cell.group(2)), col_to_num(cell.group(1).decode()))
-                if rectangle is not None and anchor == (rectangle.r1, rectangle.c1):
-                    declared.append(rectangle)
-                    regions[(sheet, *anchor)] = rectangle
-            if not declared:
-                continue
-
-            def drop_result(cell):
-                row, col = int(cell.group(2)), col_to_num(cell.group(1).decode())
-                if _F_RE.search(cell.group(3)) is None and any(
-                    rect.r1 <= row <= rect.r2
-                    and rect.c1 <= col <= rect.c2
-                    and (row, col) != (rect.r1, rect.c1)
-                    for rect in declared
-                ):
-                    return b""
-                return cell.group(0)
-
-            replacements[path] = _CELL_RE.sub(drop_result, payload)
-        if not replacements:
-            return data, regions
-        output = io.BytesIO()
-        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
-            for entry in archive.infolist():
-                target.writestr(
-                    entry,
-                    replacements.get(entry.filename, archive.read(entry.filename)),
-                )
-    return output.getvalue(), regions
+                if rectangle is None or anchor != (rectangle.r1, rectangle.c1):
+                    continue
+                all_by_sheet.setdefault(sheet, []).append(rectangle)
+                if dynamic_cm:
+                    open_tag = cell.group(0).split(b">", 1)[0]
+                    cm_match = re.search(rb'\bcm="(\d+)"', open_tag)
+                    if cm_match is not None and int(cm_match.group(1)) in dynamic_cm:
+                        dynamic_regions[(sheet, *anchor)] = rectangle
+    return dynamic_regions, all_by_sheet
 
 
-def _restore_empty_text_inputs(workbook, data: bytes) -> None:
-    """Preserve source strings the importer turns into blanks (including spaces)."""
+def _restore_empty_text_inputs(
+    workbook,
+    data: bytes,
+    array_regions_by_sheet: dict[str, list[Any]] | None = None,
+) -> None:
+    """Preserve empty/whitespace source strings that lack ``xml:space="preserve"``.
+
+    Real Excel writes ``sharedStrings.xml`` with ``xml:space="preserve"`` which
+    formualizer 0.17+ preserves natively; writers such as openpyxl emit bare
+    ``<c t="inlineStr"/>`` or ``<t> </t>`` without ``xml:space="preserve"``,
+    which the native XML reader trims or drops. Saved array children are
+    skipped so they never block spilling or overwrite CSE outputs.
+    """
+    from linexcel.lazy_store import _decode_xstring
     from linexcel.loader import _parse_sheet_targets
 
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
 
         def string_value(element):
-            return "".join(
+            raw_text = "".join(
                 text.text or ""
                 for text in element.findall("{*}t") + element.findall("{*}r/{*}t")
             )
+            try:
+                return _decode_xstring(raw_text)
+            except UnicodeDecodeError:
+                return raw_text
 
         shared = []
         if "xl/sharedStrings.xml" in archive.namelist():
@@ -375,27 +460,12 @@ def _restore_empty_text_inputs(workbook, data: bytes) -> None:
         for sheet, path in paths.items():
             if sheet not in workbook.sheet_names:
                 continue
+            sheet_arrays = (array_regions_by_sheet or {}).get(sheet, ())
             for _, cell in ElementTree.iterparse(
                 io.BytesIO(archive.read(path)), events=("end",)
             ):
                 if cell.tag.rsplit("}", 1)[-1] != "c":
                     continue
-                if cell.get("t", "n") == "n" and cell.find("{*}f") is None:
-                    # Importing formatted serial 60 as Python 1900-02-28 loses
-                    # Excel's fictitious leap day. Source numeric values are
-                    # authoritative inputs, never saved formula results.
-                    raw = cell.findtext("{*}v")
-                    rect = parse_ref(cell.get("r", ""))
-                    if raw is not None and rect is not None:
-                        try:
-                            number = float(raw)
-                        except ValueError:
-                            number = float("nan")
-                        if (
-                            math.isfinite(number)
-                            and workbook.get_value(sheet, rect.r1, rect.c1) != number
-                        ):
-                            workbook.set_value(sheet, rect.r1, rect.c1, number)
                 if (
                     cell.get("t") in {"inlineStr", "str", "s"}
                     and cell.find("{*}f") is None
@@ -408,35 +478,39 @@ def _restore_empty_text_inputs(workbook, data: bytes) -> None:
                         try:
                             value = shared[int(raw)]
                         except (ValueError, IndexError):
+                            cell.clear()
                             continue
                     else:
-                        value = raw
-                    rect = parse_ref(cell.get("r", ""))
-                    if (
-                        rect is not None
-                        and workbook.get_value(sheet, rect.r1, rect.c1) != value
-                    ):
-                        workbook.set_value(sheet, rect.r1, rect.c1, value)
+                        try:
+                            value = _decode_xstring(raw)
+                        except UnicodeDecodeError:
+                            value = raw
+                    if value == "" or value != value.strip():
+                        rect = parse_ref(cell.get("r", ""))
+                        if rect is not None and not any(
+                            arr.r1 <= rect.r1 <= arr.r2
+                            and arr.c1 <= rect.c1 <= arr.c2
+                            and (rect.r1, rect.c1) != (arr.r1, arr.c1)
+                            for arr in sheet_arrays
+                        ):
+                            if workbook.get_value(sheet, rect.r1, rect.c1) != value:
+                                workbook.set_value(sheet, rect.r1, rect.c1, value)
                 cell.clear()
 
 
 def _register_legacy_normal_functions(workbook, date_system: str) -> None:
-    """Bridge legacy aliases where Formualizer's built-in is not Excel-exact.
+    """Enforce Excel's one-argument arity on legacy ``NORMSDIST``.
 
-    Registering workbook-local functions preserves original formulas, traces
-    and scratch expressions. Newer Formualizer versions expose both aliases
-    globally. Its ``NORMDIST`` built-in matches the legacy Excel contract and
-    is kept. Its ``NORMSDIST`` accepts surplus arguments, so that alias keeps
-    the bridge to enforce Excel's one-argument arity. The callback must never
-    re-enter its workbook;
-    Formualizer explicitly permits using a separate workbook. That evaluator
-    owns only argument cells and delegates coercion and errors to the native
-    statistical functions, instead of approximating their Excel semantics.
+    Formualizer 0.17.0 exposes both ``NORMDIST`` and ``NORMSDIST`` natively.
+    ``NORMDIST`` matches Excel's 4-argument contract natively, whereas
+    ``NORMSDIST`` still accepts surplus arguments (e.g. ``NORMSDIST(1,2)``).
+    Override only ``NORMSDIST`` using a separate helper workbook that delegates
+    valid inputs to native ``NORM.S.DIST``.
     """
     native = None
     lock = threading.Lock()
 
-    def evaluate(modern: str, arguments: tuple) -> Any:
+    def evaluate(arguments: tuple) -> Any:
         nonlocal native
         with lock:
             if native is None:
@@ -444,7 +518,7 @@ def _register_legacy_normal_functions(workbook, date_system: str) -> None:
                 config.enable_parallel = False
                 config.date_system = date_system
                 native = fz.Workbook(config=fz.WorkbookConfig(eval_config=config))
-                for name in ("Result", "Arg1", "Arg2", "Arg3", "Arg4"):
+                for name in ("Result", "Arg1"):
                     native.add_sheet(name)
             references = []
             for index, argument in enumerate(arguments, 1):
@@ -452,44 +526,23 @@ def _register_legacy_normal_functions(workbook, date_system: str) -> None:
                 if isinstance(argument, list):
                     rows = argument or [[None]]
                     height, width = len(rows), len(rows[0])
-                    native.sheet(sheet).set_values_batch(1, 1, height, width, rows)
+                    native.sheet(sheet).set_values(1, 1, rows)
                     references.append(f"{sheet}!A1:{a1(height, width)}")
                 else:
                     native.set_value(sheet, 1, 1, argument)
                     references.append(f"{sheet}!A1")
-            if modern == "NORM.S.DIST":
-                references.append("TRUE")
-            native.set_formula("Result", 1, 1, f"={modern}({','.join(references)})")
+            references.append("TRUE")
+            native.set_formula("Result", 1, 1, f"=NORM.S.DIST({','.join(references)})")
             return native.evaluate_cell("Result", 1, 1)
 
-    # Formualizer's current native NORMSDIST accepts extra arguments, contrary
-    # to Excel. Override only this alias so its signature and error handling
-    # remain compatible while its callback still delegates valid inputs to the
-    # native NORM.S.DIST implementation.
     workbook.register_function(
         "NORMSDIST",
-        lambda *args: evaluate("NORM.S.DIST", args),
+        lambda *args: evaluate(args),
         min_args=1,
         max_args=1,
         thread_safe=False,
         allow_override_builtin=True,
     )
-
-    # Formualizer 0.11's NORMDIST built-in matches the legacy contract. Keep
-    # that validated implementation. Older releases do not expose the alias,
-    # so register the same native-backed bridge for them.
-    try:
-        workbook.register_function(
-            "NORMDIST",
-            lambda *args: evaluate("NORM.DIST", args),
-            min_args=4,
-            max_args=4,
-            thread_safe=False,
-        )
-    except RuntimeError as exc:
-        conflict = "Custom function NORMDIST conflicts with a global function"
-        if conflict not in str(exc):
-            raise
 
 
 def _iteration_options(data: bytes) -> tuple[bool, int, float]:
@@ -552,7 +605,7 @@ def boot_engine(
     with reporter.phase("engine evaluation") as progress:
         progress.step("loading workbook")
         reporter.operation("engine evaluation", "preparing workbook package")
-        data, chartsheets = _without_chartsheets(data)
+        chartsheets = _chartsheet_names(data)
         if chartsheets:
             warnings.append(
                 f"Chartsheet(s) skipped: {', '.join(chartsheets)}. A chartsheet "
@@ -721,6 +774,8 @@ def _cycle_unavailable(
     if (
         not evaluation_failed
         and not capped
+        and not getattr(telemetry, "nan_converged", False)
+        and (not iterate or telemetry.converged_sccs == telemetry.iterated_sccs)
         and (iterate or not telemetry.live_cycles_witnessed)
     ):
         if iterate and telemetry.iterated_sccs:
@@ -922,9 +977,13 @@ def _source_unavailable(
             continue
         address = f"{quote_sheet(cell[0])}!{a1(cell[1], cell[2])}"
         try:
-            trace = engine.trace([address]).to_dict()
-            spill = trace["nodes"][address]["cell"].get("spill") or {}
-            observed = parse_ref(spill.get("extent") or "")
+            trace = engine.trace([address])
+            root_spill = trace.roots[0].cell.spill if trace.roots else None
+            observed = parse_ref(
+                (getattr(root_spill, "extent", None) or "")
+                if root_spill is not None
+                else ""
+            )
             if observed is None and expected.ncells == 1:
                 continue
             if observed is not None and (
@@ -1083,31 +1142,153 @@ def _evaluate_targets(
         )
 
     trace = trace_roots()
-    # Before the first recalculation, native traces do not connect a saved
-    # array child to its anchor. Recover those edges from declared source
-    # regions, including anchors reached through another array's inputs.
+    # Formualizer 0.17.0 traces cell/range defined names natively, but stops at
+    # formula-defined names (resolution.kind == Formula, targets == []), and
+    # before the first recalculation does not connect a saved dynamic-array
+    # child to its anchor. Expand both in a single fixed-point loop so names on
+    # dynamic-array anchors and dynamic arrays reached via names are both
+    # recovered into the traced subgraph.
+    name_bindings = getattr(engine, "names", None)
+    sheet_names = getattr(name_bindings, "sheet_names", {}) if name_bindings else {}
     pending_arrays = dict(getattr(engine, "array_regions", {}))
-    while pending_arrays:
-        rectangles = [parse_ref(address) for address in trace.nodes.keys()]
-        added = []
-        for cell, bounds in pending_arrays.items():
-            if any(
-                rect is not None
-                and rect.sheet == cell[0]
-                and rect.r1 <= bounds.r2
-                and rect.r2 >= bounds.r1
-                and rect.c1 <= bounds.c2
-                and rect.c2 >= bounds.c1
-                for rect in rectangles
-            ):
-                added.append(cell)
-        if not added:
+    roots_set = set(roots)
+    expanded_names: set[tuple[str | None, str]] = set()
+    name_trace_incomplete = False
+    while True:
+        added_any = False
+        if name_bindings:
+            for link in getattr(trace, "links", ()):
+                ref = getattr(link, "reference", None)
+                res = getattr(ref, "resolution", None)
+                if getattr(res, "kind", None) != fz.NameResolutionKind.Formula:
+                    continue
+                raw_name = getattr(ref, "name", None) or ""
+                qualified_name, bare_name = split_sheet_prefix(raw_name)
+                source_rect = parse_ref(getattr(link.source, "address", "") or "")
+                source_sheet = source_rect.sheet if source_rect else None
+                if qualified_name is not None:
+                    initial_scope = sheet_names.get(
+                        qualified_name.casefold(), qualified_name
+                    )
+                elif source_sheet is not None:
+                    initial_scope = sheet_names.get(
+                        source_sheet.casefold(), source_sheet
+                    )
+                else:
+                    initial_scope = None
+                key = (initial_scope, bare_name.upper())
+                if key in expanded_names:
+                    continue
+                expanded_names.add(key)
+                pending_exprs = [
+                    (getattr(res, "formula", None) or "", initial_scope, 0)
+                ]
+                seen_names: set[tuple[str | None, str]] = {key}
+                while pending_exprs:
+                    expr, scope, depth = pending_exprs.pop()
+                    if not expr:
+                        continue
+                    if depth > 32 or is_too_deep(expr):
+                        name_trace_incomplete = True
+                        continue
+                    try:
+                        parsed = fz.parse(expr if expr.startswith("=") else "=" + expr)
+                    except Exception:
+                        name_trace_incomplete = True
+                        continue
+                    for r in parsed.walk_refs():
+                        if isinstance(r, fz.CellRef):
+                            ref_sheet = r.sheet or scope
+                            if ref_sheet:
+                                ref_sheet = sheet_names.get(
+                                    ref_sheet.casefold(), ref_sheet
+                                )
+                            if ref_sheet in engine_sheets:
+                                addr = f"{quote_sheet(ref_sheet)}!{a1(r.row, r.col)}"
+                                if addr not in roots_set:
+                                    roots_set.add(addr)
+                                    roots.append(addr)
+                                    added_any = True
+                            continue
+                        if isinstance(r, fz.RangeRef):
+                            if r.start is None or r.end is None:
+                                name_trace_incomplete = True
+                                continue
+                            ref_sheet = r.sheet or scope
+                            if ref_sheet:
+                                ref_sheet = sheet_names.get(
+                                    ref_sheet.casefold(), ref_sheet
+                                )
+                            if ref_sheet not in engine_sheets:
+                                continue
+                            r1, r2 = (
+                                min(r.start.row, r.end.row),
+                                max(r.start.row, r.end.row),
+                            )
+                            c1, c2 = (
+                                min(r.start.col, r.end.col),
+                                max(r.start.col, r.end.col),
+                            )
+                            if (r2 - r1 + 1) * (c2 - c1 + 1) > TRACE_RANGE_MEMBERS:
+                                name_trace_incomplete = True
+                                continue
+                            for row in range(r1, r2 + 1):
+                                for col in range(c1, c2 + 1):
+                                    addr = f"{quote_sheet(ref_sheet)}!{a1(row, col)}"
+                                    if addr not in roots_set:
+                                        roots_set.add(addr)
+                                        roots.append(addr)
+                                        added_any = True
+                            continue
+                        if isinstance(r, fz.NamedRangeRef):
+                            qualified, bare = split_sheet_prefix(r.name)
+                            upper = bare.upper()
+                            if qualified is not None:
+                                lookup_scope = sheet_names.get(
+                                    qualified.casefold(), qualified
+                                )
+                                nested = name_bindings.get((lookup_scope, upper))
+                                next_scope = lookup_scope
+                            else:
+                                canonical_scope = (
+                                    sheet_names.get(scope.casefold(), scope)
+                                    if scope
+                                    else None
+                                )
+                                nested = name_bindings.get((canonical_scope, upper))
+                                if nested is not None:
+                                    next_scope = canonical_scope
+                                else:
+                                    nested = name_bindings.get((None, upper))
+                                    next_scope = scope
+                            seen_key = (next_scope, upper)
+                            if nested and seen_key not in seen_names:
+                                seen_names.add(seen_key)
+                                pending_exprs.append((nested, next_scope, depth + 1))
+        if pending_arrays:
+            rectangles = [parse_ref(address) for address in trace.nodes.keys()]
+            added_arrays = [
+                cell
+                for cell, bounds in pending_arrays.items()
+                if any(
+                    rect is not None
+                    and rect.sheet == cell[0]
+                    and rect.r1 <= bounds.r2
+                    and rect.r2 >= bounds.r1
+                    and rect.c1 <= bounds.c2
+                    and rect.c2 >= bounds.c1
+                    for rect in rectangles
+                )
+            ]
+            for sheet, row, col in added_arrays:
+                pending_arrays.pop((sheet, row, col))
+                address = f"{quote_sheet(sheet)}!{a1(row, col)}"
+                if address not in roots_set:
+                    roots_set.add(address)
+                    roots.append(address)
+                    added_any = True
+        if not added_any:
             break
-        for sheet, row, col in added:
-            pending_arrays.pop((sheet, row, col))
-            address = f"{quote_sheet(sheet)}!{a1(row, col)}"
-            if address not in roots:
-                roots.append(address)
         trace = trace_roots()
     reachable: set[tuple[str, int, int]] = set(targets)
     for key in trace.nodes.keys():
@@ -1125,7 +1306,7 @@ def _evaluate_targets(
                 f"the limit to preserve the complete traced lineage. "
                 f"Target evaluation was not started"
             )
-    if trace.truncation.incomplete:
+    if trace.truncation.incomplete or name_trace_incomplete:
         if trace_evidence is not None:
             trace_evidence["incomplete"] = True
         warnings.append(
@@ -1303,7 +1484,11 @@ def _find_unresolvable(
     from linexcel.structured_refs import batch_table_resolver
 
     resolve_table, table_names = batch_table_resolver(data)
-    ordered_sheets = list(read_name_bindings(data).sheet_names.values())
+    ordered_sheets = [
+        sheet
+        for sheet in read_name_bindings(data).sheet_names.values()
+        if sheet in engine_sheets
+    ]
     for sheet, row, col, formula in _iter_formulas_xml(data):
         evaluation_formula = formula
         try:
@@ -1356,7 +1541,7 @@ def _iter_formulas_xml(data: bytes):
                     if f is None:
                         continue
                     text = f.group(2)
-                    if text is None:
+                    if not text:
                         # A shared-formula slave: same formula as its master.
                         si = _SI_RE.search(f.group(1))
                         text = shared.get(si.group(1)) if si else None
@@ -1528,57 +1713,36 @@ def _find_too_deep(
     return suspects, first or ("", 0, 0)
 
 
-def _without_chartsheets(data: bytes) -> tuple[bytes, list[str]]:
-    """The package with its chartsheet ``<sheet>`` entries cut, and their names.
+def _chartsheet_names(data: bytes) -> list[str]:
+    """Return the names of any chartsheets in the package without rewriting it.
 
-    formualizer's reader refuses a workbook holding a chartsheet outright with
-    ``Expecting a worksheet, got chartsheet``, however many real worksheets
-    sit beside it. A chartsheet holds a chart and no cells, so cutting its
-    entry from ``workbook.xml`` costs the lineage nothing and lets the rest
-    of the workbook through. The names come back so the caller can say which.
+    Formualizer 0.13+ ignores chartsheets natively on load; linexcel still
+    lists their names in warnings so users know why they are absent from the
+    worksheet lineage.
     """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            rels = zf.read("xl/_rels/workbook.xml.rels").decode("utf-8", "ignore")
-            wb_xml = zf.read("xl/workbook.xml").decode("utf-8", "ignore")
+            rels_root = ElementTree.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            wb_root = ElementTree.fromstring(zf.read("xl/workbook.xml"))
     except Exception:
-        return data, []
-    chartsheet_ids: set[str] = set()
-    for rel in re.finditer(r"<Relationship\b([^>]+)>", rels):
-        attrs = rel.group(1)
-        type_m = re.search(r'\bType="([^"]*)"', attrs)
-        id_m = re.search(r'\bId="([^"]+)"', attrs)
-        if type_m and id_m and type_m.group(1).endswith("/chartsheet"):
-            chartsheet_ids.add(id_m.group(1))
+        return []
+    chartsheet_ids = {
+        rel.get("Id")
+        for rel in rels_root.findall(".//{*}Relationship")
+        if (rel.get("Type") or "").endswith("/chartsheet") and rel.get("Id")
+    }
     if not chartsheet_ids:
-        return data, []
+        return []
 
     names: list[str] = []
-
-    def drop(m: re.Match[str]) -> str:
-        attrs = m.group(1)
-        rid_m = re.search(r'\br:id="([^"]+)"', attrs)
-        if not rid_m or rid_m.group(1) not in chartsheet_ids:
-            return m.group(0)
-        name_m = re.search(r'\bname="([^"]*)"', attrs)
-        names.append(unescape(name_m.group(1), _XML_ENTITIES) if name_m else "?")
-        return ""
-
-    # ``<sheet>`` has no children, so the element is always self-closing.
-    new_wb_xml = re.sub(r"<sheet\b([^>]+)/>", drop, wb_xml)
-    if not names:
-        return data, []
-    out = io.BytesIO()
-    with (
-        zipfile.ZipFile(io.BytesIO(data)) as zf,
-        zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout,
-    ):
-        for entry in zf.infolist():
-            payload = zf.read(entry.filename)
-            if entry.filename == "xl/workbook.xml":
-                payload = new_wb_xml.encode("utf-8")
-            zout.writestr(entry, payload)
-    return out.getvalue(), names
+    for sheet in wb_root.findall(".//{*}sheet"):
+        rid = next(
+            (v for k, v in sheet.attrib.items() if k.rsplit("}", 1)[-1] == "id"),
+            None,
+        )
+        if rid in chartsheet_ids:
+            names.append(sheet.get("name") or "?")
+    return names
 
 
 def _blank_formulas_in_package(
@@ -1586,7 +1750,7 @@ def _blank_formulas_in_package(
 ) -> bytes:
     """Copy the package with the quarantined cells' ``<f>`` elements cut out.
 
-    Blanking through the engine (``set_value`` / ``set_values_batch``) costs it
+    Blanking through the engine (``set_value`` / ``set_values``) costs it
     a graph notice per cell, measured near 1.5 ms each even batched, so the
     tens of thousands of external-reference cells a real workbook lands here
     with meant minutes spent mutating. Cutting the elements out of the XML is a

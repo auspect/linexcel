@@ -41,10 +41,6 @@ def _evaluate_workbook(cells, mode):
     return engine
 
 
-@pytest.mark.skipif(
-    FORMUALIZER_VERSION < Version("0.11.0"),
-    reason="Left-associative powers and AND/OR error propagation require 0.11.0.",
-)
 @pytest.mark.parametrize(
     ("formula", "expected"),
     [
@@ -58,10 +54,6 @@ def test_power_associativity_and_logical_errors(mode, formula, expected):
     assert engine.get_value("S", 1, 4) == expected
 
 
-@pytest.mark.skipif(
-    FORMUALIZER_VERSION < Version("0.11.1"),
-    reason="Literal percent, underscore and backslash criteria require 0.11.1.",
-)
 @pytest.mark.parametrize(
     ("formula", "expected"),
     [
@@ -92,17 +84,6 @@ def test_criteria_keep_sql_like_characters_literal(mode, formula, expected):
     assert engine.get_value("S", 1, 4) == expected
 
 
-@pytest.mark.skipif(
-    FORMUALIZER_VERSION < Version("0.11.1"),
-    reason="Literal percent and underscore criteria require 0.11.1.",
-)
-@pytest.mark.xfail(
-    FORMUALIZER_VERSION == Version("0.14.0"),
-    strict=True,
-    raises=AssertionError,
-    reason="0.14.0 copied COUNTIF families treat literal _/% as wildcards; "
-    "upstream fix is unreleased (2026-11-13 upgrade-plan addendum).",
-)
 @pytest.mark.parametrize("criterion", ["a_c", "50%"])
 def test_copied_countif_families_keep_sql_like_characters_literal(mode, criterion):
     labels = ["a_c", "abc", "50%", "50x"]
@@ -121,10 +102,6 @@ def test_copied_countif_families_keep_sql_like_characters_literal(mode, criterio
     assert [engine.get_value("S", row, 4) for row in matching_rows] == [10] * 20
 
 
-@pytest.mark.skipif(
-    FORMUALIZER_VERSION < Version("0.11.1"),
-    reason="AGGREGATE options 4-7 require 0.11.1.",
-)
 @pytest.mark.parametrize(
     ("option", "expected"),
     [
@@ -209,11 +186,6 @@ def _saved_dynamic_spill():
     return target.getvalue()
 
 
-@pytest.mark.skipif(
-    FORMUALIZER_VERSION < Version("0.14.0"),
-    reason="0.13.0 reads a saved spill back as #SPILL! because its cached members "
-    "block the anchor; values.UNCOMPUTED_ERROR_KINDS keeps the file's value then.",
-)
 def test_saved_dynamic_spill_recalculates(mode):
     data = _saved_dynamic_spill()
     engine = (
@@ -227,45 +199,50 @@ def test_saved_dynamic_spill_recalculates(mode):
     assert engine.get_value("S", 1, 3) == 6
 
 
-@pytest.mark.parametrize("formula", ["=SUM(A7:$A$5)", "=SUM(B5:A7)"])
-def test_bounded_reversed_range_raises_ref(mode, formula):
-    """formualizer 0.10.1 and 0.14.0 raise #REF! on bounded reversed ranges.
-
-    Upstream: https://github.com/PSU3D0/formualizer/issues/599.
-    When a release calculates these ranges, update the limit in
-    ``docs/guide/coverage.md`` and note that upstream issue 599 is resolved.
-    """
-    cells = {f"A{row}": row for row in range(1, 8)}
-    cells.update({f"B{row}": row * 10 for row in range(1, 8)})
-    cells["D1"] = formula
-    try:
-        engine = _evaluate_workbook(cells, mode)
-    except fz.ExcelEvaluationError as exc:
-        assert "#REF!" in str(exc)
-        return
-    pytest.fail(
-        f"formualizer {FORMUALIZER_VERSION} now evaluates bounded reversed "
-        f"range {formula!r} ({engine.get_value('S', 1, 4)!r}) without raising "
-        "#REF!; update the limit in docs/guide/coverage.md and note that "
-        "upstream issue 599 is resolved."
-    )
-
-
-@pytest.mark.parametrize("formula", ["=SUM(B:A)", "=SUM(7:5)"])
-def test_whole_axis_reversed_range_returns_ref(mode, formula):
-    """formualizer 0.10.1 and 0.14.0 return #REF! on whole-axis reversed ranges.
-
-    Upstream: https://github.com/PSU3D0/formualizer/issues/599.
-    When a release calculates these ranges, update the limit in
-    ``docs/guide/coverage.md`` and note that upstream issue 599 is resolved.
-    """
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("=SUM(A7:$A$5)", 18.0),
+        ("=SUM(B5:A7)", 198.0),
+        ("=SUM(B:A)", 308.0),
+        ("=SUM(7:5)", 198.0),
+    ],
+)
+def test_reversed_ranges_evaluate_natively(mode, formula, expected):
+    """formualizer 0.17.0 normalizes reversed ranges on each axis (#599)."""
     cells = {f"A{row}": row for row in range(1, 8)}
     cells.update({f"B{row}": row * 10 for row in range(1, 8)})
     cells["D1"] = formula
     engine = _evaluate_workbook(cells, mode)
-    value = engine.get_value("S", 1, 4)
-    assert value == {"type": "Error", "kind": "Ref"}, (
-        f"formualizer {FORMUALIZER_VERSION} now evaluates whole-axis reversed "
-        f"range {formula!r} to {value!r} instead of #REF!; update the limit in "
-        "docs/guide/coverage.md and note that upstream issue 599 is resolved."
+    assert engine.get_value("S", 1, 4) == expected
+
+
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ("=SUM(A1:A3 A2:A3)", 5.0),
+        ("=SUM(A1:A2 B1:B2)", {"type": "Error", "kind": "Null"}),
+    ],
+)
+def test_range_intersection_operator_evaluates_natively(mode, formula, expected):
+    """formualizer 0.17.0 implements the space range-intersection operator (#655)."""
+    cells = {"A1": 1, "A2": 2, "A3": 3, "B1": 10, "B2": 20, "D1": formula}
+    engine = _evaluate_workbook(cells, mode)
+    assert engine.get_value("S", 1, 4) == expected
+
+
+def test_runtime_cycle_detection_evaluates_untaken_if_loop_and_stamps_live_loop(mode):
+    """formualizer 0.15.0+ detects cycles at runtime by default (#570)."""
+    engine = _evaluate_workbook(
+        {
+            "A1": "=IF(FALSE,B1,10)",
+            "B1": "=A1*1.1",
+            "C1": "=D1+1",
+            "D1": "=C1+1",
+        },
+        mode,
     )
+    assert engine.get_value("S", 1, 1) == 10.0
+    assert engine.get_value("S", 1, 2) == pytest.approx(11.0)
+    assert engine.get_value("S", 1, 3) == {"type": "Error", "kind": "Circ"}
+    assert engine.get_value("S", 1, 4) == {"type": "Error", "kind": "Circ"}

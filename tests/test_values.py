@@ -1065,26 +1065,64 @@ class TestUncomputableFormulas:
         resolver = resolver_for({(SHEET, 1, 1): error("Spill")}, cached, [])
         assert resolver.value(SHEET, 1, 1) == (7, "file", None)
 
-    def test_the_range_intersection_operator_claims_no_value(self):
+    def test_the_range_intersection_operator_evaluates_natively(self):
+        # formualizer 0.17.0 implements Excel's space intersection operator (#655).
+        graph = graph_of(
+            {
+                "A1": 1,
+                "A2": 2,
+                "A3": 3,
+                "B1": "=SUM(A1:A3 A2:A3)",
+                "B2": "=SUM(A1:A2 C1:C2)",
+            }
+        )
+        assert node_of(graph, "c:S!B1")["value"] == 5.0
+        assert node_of(graph, "c:S!B1")["valueSource"] == "engine"
+        assert node_of(graph, "c:S!B2")["value"] == "#NULL!"
+        assert node_of(graph, "c:S!B2")["valueSource"] == "engine"
+
+    @staticmethod
+    def _graph_with_nimpl(monkeypatch):
+        """Inject a deterministic NImpl error from the native engine."""
+        import linexcel.engine as eng
+        from linexcel.execution import ExecutionPolicy
+
+        real_open = eng._open_workbook
+
+        def open_with_unimpl(data, parallel):
+            workbook = real_open(data, parallel)
+            workbook.register_function(
+                "TEST_UNIMPL",
+                lambda *_args: error("NImpl"),
+                min_args=0,
+                max_args=255,
+            )
+            return workbook
+
+        monkeypatch.setattr(eng, "_open_workbook", open_with_unimpl)
+        return analyze_workbook(
+            build({"A1": 1, "B1": "=TEST_UNIMPL(A1)"}),
+            "values.xlsx",
+            execution=ExecutionPolicy(isolated=False),
+        )["graph"]
+
+    def test_an_unimplemented_formula_claims_no_value(self, monkeypatch):
         # A workbook openpyxl wrote caches nothing, so there is no file value to
         # fall back to either: the cell must simply claim none.
-        graph = graph_of({"A1": 1, "A2": 2, "A3": 3, "B1": "=SUM(A1:A3 A2:A3)"})
+        graph = self._graph_with_nimpl(monkeypatch)
         node = node_of(graph, "c:S!B1")
         assert node["value"] is None
         assert "valueSource" not in node
 
-    def test_the_unimplemented_cells_are_named_in_the_warnings(self):
-        graph = graph_of({"A1": 1, "A2": 2, "A3": 3, "B1": "=SUM(A1:A3 A2:A3)"})
+    def test_the_unimplemented_cells_are_named_in_the_warnings(self, monkeypatch):
+        graph = self._graph_with_nimpl(monkeypatch)
         assert any(
             "could not be computed by the engine" in w and "S!B1" in w
             for w in graph["meta"]["warnings"]
         )
 
-    def test_an_unimplemented_step_reads_as_not_evaluated(self):
-        steps = node_of(
-            graph_of({"A1": 1, "A2": 2, "A3": 3, "B1": "=SUM(A1:A3 A2:A3)"}),
-            "c:S!B1",
-        )["steps"]
+    def test_an_unimplemented_step_reads_as_not_evaluated(self, monkeypatch):
+        steps = node_of(self._graph_with_nimpl(monkeypatch), "c:S!B1")["steps"]
         assert steps["evaluated"] is False
         assert steps["value"] is None
 
