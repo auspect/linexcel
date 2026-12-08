@@ -39,12 +39,11 @@ from linexcel.values import (
 
 _INPUT_ERROR_KINDS = {value: kind for kind, value in ERROR_KIND_TEXT.items()}
 
-#: Rows per ``set_values_batch`` call when range inputs are loaded. In
-#: formualizer 0.14.0 the cost of one call grows faster than its row count
-#: (3.4 µs a cell for 10,000 rows, 53 µs for 250,000); chunks of 1,000 to
-#: 10,000 rows load 500,000 ledger cells in under 2 s instead of 25 s in one
-#: call or 42 s cell by cell (docs/critical_review.md, F19).
-INPUT_CHUNK_ROWS = 10_000
+#: Cells per ``set_cells`` batch when streaming selected literal inputs into
+#: formualizer 0.16+. ``set_cells`` scales linearly (0.11 µs/cell at 250k cells)
+#: and accepts sparse ``(row, col, value)`` triples without covering gaps or
+#: formula cells; bounding each batch keeps peak Python list memory small.
+INPUT_BATCH_CELLS = 50_000
 
 _VOLATILE = {"RAND", "RANDBETWEEN", "RANDARRAY", "NOW", "TODAY"}
 _PATTERN_CELL = r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]*"
@@ -87,26 +86,24 @@ def _input_engine_value(node: dict) -> Any:
     return value
 
 
-def _load_inputs(engine, inputs, sheet_alias: dict, chunk_rows: int = INPUT_CHUNK_ROWS):
-    """Write selected literal inputs into the engine, in vertical runs.
+def _load_inputs(
+    engine, inputs, sheet_alias: dict, batch_cells: int = INPUT_BATCH_CELLS
+):
+    """Write selected literal inputs into the engine in sparse ``set_cells`` batches.
 
     ``inputs`` are ordered by sheet, row and column; each has at least its
-    position, saved value and storage type (``selected_input_cells``).
-    Consecutive rows of one
-    column form a run, written with one ``set_values_batch`` call per chunk of
-    at most ``chunk_rows`` rows. A blank input is never written, so it ends a
-    run, and so does any position that is not a selected input: a batch never
-    covers a formula cell or a cell outside the closure.
+    position, saved value and storage type (``selected_input_cells``). Blanks
+    are skipped and only selected input coordinates are sent, so a batch never
+    overwrites a formula cell or a cell outside the closure.
     """
-    runs: dict[int, tuple[int, list]] = {}
-    current = None
+    current: str | None = None
+    batch: list[tuple[int, int, Any]] = []
 
-    def flush(column: int) -> None:
-        start, values = runs.pop(column)
-        if len(values) == 1:
-            engine.set_value(current, start, column, values[0])
-        else:
-            engine.set_values_batch(current, start, column, [[v] for v in values])
+    def flush() -> None:
+        nonlocal batch
+        if current is not None and batch:
+            engine.set_cells(current, batch)
+            batch = []
 
     for node in inputs:
         value = _input_engine_value(node)
@@ -114,19 +111,12 @@ def _load_inputs(engine, inputs, sheet_alias: dict, chunk_rows: int = INPUT_CHUN
             continue
         sheet = sheet_alias.get(node["sheet"], node["sheet"])
         if sheet != current:
-            for column in list(runs):
-                flush(column)
+            flush()
             current = sheet
-        row, column = node["row"], node["column"]
-        run = runs.get(column)
-        if run is not None and run[0] + len(run[1]) == row and len(run[1]) < chunk_rows:
-            run[1].append(value)
-            continue
-        if run is not None:
-            flush(column)
-        runs[column] = (row, [value])
-    for column in list(runs):
-        flush(column)
+        batch.append((node["row"], node["column"], value))
+        if len(batch) >= batch_cells:
+            flush()
+    flush()
 
 
 def _json(value: Any) -> Any:
@@ -1021,10 +1011,9 @@ def _evaluate_index(
         spill_evidence = []
         for anchor in array_anchors:
             address = _id(anchor["sheet"], anchor["cell"])
-            trace = engine.trace([address]).to_dict()
-            observed = (
-                trace.get("nodes", {}).get(address, {}).get("cell", {}).get("spill", {})
-            ) or {}
+            trace_obj = engine.trace([address])
+            root_spill = trace_obj.roots[0].cell.spill if trace_obj.roots else None
+            observed = root_spill.to_dict() if root_spill is not None else {}
             extent = parse_ref(observed.get("extent") or "")
             expected = anchor["arrayBounds"]
             spill_evidence.append(
