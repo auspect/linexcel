@@ -543,7 +543,7 @@ def test_limit_inputs_show_server_defaults_and_capture_runs_long(browser):
         assert submitted[0]["budget"] == {"seconds": 3600, "memoryMb": 8192}
         page.locator("#tab-diagnostics").click()
         playwright.expect(page.locator("#runtime-limits")).to_contain_text(
-            "161 / 150000 MiB"
+            "161 / 150000 Mio"
         )
         assert errors == []
     finally:

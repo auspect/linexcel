@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A formula not analyzed within the import's time budget is explained once in
   the Nodes tab after its recalculation is refused, as in the Graph tab: the
   refusal no longer repeats the same explanation in a second banner.
+- Settings › Operation limits keeps a value when it is committed (the field
+  left, Enter, Done, a reset or a proposed budget), not at every keystroke:
+  typing 999 over 25 minutes and pressing Escape gives back 25, not the 9 typed
+  on the way. The budget line of the Diagnostics tab shows the kept values,
+  also while a field is being edited, in Mio in French and MiB in English.
 
 ## [1.22.0] — 2026-12-08
 
