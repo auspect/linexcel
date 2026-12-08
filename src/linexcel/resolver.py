@@ -577,12 +577,13 @@ class _ValueResolver:
         marker = _scratch_marker()
         targets: list[tuple[str, int, int]] = []
         valid: list[str] = []
+        writer = getattr(self.engine, "native", self.engine)
         for i, e in enumerate(unique):
             try:
                 expr = self.substitute_externals(e)
-                if hasattr(self.engine, "qualify_formula"):
-                    expr = self.engine.qualify_formula(expr, sheet)
                 qualified = qualify_sheet(expr, sheet)
+                if hasattr(self.engine, "qualify_formula"):
+                    qualified = self.engine.qualify_formula(qualified, sheet)
             except Exception:
                 continue
             try:
@@ -592,8 +593,8 @@ class _ValueResolver:
                 # no-op rather than raise, and the cell then still holds the
                 # step value *another node* left in that column. Reported as
                 # this step's own result, that is a value from elsewhere.
-                self.engine.set_formula(SCRATCH_SHEET, 2, i + 1, f'="{marker}"')
-                self.engine.set_formula(SCRATCH_SHEET, 2, i + 1, qualified)
+                writer.set_formula(SCRATCH_SHEET, 2, i + 1, f'="{marker}"')
+                writer.set_formula(SCRATCH_SHEET, 2, i + 1, qualified)
             except Exception:
                 continue
             targets.append((SCRATCH_SHEET, 2, i + 1))
@@ -1084,20 +1085,21 @@ def prepare_external_formulas(
             continue
         # The importer translates shared-formula slaves. The XML iterator's
         # master text is only a candidate filter, never a slave's formula.
-        formula = engine.get_formula(sheet, row, col)
-        if not formula:
+        original = engine.get_formula(sheet, row, col)
+        if not original:
             continue  # Complexity quarantine already removed this formula.
+        native_engine = getattr(engine, "native", engine)
+        native_formula = native_engine.get_formula(sheet, row, col) or original
         try:
-            rewritten = resolver.substitute_externals(
-                engine.qualify_formula(formula, sheet)
-            )
+            rewritten = resolver.substitute_externals(native_formula)
         except ValueError as exc:
             engine.source_limitations.setdefault(cell, str(exc))
             rewritten = "=#N/A"
         else:
             engine.external_cells.add(cell)
-        engine.set_formula(sheet, row, col, rewritten)
-        engine.originals[cell] = formula
+        native_engine.set_formula(sheet, row, col, rewritten)
+        if hasattr(engine, "originals"):
+            engine.originals[cell] = original
     engine.external_readings = {
         "books": resolver._named_books,
         "ranges": resolver._external_ranges,

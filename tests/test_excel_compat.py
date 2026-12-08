@@ -237,6 +237,35 @@ def test_targeted_analysis_traces_through_formula_defined_names():
     assert nodes["c:S!B1"]["valueSource"] == "engine"
 
 
+def test_sheet_scoped_name_scratch_handles_spill_call_lambda_and_range():
+    from linexcel.decompose import _scratch_eval
+    from linexcel.engine import _ensure_scratch, _open_workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "S"
+    other = wb.create_sheet("Other Sheet")
+    other["A1"] = "=SEQUENCE(3)"
+    other["B1"], other["B2"], other["B3"] = 10, 20, 30
+    wb.defined_names.add(DefinedName("Rate", attr_text="4"))
+    wb.defined_names.add(DefinedName("MyFn", attr_text="LAMBDA(x,x*100)"))
+    other.defined_names.add(DefinedName("Rate", attr_text="9"))
+    other.defined_names.add(DefinedName("SpillRef", attr_text="'Other Sheet'!$A$1"))
+    other.defined_names.add(DefinedName("EndCell", attr_text="'Other Sheet'!$B$3"))
+    other.defined_names.add(DefinedName("MyFn", attr_text="LAMBDA(x,x*Rate)"))
+    buf = io.BytesIO()
+    wb.save(buf)
+    engine = _open_workbook(buf.getvalue(), parallel=False)
+    engine.evaluate_all()
+    assert _ensure_scratch(engine)
+
+    assert _scratch_eval(engine, "=SUM(SpillRef#)", "Other Sheet") == (6.0, True)
+    assert _scratch_eval(engine, "=SUM(A1#)+Rate", "Other Sheet") == (15.0, True)
+    assert _scratch_eval(engine, "=LAMBDA(x,x*Rate)(5)", "Other Sheet") == (45.0, True)
+    assert _scratch_eval(engine, "=MyFn(5)", "Other Sheet") == (45.0, True)
+    assert _scratch_eval(engine, "=SUM(B1:EndCell)", "Other Sheet") == (60.0, True)
+
+
 def test_targeted_formula_name_scope_open_range_and_dynamic_array_fixed_point():
     from linexcel.engine import boot_engine
 
@@ -374,6 +403,39 @@ def test_restore_empty_text_inputs_preserves_xstring_escapes():
     engine.evaluate_all()
     assert engine.get_value("S", 1, 1) == "line1\nline2"
     assert engine.get_value("S", 1, 2) == 11.0
+
+
+def test_external_formula_with_table_row_reference_keeps_table_adaptation(tmp_path):
+    from openpyxl.worksheet.table import Table
+
+    from linexcel.analyzer import analyze_workbook
+    from linexcel.execution import ExecutionPolicy
+
+    ref_wb = Workbook()
+    ref_ws = ref_wb.active
+    ref_ws.title = "Data"
+    ref_ws["A1"] = 5
+    ref_path = tmp_path / "ref.xlsx"
+    ref_wb.save(ref_path)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "S"
+    ws["A1"], ws["B1"] = "Amount", "Total"
+    ws["A2"] = 12
+    ws["B2"] = "=SalesTable[@Amount]+'[ref.xlsx]Data'!A1"
+    ws.add_table(Table(displayName="SalesTable", ref="A1:B2"))
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    result = analyze_workbook(
+        buf.getvalue(),
+        refs_dir=tmp_path,
+        execution=ExecutionPolicy(isolated=False),
+    )
+    nodes = {n["id"]: n for n in result["graph"]["nodes"]}
+    assert nodes["c:S!B2"]["value"] == 17.0
+    assert nodes["c:S!B2"]["valueSource"] == "external"
 
 
 def test_3d_span_with_escaped_apostrophe_and_unicode_sheet_names():
