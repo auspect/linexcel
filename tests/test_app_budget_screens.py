@@ -328,6 +328,9 @@ def test_a_formula_not_analyzed_is_explained_in_french(browser, viewport):
             )
         ).to_have_count(1)
         playwright.expect(detail.locator(".notice.error:visible")).to_have_count(1)
+        # Nor does the section of coverage and limits say it again, opened.
+        detail.locator("details.calculation-evidence").evaluate("e => e.open = true")
+        playwright.expect(detail.locator(".notice.error:visible")).to_have_count(1)
         assert "Formula not analyzed" not in detail.inner_text()
         assert not errors
     finally:

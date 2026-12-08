@@ -40,12 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads one of a workbook held in memory.
 - A formula not analyzed within the import's time budget is explained once in
   the Nodes tab after its recalculation is refused, as in the Graph tab: the
-  refusal no longer repeats the same explanation in a second banner.
+  refusal no longer repeats the same explanation in a second banner, nor in
+  its coverage and limits.
 - Settings › Operation limits keeps a value when it is committed (the field
   left, Enter, Done, a reset or a proposed budget), not at every keystroke:
   typing 999 over 25 minutes and pressing Escape gives back 25, not the 9 typed
-  on the way. The budget line of the Diagnostics tab shows the kept values,
-  also while a field is being edited, in Mio in French and MiB in English.
+  on the way. Operations receive the kept values, also one that starts while a
+  field is being edited, and the budget line of the Diagnostics tab shows them,
+  in Mio in French and MiB in English.
 - In the graph, the arrow keys move a selected card without moving the camera
   as well; on another card or on the canvas they still move the camera. The
   relationship list beside the graph keeps the workbook's names, formulas and
