@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.22.0] — 2026-12-08
+
+### Changed
+
+- Raise the minimum and locked `formualizer` engine version to `0.17.0`.
+  Range intersections (such as `=SUM(D2:D10 D5:D20)`), reversed ranges (such as
+  `=SUM(A7:$A$5)` and `=SUM(B:A)`), iterative calculation seeding from saved
+  values, legacy CSE arrays versus dynamic arrays (`XLDAPR`), `SUMPRODUCT`,
+  typed comparisons, concatenation error propagation, `DATE`/`DAY`/`MONTH`/`YEAR`,
+  `NORMDIST`, and chartsheet loading now run natively in the engine without
+  Python compatibility callbacks or workbook ZIP rewrites.
+- Load sparse indexed range inputs into the engine with `Workbook.set_cells`
+  instead of chunked `set_values_batch` calls, keeping bulk input loading
+  linear on large sheets.
+
+### Fixed
+
+- Preserve the workbook's `cycle_policy = "error"` setting when iterative
+  calculation is disabled: setting `iterate_max_iterations` no longer silently
+  re-enables iteration in `formualizer`.
+- Convert literal integers outside IEEE-754's exact 53-bit range (`±2^53`) to
+  `float` before passing them to `formualizer` during indexed evaluation,
+  matching Excel's numeric representation and avoiding `ValueError`.
+- Keep targeted analysis (`--target`) tracing through formula-defined names and
+  dynamic-array anchors in one fixed point, marking open or over-budget ranges
+  inside formula-defined names as incomplete traces instead of omitting inputs
+  silently.
+- Preserve decoded OOXML ST_Xstring escapes (such as `_x000A_` newlines) when
+  restoring empty or whitespace-only text inputs, handle postfix `#` spill
+  references, `LAMBDA` calls and `Cell:ScopedName` ranges during step
+  decomposition, keep row-relative `Table[@Col]` adaptations when substituting
+  external workbook links, expand 3D sheet spans containing escaped apostrophes
+  or non-ASCII letters, and verify dynamic-array spill extents on sheets named
+  `TRUE` or `FALSE`.
+
 ## [1.21.1] — 2026-11-30
 
 ### Changed
