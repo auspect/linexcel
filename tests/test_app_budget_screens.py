@@ -393,15 +393,19 @@ def test_a_reference_is_found_unquoted_with_dollars_or_begun(
             search(query)
             # The cell named comes first.
             playwright.expect(found.first).to_have_attribute(attribute, cell)
+        listed = f"e=>e.map(n=>n.getAttribute('{attribute}'))"
         # A reference being typed lists the cells it begins.
         search("Cross Refs!B")
         playwright.expect(found).to_have_count(2)
-        assert sorted(
-            found.evaluate_all(f"e=>e.map(n=>n.getAttribute('{attribute}'))")
-        ) == [
-            cross + "B15",
-            cross + "B150",
-        ]
+        assert sorted(found.evaluate_all(listed)) == [cross + "B15", cross + "B150"]
+        # A whole reference typed otherwise than its id lists, after its cell,
+        # what the search finds too: here the formula that writes $B$15. Both
+        # workbooks give the same list.
+        search("'Cross Refs'!$B$15")
+        playwright.expect(found).to_have_count(3)
+        ids = found.evaluate_all(listed)
+        assert ids[0] == cross + "B15"
+        assert sorted(ids[1:]) == [cross + "B150", cafe + "B3"]
         assert not errors
     finally:
         page.close()

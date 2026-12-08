@@ -31,9 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The searches of the Nodes and Graph tabs find a reference typed the way it
   reads: `Cross Refs!B15` without the quotes its sheet name needs,
   `Cross Refs!$B$15` with the `$` of a formula, in lower case, or only begun,
-  such as `Cross Refs!B` while it is being typed. The server reads the query of
-  an indexed workbook as the page reads one of a workbook held in memory; the
-  text typed is still searched for in formulas and values.
+  such as `Cross Refs!B` while it is being typed. The cell such a reference
+  names comes first, followed by what the search finds besides, such as the
+  formulas that write `$B$15`; a reference typed exactly as its id still finds
+  its cell alone. The server reads the query of an indexed workbook as the page
+  reads one of a workbook held in memory.
 - A formula not analyzed within the import's time budget is explained once in
   the Nodes tab after its recalculation is refused, as in the Graph tab: the
   refusal no longer repeats the same explanation in a second banner.

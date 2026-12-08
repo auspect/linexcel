@@ -256,9 +256,9 @@ EXPECTED = {
     ("es!", None, 200): (0, []),
     ("es!b", None, 200): (0, []),
     ("es'!b", None, 200): (1, ["'Données'!B1"]),
-    # Since the search reads a reference however it is typed, these two name
-    # a sheet: every cell of Plan 2, and the cell Texte!A1 itself, which a
-    # substring of the id found together with A10 to A12 before.
+    # Since the search reads a reference however it is typed, `plan 2!` names
+    # the start of every id of Plan 2. `texte!a1` names Texte!A1, which now
+    # comes first: it already did, as the first of the ids the text is in.
     ("plan 2!", None, 200): (
         10,
         [
@@ -274,7 +274,7 @@ EXPECTED = {
             "'Plan 2'!B120",
         ],
     ),
-    ("texte!a1", None, 200): (1, ["Texte!A1"]),
+    ("texte!a1", None, 200): (4, ["Texte!A1", "Texte!A10", "Texte!A11", "Texte!A12"]),
     ("'plan", None, 200): (
         10,
         [
@@ -444,32 +444,61 @@ CROSS_B15 = "'Cross Refs'!B15"
 CAFE = "'O''Brien''s Café'"
 
 
+B150 = "'Cross Refs'!B150"
+
+
 @pytest.mark.parametrize(
     ("query", "sheet", "found"),
     [
-        # A whole cell reference finds that cell only, as its id does.
-        ("Cross Refs!B15", None, [CROSS_B15]),
-        ("cross refs!$b$15", None, [CROSS_B15]),
-        ("'Cross Refs'!$B$15", None, [CROSS_B15]),
+        # A whole reference typed as its id finds that cell only, from the
+        # index. Typed otherwise, the cell comes first, then what the search
+        # finds: ids it begins, formulas that write the reference or the
+        # text typed, values that hold the text.
         (CROSS_B15, None, [CROSS_B15]),
+        ("Cross Refs!B15", None, [CROSS_B15, B150, f"{CAFE}!B4"]),
+        ("cross refs!$b$15", None, [CROSS_B15, B150, f"{CAFE}!B4", "Data!A1"]),
+        ("'Cross Refs'!$B$15", None, [CROSS_B15, B150, f"{CAFE}!B3", f"{CAFE}!B4"]),
         ("O'Brien's Café!B3", None, [f"{CAFE}!B3"]),
         ("'O''Brien''s Café'!$B$3", None, [f"{CAFE}!B3"]),
         # A reference being typed finds the ids it begins, and the formulas
         # that write it.
-        ("Cross Refs!B", None, [CROSS_B15, "'Cross Refs'!B150", f"{CAFE}!B4"]),
-        ("Cross Refs!B", "Cross Refs", [CROSS_B15, "'Cross Refs'!B150"]),
+        ("Cross Refs!B", None, [CROSS_B15, B150, f"{CAFE}!B4"]),
+        ("Cross Refs!B", "Cross Refs", [CROSS_B15, B150]),
         ("O'Brien's Café!", None, [f"{CAFE}!B3", f"{CAFE}!B4"]),
         # The text typed is still searched for in values.
-        (
-            "Cross Refs!$B$",
-            None,
-            [CROSS_B15, "'Cross Refs'!B150", f"{CAFE}!B4", "Data!A1"],
-        ),
+        ("Cross Refs!$B$", None, [CROSS_B15, B150, f"{CAFE}!B4", "Data!A1"]),
         # A sheet the workbook does not hold names no reference.
         ("Cross Ref!B15", None, []),
     ],
 )
 def test_a_reference_is_found_however_it_is_typed(references, query, sheet, found):
     page = graph_page(references, query=query, sheet=sheet)
+    ids = [node["id"] for node in page["nodes"]]
     assert page["pagination"]["total"] == len(found)
-    assert sorted(node["id"] for node in page["nodes"]) == sorted(found)
+    assert ids[:1] == found[:1], ids
+    assert sorted(ids) == sorted(found)
+
+
+def test_the_cell_a_reference_names_leads_every_page_once(references):
+    """Pages of any size list the same cells as one page, the named cell first."""
+    whole = [n["id"] for n in graph_page(references, query="cross refs!$b$15")["nodes"]]
+    assert whole[0] == CROSS_B15 and len(whole) == len(set(whole)) == 4
+    for size in (1, 2, 3):
+        paged = []
+        for offset in range(0, 6, size):
+            page = graph_page(
+                references, query="cross refs!$b$15", offset=offset, limit=size
+            )
+            assert page["pagination"]["total"] == 4
+            assert page["pagination"]["hasMore"] == (offset + size < 4)
+            paged += [n["id"] for n in page["nodes"]]
+        assert paged == whole, size
+
+
+def test_a_kind_the_named_cell_lacks_still_finds_the_formulas_that_write_it(
+    references,
+):
+    """Formulas only: the named cell, an input, is left out, not the rest."""
+    page = graph_page(references, query="'Cross Refs'!$B$15", kind="cell")
+    assert sorted(n["id"] for n in page["nodes"]) == [f"{CAFE}!B3", f"{CAFE}!B4"]
+    assert page["pagination"]["total"] == 2

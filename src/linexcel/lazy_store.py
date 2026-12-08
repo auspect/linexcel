@@ -3560,9 +3560,10 @@ def get_node(index_path: Path, node_id: str) -> dict | None:
 
 
 #: An address as it is being typed: nothing yet, ``$``, ``B``, ``$B$``,
-#: ``B15``, ``B15:``, ``$B$15:$C$2``. A row alone is not one.
+#: ``B15``, ``B15:``, ``$B$15:$C$2``. A row alone is not one. ASCII digits
+#: only, as the ``\d`` of the page's own reader.
 _TYPED_ADDRESS = re.compile(
-    r"\$?(?:[A-Za-z]{1,3}\$?\d*)?(?::\$?(?:[A-Za-z]{1,3}\$?\d*)?)?"
+    r"\$?(?:[A-Za-z]{1,3}\$?[0-9]*)?(?::\$?(?:[A-Za-z]{1,3}\$?[0-9]*)?)?"
 )
 
 
@@ -3743,8 +3744,11 @@ def graph_page(
         # An exact Excel reference uses the unique id index, or the grid.
         # Substring search remains available when no exact node matches.
         exact = None
-        # ``Cross Refs!$B$15`` is looked for as the id it names,
-        # ``'Cross Refs'!B15``; ``Cross Refs!B`` as the start of such ids.
+        # ``Cross Refs!$B$15`` names the id ``'Cross Refs'!B15``, and
+        # ``Cross Refs!B`` the start of such ids. Typed as its id, a reference
+        # answers alone, from the index; typed otherwise, the cell it names
+        # comes first, then whatever the search finds: a formula that writes
+        # ``$B$15``, a value that holds the text typed.
         reference = (
             _search_reference(query, store.meta.get("sheets") or []) if query else None
         )
@@ -3766,11 +3770,20 @@ def graph_page(
                             store._grid_node(*found), None, context=True
                         ),
                     )
-        if exact is not None:
+        if exact is not None and reference in (None, query):
             matches = [exact[1]] if not kind or exact[0] == kind else []
             total = len(matches)
             nodes = [make() for make in matches[offset : offset + limit]]
         else:
+            # The cell a reference typed otherwise names leads the first
+            # page; the list read below follows it, without it. The search
+            # counts it once among its matches: its id holds the reference.
+            lead = (
+                exact if exact is not None and (not kind or exact[0] == kind) else None
+            )
+            skip = max(0, offset - 1) if lead else offset
+            count = limit - 1 if lead and offset == 0 else limit
+            wanted = skip + count + (1 if lead else 0)
             where, args = _filters(sheet, query, kind, reference)
             total = store.db.execute("SELECT count(*) FROM nodes" + where, args)
             total = total.fetchone()[0]
@@ -3844,29 +3857,50 @@ def graph_page(
                     where=condition,
                     args=args,
                     accept=accept,
-                    wanted=offset + limit,
+                    wanted=wanted,
                 )
                 total += matched
-                nodes = [
-                    store._decode(
-                        store.db.execute(
-                            "SELECT data,pattern_id FROM nodes WHERE id=?",
-                            (item[1],),
-                        ).fetchone(),
-                        context=True,
+                # (id, how to read the node), in the order of the search.
+                listed = [
+                    (
+                        (
+                            item[1],
+                            lambda id=item[1]: store._decode(
+                                store.db.execute(
+                                    "SELECT data,pattern_id FROM nodes WHERE id=?",
+                                    (id,),
+                                ).fetchone(),
+                                context=True,
+                            ),
+                        )
+                        if source == "node"
+                        else (
+                            cell_id(*item[:3]),
+                            lambda item=item: store._finish(
+                                store._grid_node(*item), None, context=True
+                            ),
+                        )
                     )
-                    if source == "node"
-                    else store._finish(store._grid_node(*item), None, context=True)
-                    for source, item in page[offset:]
+                    for source, item in page
                 ]
             else:
                 if grid:
                     names = [sheet] if sheet else list(store.grid.sheets)
                     total += sum(store.grid.count(name) for name in names)
-                nodes = [
-                    store._decode(item[0][6:], context=True)
-                    if source == "node"
-                    else store._finish(store._grid_node(*item), None, context=True)
+                listed = [
+                    (
+                        (
+                            item[0][1],
+                            lambda row=item[0]: store._decode(row[6:], context=True),
+                        )
+                        if source == "node"
+                        else (
+                            cell_id(*item[:3]),
+                            lambda item=item: store._finish(
+                                store._grid_node(*item), None, context=True
+                            ),
+                        )
+                    )
                     for source, *item in islice(
                         store._import_order(
                             data=True,
@@ -3876,10 +3910,14 @@ def graph_page(
                             grid=grid,
                             accept=accept,
                         ),
-                        offset,
-                        offset + limit,
+                        wanted,
                     )
                 ]
+            if lead:
+                listed = [entry for entry in listed if entry[0] != reference]
+            nodes = ([lead[1]()] if lead and offset == 0 else []) + [
+                make() for _, make in listed[skip : skip + count]
+            ]
         patterns = []
         for key in dict.fromkeys(n["patternId"] for n in nodes if n.get("patternId")):
             row = store.db.execute(
