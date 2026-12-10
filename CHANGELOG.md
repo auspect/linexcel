@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Lock the `formualizer` engine to `0.17.1`; the minimum stays `0.17.0`. Values
+  the engine calculates change where 0.17.1 follows Excel more closely, among
+  them: `TEXTJOIN` with its `ignore_empty` argument left out skips empty text;
+  `EDATE` and `EOMONTH` outside Excel's date range return `#NUM!`; a number of
+  magnitude `1E-19` or below joined to text is written in scientific notation;
+  imported defined names such as `S!$A$1:S!$A$3`, or calling `COUNTIF` or
+  `TRANSPOSE`, evaluate instead of `#NAME?`; the 32,767-character text limit
+  counts UTF-16 units, so an emoji counts twice; and a dense copy of a
+  whole-column text result over the engine's text budget is `#NUM!`. Saved
+  values are unchanged.
+
 ## [1.22.0] — 2026-12-08
 
 ### Changed

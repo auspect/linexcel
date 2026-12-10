@@ -246,3 +246,31 @@ def test_runtime_cycle_detection_evaluates_untaken_if_loop_and_stamps_live_loop(
     assert engine.get_value("S", 1, 2) == pytest.approx(11.0)
     assert engine.get_value("S", 1, 3) == {"type": "Error", "kind": "Circ"}
     assert engine.get_value("S", 1, 4) == {"type": "Error", "kind": "Circ"}
+
+
+@pytest.mark.skipif(
+    FORMUALIZER_VERSION < Version("0.17.1"),
+    reason="0.17.0 keeps empty text when TEXTJOIN omits ignore_empty, accepts an "
+    "EDATE or EOMONTH outside Excel's date range and writes 1E-19 as text in "
+    "decimals.",
+)
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ('=TEXTJOIN(",",,"a","","b")', "a,b"),
+        ('=TEXTJOIN(",",A9,"a","","b")', "a,,b"),
+        ("=EDATE(DATE(9999,12,1),1)", {"type": "Error", "kind": "Num"}),
+        ("=EOMONTH(DATE(9999,12,1),1)", {"type": "Error", "kind": "Num"}),
+        ("=EDATE(DATE(1900,1,15),-1)", {"type": "Error", "kind": "Num"}),
+        ('="x"&1E-19', "x1E-19"),
+        ('="x"&1E-18', "x0.000000000000000001"),
+    ],
+)
+def test_excel_parity_corrections_of_0_17_1(mode, formula, expected):
+    """formualizer 0.17.1 (#764, #731, #732); 0.17.0 gave a,,b, serials and x0.0…01.
+
+    An omitted ignore_empty is TRUE, a blank cell given for it is FALSE.
+    Probed on 2026-12-10 (2026-12-10 addendum of the upgrade plan).
+    """
+    engine = _evaluate_workbook({"D1": formula}, mode)
+    assert engine.get_value("S", 1, 4) == expected
