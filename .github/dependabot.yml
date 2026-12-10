@@ -41,5 +41,13 @@ updates:
       frontend:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # Dagre 3.1.4 lays out denser graphs differently: in the stress
+      # workbook's overview it moved sheets without cross-sheet links to the
+      # last layer (PR #174, 2026-11-27). No test pins a dense layout, so a
+      # Dagre update needs the layout probe of that review before it is
+      # taken. A later release is proposed again.
+      - dependency-name: "@dagrejs/dagre"
+        versions: ["3.1.4"]
     commit-message:
       prefix: "deps"

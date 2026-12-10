@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/test_check_gates.py` fails on a browser test left out of the job or
   marked `ai`. Tests that read a page after a fixed pause, or a request list
   that the connection check can interleave, wait for the state they read.
+- Update React Flow to 13.0.3 and the build-only Vite dependency to 8.4.0,
+  and rebuild the offline graph bundle of `linexcel serve`; the README graph
+  images are identical pixel for pixel. Keep Dagre 3.1.3: Dependabot no longer
+  proposes 3.1.4, which lays out denser graphs differently.
 
 ### Fixed
 
