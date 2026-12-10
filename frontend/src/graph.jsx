@@ -451,6 +451,9 @@ export function mount(element, options) {
         onInit={(flow) => {
           instance = flow;
           element._flow = api;
+          // React Flow calls onInit from a timeout once the viewport exists. A
+          // fit asked for in an earlier animation frame found no instance.
+          if (current.focus || current.fit) api.fit();
         }}
         onNodesChange={(changes) => {
           const movedOrSelected =

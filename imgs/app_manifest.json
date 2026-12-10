@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-12-10T19:09:27.367313+00:00",
+  "capturedAt": "2026-12-10T21:01:20.943664+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -16,7 +16,7 @@
   },
   "sources": {
     "src/linexcel/assets/app.html": "6786dcc3c3107e2a43528382b9394ed1687d913e0f53afbc7cc4af437f7d7621",
-    "src/linexcel/assets/app-graph.js": "71ff55c452cd2b31b892bcefc07fe0f4963634e6ddb8d70cdd2f88912e56e189",
+    "src/linexcel/assets/app-graph.js": "a23b6e2161f9e6f96d52d8f741e12b9b629705936715756cd14a3a9ec87df642",
     "src/linexcel/assets/app-graph.css": "017a7f5340b9ba7eab3d0ee7742e99ede57fd7787d64d743e997984df79cd344",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "scripts/capture_app.py": "e4e55bbca65eefc3598d1cefefe5b859fc8c46c44b63e79ca11a161c7975a22d"
@@ -31,7 +31,7 @@
   "images": {
     "app_graph.png": {
       "caption": "Interactive dependency graph with deterministic calculation and saved-value comparison",
-      "sha256": "b84c78176a37629d634d22b22fd4b630b10cc220f7844d5c56820c9f033204ab",
+      "sha256": "8f701a1097cb5d07b8f455a2c68b755356586e02f05e28f03c8f27674e9af0cc",
       "pixels": [
         2880,
         1800
@@ -39,7 +39,7 @@
     },
     "app_graph_documented.png": {
       "caption": "Wide graph reader with deterministic dependency values; AI documentation skipped",
-      "sha256": "d4514b5cb1b5a4c835e1d66f4b8f99fc9a4612d3e9d4e167e232fc80f9d269e9",
+      "sha256": "4f7332be7a3ff3a97afae10c0e85d440cbd4dc1b8aabce198ed0f91d820db6bc",
       "pixels": [
         2880,
         1800
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "118cab26c8cd032d97d9e932aface5635bf3e5f08fd70ac952433c57043b945b",
+      "sha256": "63fbe1497a09fcdd628d2aa02999a66cd1897e9a5ffbc236128d7420cbc4e0a8",
       "pixels": [
         2880,
         1800
@@ -63,7 +63,7 @@
     },
     "app_import.png": {
       "caption": "Accessible main-workbook and reference-file selection",
-      "sha256": "44810fc903a2797715300d965303a9a1491829fa731fdb4273b265cb349d29c8",
+      "sha256": "273bed1267229fd8a739baa9a256c8a6cac23548b33144f30040803519f063df",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "c6ac86f3d50c492aab31503e38a9d379",
+    "taskId": "9c93bfb098104f0f8679d40ab4353b68",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0

@@ -710,15 +710,18 @@ def test_two_counts_into_one_card_of_a_phone_stack_stay_beside_the_cards(graph_a
         {source: 'B', target: 'C', id: 'B>C', label: '7'}]);
     }""")
     host = page.locator("#stack-probe")
-    labels = host.locator(".react-flow__edge-textwrapper")
-    playwright.expect(labels).to_have_count(2)
-    boxes = labels.evaluate_all(
-        "ls => ls.map(l => {const r = l.getBoundingClientRect();"
-        " return {x1: r.left, x2: r.right, y1: r.top, y2: r.bottom}})"
-    )
-    cards = host.locator(".react-flow__node").evaluate_all(
-        "ns => ns.map(n => {const r = n.getBoundingClientRect();"
-        " return {x1: r.left, x2: r.right, y1: r.top, y2: r.bottom}})"
+    playwright.expect(host.locator(".react-flow__edge-textwrapper")).to_have_count(2)
+    # Read counts and cards at once, under a camera at rest: a framing between
+    # two reads moves one set of boxes and not the other.
+    rest_camera(page, "#stack-probe")
+    boxes, cards = host.evaluate(
+        """host => {
+          const box = e => {const r = e.getBoundingClientRect();
+            return {x1: r.left, x2: r.right, y1: r.top, y2: r.bottom}};
+          return [
+            [...host.querySelectorAll('.react-flow__edge-textwrapper')].map(box),
+            [...host.querySelectorAll('.react-flow__node')].map(box)];
+        }"""
     )
 
     def meet(a, b):
@@ -1432,6 +1435,45 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
         "rgb(251, 241, 221)",
     ]
     assert result["minimap"] == "rgb(255, 255, 255)"
+    assert not errors
+
+
+def test_a_view_asked_before_react_flow_is_ready_is_framed_when_it_is(graph_app):
+    """React Flow calls onInit from setTimeout(..., 1); the graph asks for its
+    framing in an animation frame. When that frame came first, the framing found
+    no instance and the camera stayed at 0, 0 and zoom 1: on a phone, from the
+    Nodes tab, and in CI after a language switch in the library search.
+    Delaying those timeouts makes the frame come first every time; without the
+    fix the phone case always fails and the desktop case usually does, unless a
+    later resize happens to frame the view again."""
+    page, _, _, errors, _ = graph_app
+    page.add_init_script(
+        """(()=>{
+          const original=window.setTimeout;
+          window.setTimeout=function(callback,delay,...rest){
+            return original.call(this,callback,delay===1?60:delay,...rest);
+          };
+        })()"""
+    )
+    page.reload()
+    open_workspace_menu(page)
+    page.locator("[data-project='p']").click()
+    page.locator("#tab-graph").click()
+    page.wait_for_function(
+        """()=>{
+          const e=document.querySelector('#graph-canvas');
+          return e?._flow&&e.querySelectorAll('.react-flow__node').length>0;
+        }"""
+    )
+    rest_camera(page)
+    canvas = page.locator("#graph-canvas")
+    framed = canvas.evaluate("e=>e._flow.getViewport()")
+    # The view is the one an explicit framing gives, not just any other view.
+    canvas.evaluate("e=>e._flow.fit()")
+    rest_camera(page)
+    expected = canvas.evaluate("e=>e._flow.getViewport()")
+    assert expected != {"x": 0, "y": 0, "zoom": 1}
+    assert framed == pytest.approx(expected)
     assert not errors
 
 
