@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/test_check_gates.py` fails on a browser test left out of the job or
   marked `ai`. Tests that read a page after a fixed pause, or a request list
   that the connection check can interleave, wait for the state they read.
+- Update React Flow to 13.0.3 and the build-only Vite dependency to 8.4.0,
+  and rebuild the offline graph bundle of `linexcel serve`; the README graph
+  images are identical pixel for pixel. Keep Dagre 3.1.3: Dependabot no longer
+  proposes 3.1.4, which lays out denser graphs differently.
 
 ### Fixed
 
@@ -64,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer cross. A count is moved off a card it would cover, and on a phone
   two counts on links into the same card sit side by side in the gap above it
   instead of one being pushed into the corridor where the view may cut it.
+- A graph is framed when it opens, also when React Flow becomes ready after
+  the frame in which the graph asks for its framing. The view could stay at
+  zoom 1 on the top left corner of the graph, with cards cut off or out of
+  view: seen when the Graph tab opened on a cell selected in the Nodes tab, on
+  a phone, and after a language switch in the library search.
 
 ## [1.22.0] — 2026-12-08
 

@@ -67,23 +67,27 @@ def close_graph_options(page):
     assert not options.evaluate("element => element.open")
 
 
-def rest_camera(page):
-    """Wait until the camera of the graph has stopped moving.
+def rest_camera(page, selector="#graph-canvas"):
+    """Wait until the camera of the graph mounted in ``selector`` has stopped
+    moving.
 
-    The view is framed one animation frame after the cards are drawn; a zoom
-    made before that framing is undone by it. At rest means five frames in a
-    row without a move.
+    The view is framed one animation frame after the cards are drawn, or when
+    React Flow becomes ready if that comes later; a zoom made before that
+    framing is undone by it. At rest means five frames in a row without a move,
+    counted from this call: the view a previous call left at rest does not count.
     """
+    page.evaluate("()=>{window.__restingFrames=0;window.__restingView=undefined;}")
     page.wait_for_function(
-        """()=>{
+        """selector=>{
           const view=JSON.stringify(
-            document.querySelector('#graph-canvas')._flow?.getViewport());
+            document.querySelector(selector)._flow?.getViewport());
           window.__restingFrames=
             view!==undefined&&window.__restingView===view
               ?(window.__restingFrames||0)+1:0;
           window.__restingView=view;
           return window.__restingFrames>=5;
-        }"""
+        }""",
+        arg=selector,
     )
 
 
