@@ -399,6 +399,69 @@ def test_excel_presentation_preserves_source_details_and_datasette(
         page.close()
 
 
+PRESENTATION_WORDS = {
+    "fr": (
+        "Zone affichée : A1–D60 · dimensions : 100 × 4",
+        "D2 · Valeur brute : Valeur enregistrée absente",
+        "1 cellule affiche sa valeur brute car son format n’est pas pris en charge.",
+        "A2 · Valeur illisible dans le fichier",
+        "Country <2023> · 7 lignes enregistrées · 1 234 cellules sources",
+    ),
+    "en": (
+        "Displayed area: A1–D60 · dimensions: 100 × 4",
+        "D2 · Raw value: Missing saved value",
+        "1 cell uses raw display because its format is unsupported.",
+        "A2 · Value unreadable in the file",
+        "Country <2023> · 7 saved rows · 1,234 source cells",
+    ),
+}
+
+
+@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+def test_a_language_switch_rewrites_the_words_of_an_open_presentation(
+    browser, viewport
+):
+    """The status line stayed in the language the presentation was drawn in:
+    its words are cut into spans for French typography, which the page's
+    translation of single texts cannot follow. So did the selected cell, and
+    the line saying where the data come from, which holds a sheet name."""
+    data = {
+        "available": True,
+        "presentationAvailable": True,
+        "sourceSha256": "a" * 64,
+        "cellsUrl": "/api/projects/p/datasette/source/cells",
+        "sheets": [
+            {
+                "sheet": "Country <2023>",
+                "url": "/api/projects/p/datasette/source/a",
+                "rowCount": 7,
+                "cellCount": 1234,
+            }
+        ],
+    }
+    page, _, errors, _, _ = open_app(
+        browser, viewport, payload=data, presentation=presentation_payload()
+    )
+    try:
+        page.locator("#excel-window td[data-cell='D2']").click()
+        for language in ("fr", "en", "fr"):
+            if language != "fr" or page.locator("html").get_attribute("lang") == "en":
+                page.locator("#ui-language").select_option(language)
+            status, detail, notice, title, source = PRESENTATION_WORDS[language]
+            playwright.expect(page.locator("#data-source")).to_contain_text(source)
+            playwright.expect(page.locator("#excel-status")).to_have_text(status)
+            playwright.expect(page.locator("#excel-cell-detail")).to_contain_text(
+                detail
+            )
+            playwright.expect(page.locator("#excel-notices")).to_have_text(notice)
+            playwright.expect(
+                page.locator("#excel-window td[data-cell='A2']")
+            ).to_have_attribute("title", title)
+        assert not errors
+    finally:
+        page.close()
+
+
 def test_late_presentation_reply_cannot_cross_projects(browser):
     pending = []
     data = {

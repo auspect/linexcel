@@ -245,8 +245,10 @@ def test_limit_fields_show_server_defaults_in_their_units_and_budgets_convert_th
         page.locator("#project-name").fill("Big")
         page.locator("#import-button").click()
         page.locator("#project-title").get_by_text("Big").wait_for()
-        assert server.submitted[-1]["operation"] == "import"
-        assert server.submitted[-1]["budget"] == {"seconds": 2400, "memoryMb": 6144}
+        # The new workspace may calculate its selected formula as soon as it
+        # opens: the import is not always the last thing submitted.
+        imports = [s for s in server.submitted if s["operation"] == "import"]
+        assert [s["budget"] for s in imports] == [{"seconds": 2400, "memoryMb": 6144}]
         assert server.errors == []
     finally:
         page.close()
@@ -420,6 +422,67 @@ def test_a_long_operation_can_be_given_less_than_a_minute_but_not_zero(browser):
         _start_capture(page)
         _wait_for(page, lambda: len(server.submitted) == 1)
         assert server.submitted[0]["budget"]["seconds"] == 30
+        assert server.errors == []
+    finally:
+        page.close()
+
+
+RUNTIME_LIMITS = {
+    "fr": (
+        "Réglages",
+        "Budget demandé : 4608 Mio par opération ; 45 s par recalcul ciblé ; "
+        "1500 s par import, graphe, capture ou rapport. Plafond mémoire serveur : "
+        "9216 Mio ; import : 256 Mio ; stockage : 1946 / 141312 Mio utilisés.",
+        "25 min · 45 s · 4,5 Go",
+    ),
+    "en": (
+        "Settings",
+        "Requested budget: 4608 MiB per operation; 45 s per targeted "
+        "recalculation; 1500 s per import, graph, capture or report. Server "
+        "memory limit: 9216 MiB; import: 256 MiB; storage: 1946 / 141312 MiB used.",
+        "25 min · 45 s · 4.5 GB",
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", ["fr", "en"])
+def test_a_value_typed_key_by_key_and_escaped_gives_back_the_kept_one(browser, lang):
+    """25 min typed over as 999, a key at a time: 9 is valid on the way, 99
+    and 999 are past the 60 min ceiling. Each valid keystroke was kept, so
+    Escape put back 9 instead of 25, and the budget line of Diagnostics read
+    "—" while the field was invalid, in MiB in French too."""
+    name, line, summary = RUNTIME_LIMITS[lang]
+    page, server = _open(browser, lang=lang)
+    try:
+        page.locator("#tab-diagnostics").click()
+        runtime = page.locator("#runtime-limits")
+        playwright.expect(runtime).to_have_text(line)
+        unit = "Mio" if lang == "fr" else "MiB"
+        playwright.expect(
+            runtime.locator(".keep-together", has_text=f"4608 {unit}")
+        ).to_have_css("white-space", "nowrap")
+
+        open_workspace_menu(page)
+        page.locator("#settings-open").click()
+        dialog = page.get_by_role("dialog", name=name, exact=True)
+        playwright.expect(dialog).to_be_visible()
+        field = page.locator("#limit-long-minutes")
+        field.select_text()
+        field.press_sequentially("999")
+        playwright.expect(field).to_have_value("999")
+        # While the field is being typed in, the next operations would still
+        # receive the kept budget: so says the line.
+        playwright.expect(runtime).to_have_text(line)
+        playwright.expect(page.locator("#settings-limits-state")).to_have_text(summary)
+
+        page.keyboard.press("Escape")
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(field).to_have_value("25")
+        playwright.expect(page.locator("#limits-summary")).to_have_text(summary)
+        playwright.expect(runtime).to_have_text(line)
+        _start_capture(page)
+        _wait_for(page, lambda: len(server.submitted) == 1)
+        assert server.submitted[0]["budget"] == {"seconds": 1500, "memoryMb": 4608}
         assert server.errors == []
     finally:
         page.close()

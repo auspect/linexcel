@@ -6,7 +6,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from graph_test_helpers import open_graph_depth, open_graph_options, open_workspace_menu
+from graph_test_helpers import (
+    open_graph_depth,
+    open_graph_options,
+    open_workspace_menu,
+    rest_camera,
+    wait_until,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
@@ -218,7 +224,7 @@ def test_search_dismissal_focus_overlay_and_bidirectional_routes(graph_app):
     page.wait_for_function(
         "()=>document.querySelectorAll('.react-flow__edge-path').length===2"
     )
-    page.wait_for_timeout(100)
+    rest_drawing(page)
     crossed = page.locator("#graph-canvas").evaluate("""e=>{
       const boxes=e._flow.getNodes().map(n=>({x:n.position.x,y:n.position.y}));
       return [...e.querySelectorAll('.react-flow__edge-path')].some(path=>{
@@ -318,7 +324,7 @@ def test_large_fanout_stays_readable_and_opens_bounded_indexed_cells(graph_app):
         "()=>document.querySelector('#graph-canvas')._flow?.getNodes().some(n=>n.data.original.aggregate)"
     )
     page.locator(".react-flow__controls-fitview").click()
-    page.wait_for_timeout(150)
+    rest_camera(page)
     data = page.locator("#graph-canvas").evaluate("""e=>{
       const flow=e._flow,group=flow.getNodes().find(n=>n.data.original.aggregate);
       return {cards:flow.getNodes().length,zoom:flow.getViewport().zoom,
@@ -355,7 +361,7 @@ def test_pan_keeps_text_nodes_and_translation_ignores_flow_owned_mutations(graph
     page.wait_for_function(
         "()=>document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
     )
-    page.wait_for_timeout(100)
+    rest_camera(page)
     result = page.evaluate("""async()=>{
       const frame=()=>new Promise(r=>requestAnimationFrame(r));
       const flow=document.querySelector('#graph-canvas')._flow;
@@ -404,22 +410,107 @@ def test_neighborhood_list_reaches_the_same_indirect_cards_and_links(graph_app):
     assert not errors
 
 
-def rest_camera(page):
-    """Wait until the camera of the graph has stopped moving.
+def test_the_relationship_list_never_translates_the_workbooks_own_words(graph_app):
+    """A defined name "Modifier" holding "Entrée" read "Change" and "Input" in
+    English: the list translated the workbook's names and values like the
+    words of the interface."""
+    page, _, _, errors, _ = graph_app
+    center, cell, name = "Z first!A1", "Z first!A2", "name:*:Modifier"
+    page.route(
+        "**/api/projects/p/neighborhood?*",
+        lambda route: route.fulfill(
+            json={
+                "nodes": [
+                    {"id": center, "sheet": "Z first", "cell": "A1", "kind": "cell"},
+                    {"id": cell, "sheet": "Z first", "cell": "A2", "kind": "cell"},
+                    {"id": name, "name": "Modifier", "kind": "name", "value": "Entrée"},
+                ],
+                "edges": [
+                    {"source": cell, "target": center},
+                    {"source": name, "target": cell},
+                ],
+                "pagination": {"truncated": False},
+            }
+        ),
+    )
+    page.locator("#tab-graph").click()
+    open_graph_depth(page)
+    page.locator("#graph-depth-plus").click()
+    page.wait_for_function(
+        """id => document.querySelector('#graph-canvas')._flow
+          ?.getNodes().some(node => node.id === id)""",
+        arg=name,
+    )
+    page.keyboard.press("Escape")
+    relationships = page.locator("#graph-list")
+    relationships.locator(":scope > summary").click()
+    card = relationships.locator(f'[data-graph-node="{name}"]')
+    links = relationships.locator("li").filter(has_text="Modifier → Z first · A2")
+    for language in ("en", "fr", "en"):
+        page.locator("#ui-language").select_option(language)
+        # The list is written again in the language chosen...
+        heading = (
+            "More cards in this view"
+            if language == "en"
+            else "Autres cartes dans cette vue"
+        )
+        playwright.expect(
+            relationships.locator("h4").filter(has_text=heading)
+        ).to_have_count(1)
+        # ...with the workbook's own words as they are.
+        playwright.expect(card.locator("strong")).to_have_text("Modifier")
+        playwright.expect(card.locator("small")).to_have_text("Entrée")
+        playwright.expect(links).to_have_count(1)
+    assert not errors
 
-    The view is framed one animation frame after the cards are drawn; a zoom
-    made before that framing is undone by it. At rest means five frames in a
-    row without a move.
-    """
+
+def test_arrow_keys_move_a_selected_card_and_leave_the_camera(graph_app):
+    """React Flow moves a selected card with the arrow keys and lets the event
+    go on: the page then moved the camera by as much, so the card did not seem
+    to move. A card that is not selected still pans the camera."""
+    page, _, _, errors, _ = graph_app
+    page.locator("#tab-graph").click()
+    canvas = page.locator("#graph-canvas")
+    card = canvas.locator('.react-flow__node[data-id="Z first!A2"]')
+    card.press("Enter")
+    playwright.expect(card.locator(".flow-card.is-selected.focus")).to_be_visible()
+    rest_camera(page)
+    read = """id => {const flow = document.querySelector('#graph-canvas')._flow;
+      return {viewport: flow.getViewport(), position: flow.getNode(id).position}}"""
+    before = page.evaluate(read, "Z first!A2")
+    card.press("ArrowRight")
+    page.wait_for_function(
+        """x => document.querySelector('#graph-canvas')._flow
+          .getNode('Z first!A2').position.x > x""",
+        arg=before["position"]["x"],
+    )
+    moved = page.evaluate(read, "Z first!A2")
+    assert moved["position"]["y"] == before["position"]["y"]
+    assert moved["viewport"] == before["viewport"]
+    # The arrow on a card that is not selected moves the camera, not the card.
+    other = canvas.locator('.react-flow__node[data-id="Z first!A1"]')
+    playwright.expect(other.locator(".is-selected")).to_have_count(0)
+    other.press("ArrowLeft")
+    page.wait_for_function(
+        """x => document.querySelector('#graph-canvas')._flow.getViewport().x > x""",
+        arg=moved["viewport"]["x"],
+    )
+    panned = page.evaluate(read, "Z first!A1")
+    assert panned["viewport"]["x"] == moved["viewport"]["x"] + 40
+    assert not errors
+
+
+def rest_drawing(page):
+    """Wait until the graph shows every card it was given, measured, and
+    every link drawn between them: what a measure of the drawing reads."""
     page.wait_for_function(
         """()=>{
-          const view=JSON.stringify(
-            document.querySelector('#graph-canvas')._flow?.getViewport());
-          window.__restingFrames=
-            view!==undefined&&window.__restingView===view
-              ?(window.__restingFrames||0)+1:0;
-          window.__restingView=view;
-          return window.__restingFrames>=5;
+          const e=document.querySelector('#graph-canvas'),flow=e._flow;
+          const cards=[...e.querySelectorAll('.react-flow__node')];
+          return cards.length===flow.getNodes().length
+            &&cards.every(card=>getComputedStyle(card).visibility!=='hidden')
+            &&e.querySelectorAll('.react-flow__edge-path').length
+              ===flow.getEdges().filter(edge=>!edge.hidden).length;
         }"""
     )
 
@@ -472,6 +563,181 @@ def test_the_two_arrows_of_a_circular_pair_run_on_separate_paths(graph_app):
       return Math.hypot(a.x-b.x,a.y-b.y) >= 20
         && paths.every(path => path.hasAttribute('marker-end'));
     }""")
+    assert not errors
+
+
+#: Links drawn, and the cycle among them. Dagre places the two cards of a
+#: cycle in adjacent ranks, at different heights when one has other links,
+#: or two ranks apart when a third card lies between them.
+CYCLES = {
+    "adjacent ranks at different heights": (
+        [("A", "B"), ("B", "A"), ("A", "C"), ("A", "D"), ("A", "E")],
+        ("A", "B"),
+    ),
+    "two ranks apart": ([("A", "B"), ("B", "C"), ("C", "A"), ("A", "C")], ("A", "C")),
+}
+
+# The closest two points of the two directions, and whether each starts and
+# ends on the border of its cards, all in the graph's own coordinates.
+MEASURE_CYCLE = """(e, [a, b]) => {
+  const flow = e._flow, path = id => e.querySelector(`path[id="${CSS.escape(id)}"]`);
+  const sample = element => {
+    const length = element.getTotalLength();
+    return Array.from({length: Math.ceil(length / 2) + 1},
+      (_, i) => element.getPointAtLength(Math.min(length, 2 * i)));
+  };
+  const there = sample(path(`${a}>${b}`)), back = sample(path(`${b}>${a}`));
+  let gap = Infinity;
+  for (const p of there)
+    for (const q of back) gap = Math.min(gap, Math.hypot(p.x - q.x, p.y - q.y));
+  const border = (p, id) => {
+    const c = flow.getNodeBounds(id);
+    return p.x >= c.x1 - 1 && p.x <= c.x2 + 1 && p.y >= c.y1 - 1 && p.y <= c.y2 + 1
+      && Math.min(Math.abs(p.x - c.x1), Math.abs(p.x - c.x2),
+                  Math.abs(p.y - c.y1), Math.abs(p.y - c.y2)) <= 1;
+  };
+  const [ca, cb] = [flow.getNodeBounds(a), flow.getNodeBounds(b)];
+  return {gap, aligned: ca.x1 === cb.x1 || ca.y1 === cb.y1,
+    ends: [border(there[0], a), border(there.at(-1), b),
+           border(back[0], b), border(back.at(-1), a)]};
+}"""
+
+
+@pytest.mark.parametrize("case", CYCLES)
+def test_the_two_directions_of_a_cycle_stay_apart_from_card_to_card(graph_app, case):
+    """Only the ends of a cycle were drawn apart, 4 px off the cards: between
+    them both directions ran on one stroke, between two ranks at different
+    heights and in the corridor above the cards."""
+    page, _, _, errors, _ = graph_app
+    page.locator("#tab-graph").click()
+    page.wait_for_function("() => document.querySelector('#graph-canvas')._flow")
+    links, cycle = CYCLES[case]
+    canvas = page.locator("#graph-canvas")
+    canvas.evaluate(
+        """(e, links) => e._flow.render(
+          [...new Set(links.flat())].map(id => ({id, title: id})),
+          links.map(([source, target]) =>
+            ({source, target, id: `${source}>${target}`})))""",
+        links,
+    )
+    playwright.expect(canvas.locator(".react-flow__edge-path")).to_have_count(
+        len(links)
+    )
+    measured = canvas.evaluate(MEASURE_CYCLE, list(cycle))
+    if case.startswith("adjacent"):
+        assert not measured["aligned"], "the case needs cards at different heights"
+    assert measured["gap"] >= 20, measured
+    assert measured["ends"] == [True] * 4, measured
+    assert not errors
+
+
+@pytest.mark.parametrize(
+    "side,there,back",
+    [
+        # A loop left of one rank of a wide layout...
+        (
+            "left",
+            [(0, 40), (-36, 40), (-36, 208), (0, 208)],
+            [(0, 184), (-12, 184), (-12, 64), (0, 64)],
+        ),
+        # ...and above one rank of a tall one.
+        (
+            "top",
+            [(40, 0), (40, -36), (208, -36), (208, 0)],
+            [(184, 0), (184, -12), (64, -12), (64, 0)],
+        ),
+    ],
+)
+def test_a_cycle_within_one_rank_runs_apart_too(graph_app, side, there, back):
+    """Dagre never puts the two cards of a cycle in one rank, yet layered()
+    keeps a route for that case. Given it, the two directions run 24 px apart
+    as well, and start and end on the border of their cards."""
+    page, _, _, errors, _ = graph_app
+    page.wait_for_function("() => window.LinexcelGraph?.separateReciprocalEdge")
+    routes = page.evaluate(
+        """side => {
+          const loop = (from, to) => side === 'left'
+            ? [{x: 0, y: from}, {x: -24, y: from}, {x: -24, y: to}, {x: 0, y: to}]
+            : [{x: from, y: 0}, {x: from, y: -24}, {x: to, y: -24}, {x: to, y: 0}];
+          return [[52, 196], [196, 52]].map(([from, to]) => {
+            const edge = {}, points = loop(from, to);
+            LinexcelGraph.separateReciprocalEdge(edge, points, side);
+            return points.map(p => [p.x, p.y]);
+          });
+        }""",
+        side,
+    )
+    assert routes == [[list(p) for p in there], [list(p) for p in back]]
+    assert not errors
+
+
+def test_a_count_is_moved_off_a_card_it_would_cover(graph_app):
+    """A count clear of the other counts and links stayed where it was even
+    when it covered a card: cards were looked at only once it had to move."""
+    page, _, _, errors, _ = graph_app
+    page.wait_for_function("() => window.LinexcelGraph?.placeEdgeLabels")
+    point = page.evaluate("""() => {
+      const card = (id, x, y) => ({id, position: {x, y}});
+      // A detour under the cards whose middle, where the count goes, lies on C.
+      const points = [{x: 232, y: 52}, {x: 266, y: 52}, {x: 266, y: 380},
+                      {x: 566, y: 380}, {x: 566, y: 52}, {x: 600, y: 52}];
+      const edge = {id: 'A>B', source: 'A', target: 'B', label: '42', data: {points}};
+      LinexcelGraph.placeEdgeLabels(
+        [card('A', 0, 0), card('B', 600, 0), card('C', 400, 330)], [edge]);
+      return edge.data.labelPoint;
+    }""")
+    # The nearest place of its own link that covers no card.
+    assert point == {"x": 566, "y": 298}
+    assert not errors
+
+
+def test_two_counts_into_one_card_of_a_phone_stack_stay_beside_the_cards(graph_app):
+    """On a phone's stack the counts of two links into the same card met in
+    the gap above it; the second was moved along its link into the corridor
+    left of the cards, where a view framed on the cards may cut it."""
+    page, _, _, errors, _ = graph_app
+    page.wait_for_function("() => window.LinexcelGraph?.mount")
+    page.evaluate("""() => {
+      const host = document.createElement('div');
+      host.id = 'stack-probe';
+      host.style.cssText =
+        'position:fixed;inset:0 auto auto 0;width:360px;height:640px;z-index:99';
+      document.body.append(host);
+      const flow = LinexcelGraph.mount(host, {compact: true, stack: true,
+        toolbar: [], breadcrumbs: [], status: [], onSelect: () => {}});
+      flow.render(['A', 'B', 'C'].map(id => ({id, title: id})), [
+        {source: 'A', target: 'C', id: 'A>C', label: '12'},
+        {source: 'B', target: 'C', id: 'B>C', label: '7'}]);
+    }""")
+    host = page.locator("#stack-probe")
+    playwright.expect(host.locator(".react-flow__edge-textwrapper")).to_have_count(2)
+    # Read counts and cards at once, under a camera at rest: a framing between
+    # two reads moves one set of boxes and not the other.
+    rest_camera(page, "#stack-probe")
+    boxes, cards = host.evaluate(
+        """host => {
+          const box = e => {const r = e.getBoundingClientRect();
+            return {x1: r.left, x2: r.right, y1: r.top, y2: r.bottom}};
+          return [
+            [...host.querySelectorAll('.react-flow__edge-textwrapper')].map(box),
+            [...host.querySelectorAll('.react-flow__node')].map(box)];
+        }"""
+    )
+
+    def meet(a, b):
+        return (
+            a["x1"] < b["x2"]
+            and b["x1"] < a["x2"]
+            and a["y1"] < b["y2"]
+            and b["y1"] < a["y2"]
+        )
+
+    first, second = boxes
+    assert not meet(first, second), boxes
+    for box in boxes:
+        assert not any(meet(box, card) for card in cards), (box, cards)
+        # Beside the cards, never in the corridor of the links on their left.
+        assert box["x1"] >= min(card["x1"] for card in cards) - 1, (box, cards)
     assert not errors
 
 
@@ -536,9 +802,9 @@ def test_fixed_workbook_neighborhood_matrix_has_readable_fit_and_clear_routes(
         }""",
             case,
         )
-        page.wait_for_timeout(120)
+        rest_drawing(page)
         page.locator("#graph-canvas").evaluate("e=>e._flow.fit()")
-        page.wait_for_timeout(80)
+        rest_camera(page)
         quality = page.locator("#graph-canvas").evaluate("""e=>{
           const f=e._flow,boxes=f.getNodes().map(n=>(
             {...f.getNodeBounds(n.id),id:n.id}));
@@ -655,8 +921,7 @@ def test_pending_depth_keeps_the_previous_view_truthfully_labelled(graph_app):
     open_graph_depth(page)
     page.locator("#graph-depth").fill("3")
     page.locator("#graph-depth").press("Tab")
-    page.wait_for_timeout(100)
-    assert held
+    wait_until(page, lambda: held)
     open_graph_options(page)
     page.locator("#graph-reset").click()
     assert "profondeur 1" in page.locator("#graph-notice").inner_text()
@@ -799,7 +1064,7 @@ def test_lazy_range_in_another_node_page_cannot_invent_neighborhood_edges(graph_
     page.locator("[data-project='p']").click()
     page.locator("#tab-graph").click()
     canvas = page.locator("#graph-canvas")
-    page.wait_for_timeout(50)
+    wait_until(page, lambda: held)
     assert len(held) == 1
     pending_notice = page.locator("#graph-notice").inner_text()
     held[0].fulfill(json=neighborhood)
@@ -993,8 +1258,10 @@ def test_open_options_float_without_stretching_the_toolbar(graph_app):
         assert canvas["x"] <= body["x"] and body["right"] <= canvas["right"]
         assert body["y"] >= opened["summary"]["bottom"]
     page.locator("#graph-focus").click()
-    page.wait_for_timeout(400)
-    assert not page.locator("#graph-options").evaluate("element => element.open")
+    # The click closes the panel and frames the centre; a frame may frame it
+    # again once the panel is closed. Measure the camera once it is at rest.
+    playwright.expect(page.locator("#graph-options")).to_have_js_property("open", False)
+    rest_camera(page)
     focused = page.evaluate(measure)
     # The centre stays readable: the fit is not computed under an open panel.
     assert focused["zoom"] >= min(closed["zoom"], 0.5)
@@ -1010,7 +1277,11 @@ def test_cards_with_the_same_links_keep_the_order_their_links_were_given(graph_a
     row on a tall one, whatever the order of the nodes and of their ids."""
     page, _, _, errors, _ = graph_app
     page.locator("#tab-graph").click()
-    page.wait_for_function("()=>document.querySelector('#graph-canvas')._flow")
+    # The page draws its own neighbourhood first: drawn after it, the cases
+    # below are not replaced by it.
+    page.wait_for_function(
+        "()=>document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
+    )
     sources = ["Summary!C8", "name:*:RebateRate", "Assumptions!D8", "Summary!C6"]
     case = {
         "center": "Total!C1",
@@ -1028,7 +1299,12 @@ def test_cards_with_the_same_links_keep_the_order_their_links_were_given(graph_a
     }""",
         case,
     )
-    page.wait_for_timeout(120)
+    # The layout is computed as the cards are given: they are placed now.
+    page.wait_for_function(
+        """ids=>ids.every(id=>document.querySelector('#graph-canvas')._flow
+          .getNode(id))""",
+        arg=sources,
+    )
     boxes = page.locator("#graph-canvas").evaluate(
         "e=>e._flow.getNodes().map(n=>({...e._flow.getNodeBounds(n.id),id:n.id}))"
     )
@@ -1159,6 +1435,45 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
         "rgb(251, 241, 221)",
     ]
     assert result["minimap"] == "rgb(255, 255, 255)"
+    assert not errors
+
+
+def test_a_view_asked_before_react_flow_is_ready_is_framed_when_it_is(graph_app):
+    """React Flow calls onInit from setTimeout(..., 1); the graph asks for its
+    framing in an animation frame. When that frame came first, the framing found
+    no instance and the camera stayed at 0, 0 and zoom 1: on a phone, from the
+    Nodes tab, and in CI after a language switch in the library search.
+    Delaying those timeouts makes the frame come first every time; without the
+    fix the phone case always fails and the desktop case usually does, unless a
+    later resize happens to frame the view again."""
+    page, _, _, errors, _ = graph_app
+    page.add_init_script(
+        """(()=>{
+          const original=window.setTimeout;
+          window.setTimeout=function(callback,delay,...rest){
+            return original.call(this,callback,delay===1?60:delay,...rest);
+          };
+        })()"""
+    )
+    page.reload()
+    open_workspace_menu(page)
+    page.locator("[data-project='p']").click()
+    page.locator("#tab-graph").click()
+    page.wait_for_function(
+        """()=>{
+          const e=document.querySelector('#graph-canvas');
+          return e?._flow&&e.querySelectorAll('.react-flow__node').length>0;
+        }"""
+    )
+    rest_camera(page)
+    canvas = page.locator("#graph-canvas")
+    framed = canvas.evaluate("e=>e._flow.getViewport()")
+    # The view is the one an explicit framing gives, not just any other view.
+    canvas.evaluate("e=>e._flow.fit()")
+    rest_camera(page)
+    expected = canvas.evaluate("e=>e._flow.getViewport()")
+    assert expected != {"x": 0, "y": 0, "zoom": 1}
+    assert framed == pytest.approx(expected)
     assert not errors
 
 

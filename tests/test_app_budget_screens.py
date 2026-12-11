@@ -9,11 +9,13 @@ for them, as the import and lazy.py produce them.
 import json
 import os
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from graph_test_helpers import open_workspace_menu
+from openpyxl import Workbook
 
-from linexcel.lazy_store import NOT_ANALYZED
+from linexcel.lazy_store import NOT_ANALYZED, build_index, graph_page
 
 playwright = pytest.importorskip("playwright.sync_api")
 APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
@@ -104,7 +106,9 @@ GRAPH = {
 }
 
 
-def open_app(browser, viewport, language, *, tasks=None, graph=GRAPH):
+def open_app(browser, viewport, language, *, tasks=None, graph=GRAPH, index=None):
+    """The application on ``graph``; ``index``, a workbook index, answers the
+    node searches of a lazy ``graph`` as the server does."""
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -159,6 +163,19 @@ def open_app(browser, viewport, language, *, tasks=None, graph=GRAPH):
         elif path.startswith("api/tasks/"):
             task = next(t for t in created if t["id"] == path.rsplit("/", 1)[-1])
             body = {"task": task}
+        elif path == "api/projects/p1/nodes" and index:
+            params = {
+                key: values[0]
+                for key, values in parse_qs(urlsplit(request.url).query).items()
+            }
+            body = graph_page(
+                index,
+                offset=int(params.get("offset", 0)),
+                limit=int(params.get("limit", 200)),
+                sheet=params.get("sheet") or None,
+                query=params.get("q") or None,
+                kind=params.get("kind") or None,
+            )
         else:
             route.fulfill(status=404, json={"error": {"message": "fixture"}})
             return
@@ -298,11 +315,100 @@ def test_a_formula_not_analyzed_is_explained_in_french(browser, viewport):
     try:
         select(page, "Third!A7")
         detail = page.locator("#node-detail")
-        detail.get_by_text(
-            "Third!A7: Formule non analysée dans le budget de temps de l’import",
-            exact=False,
-        ).first.wait_for()
+        # The refused calculation has come back: before it the banner of the
+        # index was alone anyway.
+        playwright.expect(detail.locator(".inspector-values")).to_contain_text(
+            "Résultat Linexcel · Non pris en charge"
+        )
+        # Said once: the refusal repeats what the index already said of it.
+        playwright.expect(
+            detail.get_by_text(
+                "Third!A7: Formule non analysée dans le budget de temps de l’import",
+                exact=False,
+            )
+        ).to_have_count(1)
+        playwright.expect(detail.locator(".notice.error:visible")).to_have_count(1)
+        # Nor does the section of coverage and limits say it again, opened.
+        detail.locator("details.calculation-evidence").evaluate("e => e.open = true")
+        playwright.expect(detail.locator(".notice.error:visible")).to_have_count(1)
         assert "Formula not analyzed" not in detail.inner_text()
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.fixture(scope="module")
+def reference_index(tmp_path_factory):
+    """Two sheets whose names need quotes; a formula reads one of their cells."""
+    book = Workbook()
+    cross = book.active
+    cross.title = "Cross Refs"
+    cross["B15"] = 7
+    cross["B150"] = 8
+    book.create_sheet("O'Brien's Café")["B3"] = "='Cross Refs'!$B$15*2"
+    root = tmp_path_factory.mktemp("reference-search")
+    book.save(root / "references.xlsx")
+    build_index(root / "references.xlsx", root / "index.sqlite")
+    return root / "index.sqlite"
+
+
+@pytest.mark.parametrize("tab", ["nodes", "graph"])
+@pytest.mark.parametrize("lazy", [False, True], ids=["in-memory", "indexed"])
+def test_a_reference_is_found_unquoted_with_dollars_or_begun(
+    browser, reference_index, tab, lazy
+):
+    """`Cross Refs!B15` found nothing: the id of the cell quotes its sheet.
+
+    Both searches read a reference the way it is typed, in a workbook held by
+    the page and in one the server searches for it."""
+    cross, cafe = "'Cross Refs'!", "'O''Brien''s Café'!"
+    graph = graph_page(reference_index)
+    page, errors = open_app(
+        browser,
+        (1440, 900),
+        "en",
+        graph=graph if lazy else {**graph, "lazy": False},
+        index=reference_index if lazy else None,
+    )
+    try:
+        if tab == "graph":
+            page.locator("#tab-graph").click()
+        field = page.locator("#search" if tab == "nodes" else "#graph-search")
+        attribute = "data-node" if tab == "nodes" else "data-related"
+        found = page.locator(
+            "#node-list [data-node]"
+            if tab == "nodes"
+            else "#graph-results [data-related]"
+        )
+
+        def search(query):
+            # Empty first: a list left by the previous query cannot pass.
+            field.fill("no such cell")
+            playwright.expect(found).to_have_count(0)
+            field.fill(query)
+
+        for query, cell in [
+            ("Cross Refs!B15", cross + "B15"),
+            ("cross refs!$B$15", cross + "B15"),
+            ("'Cross Refs'!$B$15", cross + "B15"),
+            ("O'Brien's Café!B3", cafe + "B3"),
+        ]:
+            search(query)
+            # The cell named comes first.
+            playwright.expect(found.first).to_have_attribute(attribute, cell)
+        listed = f"e=>e.map(n=>n.getAttribute('{attribute}'))"
+        # A reference being typed lists the cells it begins.
+        search("Cross Refs!B")
+        playwright.expect(found).to_have_count(2)
+        assert sorted(found.evaluate_all(listed)) == [cross + "B15", cross + "B150"]
+        # A whole reference typed otherwise than its id lists, after its cell,
+        # what the search finds too: here the formula that writes $B$15. Both
+        # workbooks give the same list.
+        search("'Cross Refs'!$B$15")
+        playwright.expect(found).to_have_count(3)
+        ids = found.evaluate_all(listed)
+        assert ids[0] == cross + "B15"
+        assert sorted(ids[1:]) == [cross + "B150", cafe + "B3"]
         assert not errors
     finally:
         page.close()

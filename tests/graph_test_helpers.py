@@ -67,17 +67,42 @@ def close_graph_options(page):
     assert not options.evaluate("element => element.open")
 
 
+def rest_camera(page, selector="#graph-canvas"):
+    """Wait until the camera of the graph mounted in ``selector`` has stopped
+    moving.
+
+    The view is framed one animation frame after the cards are drawn, or when
+    React Flow becomes ready if that comes later; a zoom made before that
+    framing is undone by it. At rest means five frames in a row without a move,
+    counted from this call: the view a previous call left at rest does not count.
+    """
+    page.evaluate("()=>{window.__restingFrames=0;window.__restingView=undefined;}")
+    page.wait_for_function(
+        """selector=>{
+          const view=JSON.stringify(
+            document.querySelector(selector)._flow?.getViewport());
+          window.__restingFrames=
+            view!==undefined&&window.__restingView===view
+              ?(window.__restingFrames||0)+1:0;
+          window.__restingView=view;
+          return window.__restingFrames>=5;
+        }""",
+        arg=selector,
+    )
+
+
 def tap_graph_node(page, node_id):
-    """Click the rendered HTML card, falling back to its accessible relation."""
+    """Click the rendered HTML card, falling back to its accessible relation,
+    then to Enter, which a card answers as it answers a click."""
     canvas = page.locator("#graph-canvas")
     canvas.scroll_into_view_if_needed()
     # Titles can be user-facing sheet labels; data-id is the stable identity.
     card = page.locator(".react-flow__node").locator(
         f'xpath=./self::*[@data-id="{node_id}"]'
     )
-    page.evaluate(
-        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
-    )
+    # A card is measured where the camera has framed it, not on the way:
+    # under the toolbar, a card the next frame moves would take no click.
+    rest_camera(page)
     box = card.bounding_box()
     if box:
         point = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
@@ -96,8 +121,7 @@ def tap_graph_node(page, node_id):
             details.locator(":scope > summary").click()
         relation.click()
         return
-    card.click()
-    return
+    card.press("Enter")
 
 
 def open_neighborhood(page):
@@ -114,3 +138,13 @@ def open_neighborhood(page):
         button.click()
     if page.locator("#graph-sheet").is_hidden():
         open_graph_options(page)
+
+
+def wait_until(page, condition, seconds=10):
+    """Let the page run until ``condition()``, a state held by the test's own
+    routes, is true: the routes answer while Playwright waits."""
+    for _ in range(seconds * 20):
+        if condition():
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError("the page never reached the state waited for")

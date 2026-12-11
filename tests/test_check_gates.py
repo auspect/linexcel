@@ -1,5 +1,7 @@
 """CI and the commit hook run the same gates, through scripts/check.py only."""
 
+import ast
+import fnmatch
 import importlib.util
 import re
 import tomllib
@@ -135,4 +137,66 @@ def test_pull_requests_are_checked_whatever_their_base(path):
     assert not (pull_request or {}).keys() & {"branches", "branches-ignore"}, (
         f"{path.name}: a branch filter skips stacked pull requests; filter by"
         " `paths` or guard a deployment job with `if:` instead"
+    )
+
+
+def browser_arguments(command: str) -> list[str]:
+    """The test files, patterns and node ids a pytest command selects."""
+    words = re.findall(r"[^\s'\"]+", command)
+    return [word for word in words if word.startswith("tests/")]
+
+
+def test_every_browser_test_runs_in_the_browser_job():
+    """A browser test left out of `viewer-browser` never runs on slowed pages,
+    and its reads of a page not yet finished go unseen: eight files were."""
+    steps = workflow(ROOT / ".github" / "workflows" / "ci.yml")["jobs"][
+        "viewer-browser"
+    ]["steps"]
+    selected = [arg for step in steps for arg in browser_arguments(step.get("run", ""))]
+    # Playwright needed, a page opened, a browser launched, or the browser
+    # fixture of another browser test borrowed; a test that only stands in for
+    # Playwright does none of these.
+    drives = re.compile(
+        r"importorskip\(\s*[\"']playwright|\.new_page\(|sync_playwright\(\)"
+        r"|^browser = \w+\.browser$|^from test_\w+ import [^\n]*\bbrowser\b",
+        re.MULTILINE,
+    )
+    sources = {
+        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+        for path in (ROOT / "tests").glob("test_*.py")
+    }
+    browser_files = sorted(
+        name for name, text in sources.items() if drives.search(text)
+    )
+    whole = [arg for arg in selected if "::" not in arg]
+    missing = []
+    for name in browser_files:
+        if any(fnmatch.fnmatch(name, arg) for arg in whole):
+            continue
+        # Chosen test by test: every test of the file that drives a browser.
+        chosen = {arg.split("::")[1] for arg in selected if arg.split("::")[0] == name}
+        tree = ast.parse(sources[name])
+        missing += [
+            f"{name}::{node.name}"
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name.startswith("test_")
+            and drives.search(ast.get_source_segment(sources[name], node) or "")
+            and node.name not in chosen
+        ] or ([] if chosen else [name])
+    assert not missing, (
+        f"{missing} drive a browser, but the viewer-browser job of ci.yml does not"
+        " run them: add them to its pytest command and to the one of AGENTS.md"
+    )
+    # The job leaves out the ai marker: a whole file under it would not run.
+    ai = re.compile(r"^pytestmark\s*=.*\bmark\.ai\b", re.MULTILINE)
+    marked = [name for name in browser_files if ai.search(sources[name])]
+    assert not marked, f"{marked} are marked ai: the viewer-browser job skips them"
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    command = next(
+        line for line in agents.splitlines() if "LINEXCEL_CPU_THROTTLE=4" in line
+    )
+    assert sorted(browser_arguments(command)) == sorted(selected), (
+        "the AGENTS.md command for slowed browser tests does not list the files"
+        " of the viewer-browser job of ci.yml"
     )

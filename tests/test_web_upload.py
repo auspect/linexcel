@@ -443,6 +443,43 @@ def test_upload_resume_and_complete_after_restart(tmp_path):
         third.close()
 
 
+def test_a_restarted_server_never_follows_a_file_name_out_of_its_upload(
+    tmp_path, tmp_path_factory
+):
+    """No request can record such a name; one on disk all the same is dropped.
+
+    Recovery cuts each file back to the bytes it acknowledged: following the
+    name would have cut a file of somebody else's.
+    """
+    config = WebConfig(tmp_path)
+    first = TaskStore(config)
+    raw = base64.b64decode(workbook()["data"])
+    try:
+        upload = first.uploads.begin(
+            "owner",
+            {
+                "workbook": {"name": "book.xlsx", "size": len(raw)},
+                "references": [{"name": "reference.xlsx", "size": len(raw)}],
+            },
+        )["upload"]
+        directory = first.uploads._path(first.uploads.sessions[upload["id"]])
+    finally:
+        first.close()
+    victim = tmp_path_factory.mktemp("outside") / "victim.xlsx"
+    victim.write_bytes(b"keep every byte")
+    manifest = json.loads((directory / "upload.json").read_text("utf-8"))
+    # An absolute path replaces what it is joined to.
+    manifest["files"][1].update(name=str(victim), received=4)
+    (directory / "upload.json").write_text(json.dumps(manifest), "utf-8")
+    second = TaskStore(config)
+    try:
+        assert upload["id"] not in second.uploads.sessions
+        assert not directory.exists()
+        assert victim.read_bytes() == b"keep every byte"
+    finally:
+        second.close()
+
+
 def test_expired_upload_releases_disk_and_reservation(app):
     upload, raw = begin(app)
     put(app, upload, raw)

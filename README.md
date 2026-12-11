@@ -82,8 +82,10 @@ openpyxl workbook or a complete Python graph. Formula calculation uses the Rust
 engine. Shared strings and copied-formula memberships stay on disk; formatting
 only cells do not create nodes. The browser requests pages of at most 200 nodes
 and bounded graph neighborhoods. Search covers the disk index, including cells
-outside the current page. Counts describe the full index, and omitted graph
-neighbors remain explicit.
+outside the current page. A cell reference can be typed as it reads: without
+the quotes its sheet name needs, with `$` signs, or only begun
+(`Cross Refs!$B$15`, `Cross Refs!B`). Counts describe the full index, and
+omitted graph neighbors remain explicit.
 
 Uploads use resumable 8 MiB chunks, with a 256 MiB combined workbook/reference
 limit by default. No base64 workbook copy is made in the browser. On the local

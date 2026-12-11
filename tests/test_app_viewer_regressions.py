@@ -12,6 +12,7 @@ from graph_test_helpers import (
     open_graph_options,
     open_neighborhood,
     open_workspace_menu,
+    wait_until,
 )
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -422,8 +423,7 @@ def test_sheet_change_cancels_pending_neighborhood_after_optimistic_selection(
 
     page.route("**/api/projects/p/neighborhood?*", delay_first)
     page.locator("#graph-sheet").select_option("First")
-    page.wait_for_timeout(100)
-    assert pending
+    wait_until(page, lambda: pending)
     playwright.expect(heading).to_contain_text("First")
     page.locator("#graph-sheet").select_option(next_sheet)
     if next_sheet:
@@ -479,8 +479,7 @@ def test_sheet_change_cancels_pending_aggregate_view(app, next_sheet):
     page.route("**/api/projects/p/graph-view?*", delay_first)
     open_graph_options(page)
     page.locator("#graph-sheet").select_option("First")
-    page.wait_for_timeout(100)
-    assert pending
+    wait_until(page, lambda: pending)
     playwright.expect(heading).to_contain_text("Second")
     page.locator("#graph-sheet").select_option(next_sheet)
     if next_sheet:
@@ -526,7 +525,7 @@ def test_graph_tab_does_not_cancel_pending_node_selection(app):
 
     page.route("**/api/projects/p/neighborhood?*", delay)
     page.locator("#node-list [data-node='First!A1']").click()
-    page.wait_for_timeout(100)
+    wait_until(page, lambda: pending)
     assert len(pending) == 1
     open_neighborhood(page)
     page.wait_for_timeout(100)
@@ -570,13 +569,13 @@ def test_depth_change_restarts_pending_target_and_ignores_old_depth(app):
 
     page.route("**/api/projects/p/neighborhood?*", delay_second)
     page.locator("#graph-sheet").select_option("Second")
-    page.wait_for_timeout(100)
+    wait_until(page, lambda: pending)
     assert len(pending) == 1
     open_graph_depth(page)
     page.locator("#graph-depth").fill("2")
     page.locator("#graph-depth").press("Tab")
-    page.wait_for_timeout(100)
-    assert len(pending) == 2 and pending[1][1]["depth"] == ["2"]
+    wait_until(page, lambda: len(pending) == 2)
+    assert pending[1][1]["depth"] == ["2"]
     route, _ = pending.pop()
     fulfill(
         route,
@@ -642,12 +641,12 @@ def test_project_intent_cancels_old_selection_before_project_response(app):
     )
     page.route("**/api/projects/next", lambda route: project_pending.append(route))
     page.locator("#node-list [data-node='Second!A2']").click()
-    page.wait_for_timeout(100)
+    # The neighbourhood is asked for before the other workspace is opened.
+    wait_until(page, lambda: old_pending)
     open_workspace_menu(page)
     page.locator("[data-project='next']").click()
     posted_at_intent = len([p for path, p in requests if path.endswith("/tasks")])
-    page.wait_for_timeout(100)
-    assert old_pending and project_pending
+    wait_until(page, lambda: project_pending)
     fulfill(
         old_pending.pop(),
         {
@@ -775,14 +774,16 @@ def test_explicit_group_navigation_cancels_staged_node_selection(app, stage):
     page.route(f"**/api/projects/p/{stage}?*", delay_first)
     page.locator("#graph-search").fill("First!A1")
     page.locator('#graph-results [data-related="First!A1"]').click()
-    page.wait_for_timeout(100)
-    assert pending
+    wait_until(page, lambda: pending)
     playwright.expect(heading).to_contain_text("First")
     page.locator("#graph-list").evaluate("e=>e.open=true")
     page.locator("[data-structure-node='0']").click()
-    page.wait_for_timeout(100)
-    assert any(
-        path.endswith("/graph-view") and p.get("view") == ["1"] for path, p in requests
+    wait_until(
+        page,
+        lambda: any(
+            path.endswith("/graph-view") and p.get("view") == ["1"]
+            for path, p in requests
+        ),
     )
     response = {
         "nodes": [

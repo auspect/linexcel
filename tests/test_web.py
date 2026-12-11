@@ -531,9 +531,49 @@ def test_invalid_inputs_are_rejected_before_task_submission(app):
         {"workbook": workbook(), "budget": {"seconds": float("nan")}},
         {"workbook": workbook(), "budget": {"memoryMb": 4096}},
         {"workbook": workbook(), "references": [workbook()]},
+        # A name Windows cannot hold is refused as it arrives, with a 400: a
+        # reference is written under its own name, where Windows failed the
+        # write with a 500.
+        {"workbook": {**workbook(), "name": "budget?.xlsx"}},
+        {"workbook": workbook(), "references": [{**workbook(), "name": "a?.xlsx"}]},
     ]:
         assert request(app, "POST", "/api/projects", body)[0] == 400
     assert app.store.tasks == {}
+    # No half-written workspace stays behind, whoever asked.
+    assert not list(app.store.root.glob("*/projects/*"))
+
+
+@pytest.mark.parametrize("failure", ["reference", "import"])
+def test_a_workspace_that_fails_to_be_created_leaves_no_directory(
+    app, monkeypatch, failure
+):
+    """A full disk while the files are written, or an import that cannot be
+    queued: the request fails and no half-written workspace stays behind."""
+    store = app.store
+    if failure == "reference":
+        write_bytes = Path.write_bytes
+
+        def full_disk(path, data):
+            if path.parent.name == "references":
+                raise OSError(28, "No space left on device")
+            return write_bytes(path, data)
+
+        monkeypatch.setattr(Path, "write_bytes", full_disk)
+        expected = OSError
+    else:
+
+        def refused(*args, **kwargs):
+            raise APIError(429, "Trop d’opérations en attente")
+
+        monkeypatch.setattr(store, "submit", refused)
+        expected = APIError
+    reference = {**workbook(), "name": "reference.xlsx"}
+    with pytest.raises(expected):
+        store.create("owner", {"workbook": workbook(), "references": [reference]})
+    projects = store.root / "owner" / "projects"
+    assert not projects.exists() or not any(projects.iterdir())
+    assert store.tasks == {}
+    assert store.list_projects("owner") == []
 
 
 @pytest.mark.parametrize(
@@ -562,6 +602,15 @@ def test_invalid_inputs_are_rejected_before_task_submission(app):
         ("COM10.xlsx", True),
         ("CONIN$.xlsx", False),
         ("CONSOLE.xlsx", True),
+        # The other characters Windows refuses in a file name, and DEL.
+        ("budget?.xlsx", False),
+        ("a<b.xlsx", False),
+        ("a>b.xlsx", False),
+        ('a"b.xlsx', False),
+        ("a|b.xlsx", False),
+        ("a*b.xlsx", False),
+        ("book\x7f.xlsx", False),
+        ("budget (v2) #1 & co, ¿€.xlsx", True),
         ("book.xlſx", False),
         ("", False),
         (None, False),
@@ -714,10 +763,11 @@ def test_a_task_record_with_a_hostile_id_cannot_point_outside_its_project(
     created = store.create("owner", {"workbook": workbook()})
     project = created["project"]["id"]
     wait(store, created["task"]["id"])
-    # A directory outside the data directory, holding the three file names
-    # the store serves. An absolute path replaces what it is joined to.
+    # A directory outside the data directory, holding the four file names
+    # the store reads. An absolute path replaces what it is joined to.
     outside = tmp_path_factory.mktemp("outside")
     (outside / "result-data.json").write_text("{}", "utf-8")
+    (outside / "result-preview.json").write_text('{"planted": true}', "utf-8")
     (outside / "investigation.html").write_text("<p>outside</p>", "utf-8")
     (outside / "0.png").write_bytes(b"outside")
     hostile = str(outside)
@@ -727,17 +777,25 @@ def test_a_task_record_with_a_hostile_id_cannot_point_outside_its_project(
         "projectId": project,
         "status": "succeeded",
         "resultAvailable": True,
-        "result": {"screenshots": [{}]},
     }
     with store.lock:
         store.tasks[hostile] = record
+    shots = {"screenshots": [{}]}
     try:
-        for operation, read in (
-            ("evaluate", lambda: store.task_export("owner", hostile)),
-            ("export_html", lambda: store.task_artifact("owner", hostile)),
-            ("capture", lambda: store.capture_path("owner", project, hostile, 0)),
+        for operation, result, read in (
+            ("evaluate", shots, lambda: store.task_export("owner", hostile)),
+            # A stored result is read back from its preview by every answer
+            # that shows the task, the task's own and a workspace's alike.
+            ("evaluate", None, lambda: store.get_task("owner", hostile)),
+            ("evaluate", None, lambda: store.public(record)),
+            ("export_html", shots, lambda: store.task_artifact("owner", hostile)),
+            (
+                "capture",
+                shots,
+                lambda: store.capture_path("owner", project, hostile, 0),
+            ),
         ):
-            record["operation"] = operation
+            record.update(operation=operation, result=result)
             with pytest.raises(APIError) as error:
                 read()
             assert error.value.status == 404, operation

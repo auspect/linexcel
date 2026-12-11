@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI runs every browser test at full speed and on pages slowed four times.
+  Eight files never ran in CI: the test job, without Playwright, skips them,
+  and two of them carried the `ai` marker although they call no model. A page
+  opened from a browser context of its own is slowed too, and
+  `tests/test_check_gates.py` fails on a browser test left out of the job or
+  marked `ai`. Tests that read a page after a fixed pause, or a request list
+  that the connection check can interleave, wait for the state they read.
+- Update React Flow to 13.0.3 and the build-only Vite dependency to 8.4.0,
+  and rebuild the offline graph bundle of `linexcel serve`; the README graph
+  images are identical pixel for pixel. Keep Dagre 3.1.3: Dependabot no longer
+  proposes 3.1.4, which lays out denser graphs differently.
 - Lock the `formualizer` engine to `0.17.1`; the minimum stays `0.17.0`. Values
   the engine calculates change where 0.17.1 follows Excel more closely, among
   them: `TEXTJOIN` with its `ignore_empty` argument left out skips empty text;
@@ -22,6 +33,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The web application refuses a new workbook or reference whose name holds a
+  character Windows cannot write in a file name (`<`, `>`, `"`, `|`, `?`, `*`),
+  or DEL, as an invalid file name (400): Windows failed the write of such a
+  reference with a server error. A workspace or backup that already holds such
+  a name, from Linux or macOS, still backs up and restores. A workspace whose
+  files could not all be written, or whose import could not be queued, no
+  longer leaves its directory behind.
+- The stored result of a task and the files of a resumed upload are read
+  through the same directory guard as exports, reports and captures: a record
+  or upload manifest naming a path outside its own directory is refused, and a
+  restarted server drops such an upload instead of truncating the file it names.
+- The searches of the Nodes and Graph tabs find a reference typed the way it
+  reads: `Cross Refs!B15` without the quotes its sheet name needs,
+  `Cross Refs!$B$15` with the `$` of a formula, in lower case, or only begun,
+  such as `Cross Refs!B` while it is being typed. The cell such a reference
+  names comes first, followed by what the search finds besides, such as the
+  formulas that write `$B$15`; a reference typed exactly as its id still finds
+  its cell alone. The server reads the query of an indexed workbook as the page
+  reads one of a workbook held in memory.
+- A formula not analyzed within the import's time budget is explained once in
+  the Nodes tab after its recalculation is refused, as in the Graph tab: the
+  refusal no longer repeats the same explanation in a second banner, nor in
+  its coverage and limits.
+- Settings › Operation limits keeps a value when it is committed (the field
+  left, Enter, Done, a reset or a proposed budget), not at every keystroke:
+  typing 999 over 25 minutes and pressing Escape gives back 25, not the 9 typed
+  on the way. Operations receive the kept values, also one that starts while a
+  field is being edited, and the budget line of the Diagnostics tab shows them,
+  in Mio in French and MiB in English.
+- In the graph, the arrow keys move a selected card without moving the camera
+  as well; on another card or on the canvas they still move the camera. The
+  relationship list beside the graph keeps the workbook's names, formulas and
+  values as they are written: in English, a defined name called "Modifier" no
+  longer reads "Change".
+- Switching the interface language while an Excel presentation is open in the
+  Data tab rewrites its status line, notices, selected cell, cell tooltips and
+  the line saying where the data come from in the new language; the status and
+  source lines stayed in the language they were drawn in.
+- The two directions of a circular reference in the graph run apart for their
+  whole length, also between cards at different heights and in the corridor
+  around the cards, where they shared one stroke; they leave and reach the card
+  border instead of stopping 4 px off it. On the stacked graph of a phone they
+  no longer cross. A count is moved off a card it would cover, and on a phone
+  two counts on links into the same card sit side by side in the gap above it
+  instead of one being pushed into the corridor where the view may cut it.
+- A graph is framed when it opens, also when React Flow becomes ready after
+  the frame in which the graph asks for its framing. The view could stay at
+  zoom 1 on the top left corner of the graph, with cards cut off or out of
+  view: seen when the Graph tab opened on a cell selected in the Nodes tab, on
+  a phone, and after a language switch in the library search.
 - Restoring a backup on Windows no longer fails when a scanner or indexer
   still holds a file just written in the restored workspace: publishing the
   workspace waits up to two seconds for the file to be released, as deleting
