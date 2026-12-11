@@ -405,8 +405,8 @@ is bundled. React Flow attribution remains visible in the graph.
 | react | 19.3.1 | MIT |
 | react-dom | 19.3.1 | MIT |
 | scheduler | 0.28.0 | MIT |
-| @xyflow/react | 13.0.2 | MIT |
-| @xyflow/system | 1.0.0 | MIT |
+| @xyflow/react | 13.0.3 | MIT |
+| @xyflow/system | 1.0.1 | MIT |
 | @dagrejs/dagre | 3.1.3 | MIT |
 | @dagrejs/graphlib | 4.0.6 | MIT |
 | classcat | 5.0.5 | MIT |
