@@ -7,24 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.22.1] — 2026-12-11
+
 ### Changed
 
 - CI runs every browser test at full speed and on pages slowed four times.
-  Eight files never ran in CI: the test job, without Playwright, skips them,
-  and two of them carried the `ai` marker although they call no model. A page
-  opened from a browser context of its own is slowed too, and
-  `tests/test_check_gates.py` fails on a browser test left out of the job or
+  Seven files and one test of an eighth never ran in CI: the test job, without
+  Playwright, skips them, and two of the files carried the `ai` marker although
+  they call no model. A page opened from a browser context of its own is
+  slowed too, and `tests/test_check_gates.py` fails on a browser test left out of the job or
   marked `ai`. Tests that read a page after a fixed pause, or a request list
   that the connection check can interleave, wait for the state they read.
 - Update React Flow to 13.0.3 and the build-only Vite dependency to 8.4.0,
-  and rebuild the offline graph bundle of `linexcel serve`; the README graph
-  images are identical pixel for pixel. Keep Dagre 3.1.3: Dependabot no longer
-  proposes 3.1.4, which lays out denser graphs differently.
+  rebuild the offline graph bundle of `linexcel serve` and give its versions in
+  `THIRD_PARTY_NOTICES.md`. Keep Dagre 3.1.3: Dependabot no longer proposes
+  3.1.4, which lays out denser graphs differently.
 - Lock the `formualizer` engine to `0.17.1`; the minimum stays `0.17.0`. Values
   the engine calculates change where 0.17.1 follows Excel more closely, among
   them: `TEXTJOIN` with its `ignore_empty` argument left out skips empty text;
-  `EDATE` and `EOMONTH` outside Excel's date range return `#NUM!`; a number of
-  magnitude `1E-19` or below joined to text is written in scientific notation;
+  `EDATE` and `EOMONTH` outside Excel's date range return `#NUM!`; a number
+  below `1E-18` in magnitude joined to text is written in scientific notation;
   imported defined names such as `S!$A$1:S!$A$3`, or calling `COUNTIF` or
   `TRANSPOSE`, evaluate instead of `#NAME?`; the 32,767-character text limit
   counts UTF-16 units, so an emoji counts twice; and a dense copy of a
@@ -48,18 +50,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reads: `Cross Refs!B15` without the quotes its sheet name needs,
   `Cross Refs!$B$15` with the `$` of a formula, in lower case, or only begun,
   such as `Cross Refs!B` while it is being typed. The cell such a reference
-  names comes first, followed by what the search finds besides, such as the
-  formulas that write `$B$15`; a reference typed exactly as its id still finds
-  its cell alone. The server reads the query of an indexed workbook as the page
-  reads one of a workbook held in memory.
+  names comes first, followed by what the search finds besides, such as a
+  formula that writes `'Cross Refs'!B15`; a reference typed exactly as its id
+  still finds its cell alone. The server reads the query of an indexed
+  workbook as the page reads one of a workbook held in memory.
 - A formula not analyzed within the import's time budget is explained once in
   the Nodes tab after its recalculation is refused, as in the Graph tab: the
   refusal no longer repeats the same explanation in a second banner, nor in
   its coverage and limits.
 - Settings › Operation limits keeps a value when it is committed (the field
-  left, Enter, Done, a reset or a proposed budget), not at every keystroke:
-  typing 999 over 25 minutes and pressing Escape gives back 25, not the 9 typed
-  on the way. Operations receive the kept values, also one that starts while a
+  left, Enter, Done, the dialog closed, a reset or a proposed budget), not at
+  every keystroke: typing 999, above the maximum, over 25 minutes and pressing
+  Escape gives back 25, not the 9 typed on the way. Operations receive the kept values, also one that starts while a
   field is being edited, and the budget line of the Diagnostics tab shows them,
   in Mio in French and MiB in English.
 - In the graph, the arrow keys move a selected card without moving the camera
