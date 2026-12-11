@@ -73,6 +73,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   zoom 1 on the top left corner of the graph, with cards cut off or out of
   view: seen when the Graph tab opened on a cell selected in the Nodes tab, on
   a phone, and after a language switch in the library search.
+- Restoring a backup on Windows no longer fails when a scanner or indexer
+  still holds a file just written in the restored workspace: publishing the
+  workspace waits up to two seconds for the file to be released, as deleting
+  a task's scratch already did. A denied access that lasts, or any other
+  failure, is still reported and publishes nothing.
 
 ## [1.22.0] — 2026-12-08
 

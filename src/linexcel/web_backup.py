@@ -61,6 +61,26 @@ def _error(message: str, status: int = 400):
     return APIError(status, message)
 
 
+def _rename_released(source: Path, destination: Path, seconds: float = 2.0) -> None:
+    """Rename a directory whose files something may hold a moment longer.
+
+    A scanner or indexer opens files just written in the staged workspace,
+    and Windows refuses to rename a directory while one of its files is
+    open, with a denied access or a sharing violation that clears by itself.
+    Any other failure, and one that lasts, is raised.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            source.rename(destination)
+            return
+        except PermissionError as exc:
+            held = getattr(exc, "winerror", None) in {5, 32}
+            if not held or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
+
+
 def _check_space(store, extra: int = 0) -> None:
     reserved = store.uploads.remaining_bytes()
     store.require_storage(store._storage_bytes() + reserved + extra, STORAGE_BACKUP)
@@ -429,7 +449,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                     restored_tasks.append(task)
                 destination = store.root / owner / "projects" / project_id
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                stage.rename(destination)
+                _rename_released(stage, destination)
                 published_path = destination
                 stage = None
                 for task in restored_tasks:
