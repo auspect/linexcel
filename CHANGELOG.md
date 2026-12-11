@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whole-column text result over the engine's text budget is `#NUM!`. Saved
   values are unchanged.
 
+### Fixed
+
+- Restoring a backup on Windows no longer fails when a scanner or indexer
+  still holds a file just written in the restored workspace: publishing the
+  workspace waits up to two seconds for the file to be released, as deleting
+  a task's scratch already did. A denied access that lasts, or any other
+  failure, is still reported and publishes nothing.
+
 ## [1.22.0] — 2026-12-08
 
 ### Changed

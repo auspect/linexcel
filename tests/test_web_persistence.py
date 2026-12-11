@@ -8,6 +8,7 @@ import json
 import time
 import uuid
 import zipfile
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -16,7 +17,7 @@ from test_web import request, wait, workbook
 from linexcel.cli import _build_parser, main
 from linexcel.lazy_store import INDEX_FILENAME
 from linexcel.web import APIError, TaskStore, WebConfig, _write, create_app
-from linexcel.web_backup import backup, receive_restore, restore
+from linexcel.web_backup import _rename_released, backup, receive_restore, restore
 from linexcel.web_local import COOKIE_SECONDS, _process_exists, session_link
 
 
@@ -289,6 +290,64 @@ def test_backup_restore_rebuilds_index_keeps_history_and_assigns_new_owner(works
             store.get_task("alice", history[0]["id"])
     finally:
         archive.unlink(missing_ok=True)
+
+
+def held(winerror):
+    # Set by hand: the constructor keeps a Windows code on Windows only.
+    exc = PermissionError(13, "Access is denied")
+    exc.winerror = winerror
+    return exc
+
+
+def test_restore_publishes_a_staged_workspace_held_a_moment(workspace, monkeypatch):
+    # Seen on Windows: a scanner opened a file just written in the staged
+    # workspace and its rename failed with WinError 5, so the restore failed.
+    store, pid, _ = workspace
+    archive = backup(store, "alice", pid)
+    rename = Path.rename
+    refusals = [held(5), held(32)]
+
+    def briefly_held(self, target):
+        if self.name.startswith("restore-stage-") and refusals:
+            raise refusals.pop(0)
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", briefly_held)
+    try:
+        restored = restore(store, "bob", archive)
+        assert not refusals
+        assert wait(store, restored["task"]["id"])["status"] == "succeeded"
+        assert [p["id"] for p in store.list_projects("bob")] == [
+            restored["project"]["id"]
+        ]
+        assert not list((store.root / ".archives").glob("restore-stage-*"))
+    finally:
+        archive.unlink(missing_ok=True)
+
+
+def test_a_lasting_or_other_rename_failure_is_raised(tmp_path, monkeypatch):
+    source, destination = tmp_path / "stage", tmp_path / "published"
+    source.mkdir()
+    attempts = []
+
+    def refused(error):
+        def rename(self, target):
+            attempts.append(error)
+            raise error
+
+        return rename
+
+    monkeypatch.setattr(Path, "rename", refused(held(5)))
+    with pytest.raises(PermissionError):
+        _rename_released(source, destination, seconds=0.05)
+    assert len(attempts) > 1
+
+    for error in (held(None), PermissionError(13, "denied"), FileNotFoundError(2, "")):
+        attempts.clear()
+        monkeypatch.setattr(Path, "rename", refused(error))
+        with pytest.raises(type(error)):
+            _rename_released(source, destination)
+        assert attempts == [error]
 
 
 def rewrite_archive(path, transform):
