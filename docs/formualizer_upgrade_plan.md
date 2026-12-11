@@ -6,6 +6,55 @@
 > [local acceptance](manual_validation.md) and the
 > [continuous improvement plan](continuous_improvement_plan.md).
 
+## Addendum du 10 décembre 2026 : verrou sur formualizer 0.17.1
+
+`inventory.py --online` donnait **0.17.0** installée et verrouillée, et
+**0.17.1** publiée le matin même (05:08 UTC). `inventory.py --compare 0.17.1`
+ne trouve aucun nom public ajouté ni retiré. D'après le
+[changelog amont](https://github.com/PSU3D0/formualizer/releases/tag/v0.17.1),
+c'est une version de durcissement, de performance et de parité Excel, sans
+changement d'API publique.
+
+**Le verrou passe à 0.17.1 ; le plancher reste à 0.17.0**, car linexcel
+n'appelle aucune API nouvelle.
+
+Sonde sur le moteur natif (classeur écrit par openpyxl, `evaluate_all`) :
+
+| Formule | 0.17.0 | 0.17.1 |
+| --- | --- | --- |
+| `=TEXTJOIN(",",,"a","","b")` | `a,,b` | `a,b` (#764) |
+| `=TEXTJOIN(",",A9,"a","","b")`, `A9` vide | `a,,b` | `a,,b` |
+| `=EDATE(DATE(9999,12,1),1)` | `2958466` | `#NUM!` (#731) |
+| `=EOMONTH(DATE(9999,12,1),1)` | `2958496` | `#NUM!` (#731) |
+| `=EDATE(DATE(1900,1,15),-1)` | `-16` | `#NUM!` (#731) |
+| `="x"&1E-19` | `x0.0000000000000000001` | `x1E-19` (#732) |
+| `="x"&1E-18` | `x0.000000000000000001` | `x0.000000000000000001` |
+| `=ROWS(C:C&REPT("x",300))` | `1048576` | `1` (#679, #767) |
+
+La dernière ligne suit le budget `materialized_array_text_bytes` (256 Mio par
+défaut) : la copie dense d'un résultat texte de colonne entière qui le dépasse
+vaut `#NUM!`, et `ROWS` de cette erreur vaut 1. La relecture indépendante a
+reproduit deux autres changements annoncés : les noms définis importés de la
+forme `S!$A$1:S!$A$3`, ou appelant `COUNTIF` ou `TRANSPOSE`, donnaient `#NAME?`
+et s'évaluent (#692) ; `LEN(REPT("😀",16384))` valait 32768 et vaut `#VALUE!`,
+la limite de 32 767 caractères comptant les unités UTF-16 (#735). Aucun contrat
+ne les fixe. L'amont présente ces résultats comme ceux d'Excel ; ils n'ont pas
+été vérifiés dans Excel ici. Les sept premières lignes sont fixées par
+`test_excel_parity_corrections_of_0_17_1`, ignoré avant 0.17.1 pour que le canal
+plancher de `formualizer-compat.yml` reste vert. Les gains de performance
+annoncés (chargement des formules matricielles, références `[#This Row]` de
+tableaux) n'ont pas été mesurés sur les classeurs de linexcel.
+
+Validation sur 0.17.1 (Windows, Python 3.14) : contrats et
+`test_batch_source_regions.py`, 87 réussis ; suite complète hors IA, tests
+navigateur compris, **6399 réussis, 19 ignorés, 0 échec**, lancée avant
+l'ajout de ce contrat ; contrats seuls ensuite, 0.17.1 et plancher 0.17.0.
+
+Constat de la relecture, présent sur 0.17.0 comme sur 0.17.1, non traité ici :
+la trace des dépendants depuis une entrée d'un tableau ne rejoint ni une colonne
+calculée `Data[[#This Row],[Key]]*2+1` ni `SUM(Data[Calc])`, alors que la trace
+des antécédents depuis la colonne calculée rejoint l'entrée.
+
 ## Addendum du 8 décembre 2026 : plancher et verrou sur formualizer 0.17.0
 
 La PR Dependabot #182 (`deps: bump formualizer from 0.14.0 to 0.17.0`) a
