@@ -1,86 +1,225 @@
-
+/* Tokens: DESIGN.md. Spacing on a 4 px grid. */
 :root{color-scheme:light;
-font:16px/1.5 system-ui,sans-serif;
-color:#18343b;
-background:#eef4f1}
+--ink:#14241f;
+--ink-2:#384a44;
+--muted:#56685f;
+--line:#dfe5e2;
+--line-strong:#c4cfc9;
+--canvas:#f3f5f4;
+--surface:#ffffff;
+--surface-2:#eef2f0;
+--accent:#145b4b;
+--accent-tint:#e4f0ea;
+--ui:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+--mono:ui-monospace,'Cascadia Code','SF Mono',Menlo,Consolas,monospace;
+font:14px/1.5 var(--ui);
+color:var(--ink);
+background:var(--canvas)}
 
 *{box-sizing:border-box}
 body{margin:0}
-main{max-width:1120px;
+main{max-width:1040px;
 margin:auto;
-padding:28px}
+padding:32px 24px 48px}
 
-header,section{background:#fff;
+/* Surfaces: a hairline, no shadow */
+header,section{background:var(--surface);
+border:1px solid var(--line);
+border-radius:10px;
 padding:24px;
-margin-bottom:20px;
-border-radius:8px}
+margin-bottom:24px;
+scroll-margin-top:16px}
+header{border-color:var(--line-strong)}
+section:target{border-color:var(--accent);
+outline:1px solid var(--accent)}
+header>:last-child,section>:last-child{margin-bottom:0}
 
-h1{font-size:28px;
-line-height:1.2;
-margin:0 0 12px}
-h2{font-size:21px;
+/* Headings */
+h1,h2,h3{line-height:1.3;
+overflow-wrap:anywhere}
+h1{font-size:18px;
+font-weight:700;
+margin:0 0 4px}
+h2{font:600 18px/1.3 var(--mono);
+margin:0 -24px 20px;
+padding:0 24px 16px;
+border-bottom:1px solid var(--line)}
+h3{font-size:14px;
+font-weight:600}
+section>h3{margin:24px 0 8px;
+padding-top:20px;
+border-top:1px solid var(--line)}
+section>h2+h3{margin-top:0;
+padding-top:0;
+border-top:0}
+
+p{margin:8px 0;
+overflow-wrap:anywhere}
+a{color:var(--accent);
+text-underline-offset:3px}
+::selection{background:var(--accent-tint)}
+.muted{color:var(--muted)}
+.label{font-size:13px;
+color:var(--muted);
+margin:0 0 8px}
+
+/* Report header */
+h1+p{font:12px/1.5 var(--mono);
+color:var(--muted);
 margin-top:0}
+h1+p+p{max-width:76ch;
+color:var(--ink-2);
+margin:16px 0}
 
-h3{font-size:16px}
-a{color:#125c50}
-p{overflow-wrap:anywhere}
-nav ul{padding-left:24px}
+nav ul{display:flex;
+flex-wrap:wrap;
+gap:8px;
+list-style:none;
+margin:16px 0;
+padding:0}
+nav a{display:inline-block;
+font:13px/1.5 var(--mono);
+padding:6px 12px;
+border:1px solid var(--line-strong);
+border-radius:6px;
+text-decoration:none;
+overflow-wrap:anywhere}
+nav a:hover{background:var(--accent-tint);
+border-color:var(--accent)}
 
-pre,code{font-family:ui-monospace,monospace}
-pre{background:#f2f6f4;
-padding:14px;
+/* Formulas, identifiers, hashes */
+pre,code{font-family:var(--mono)}
+code{font-size:12px;
+overflow-wrap:anywhere}
+pre{font-size:12px;
+line-height:1.6;
+color:var(--ink-2);
+background:var(--surface-2);
+border:1px solid var(--line);
+border-radius:6px;
+margin:8px 0 16px;
+padding:12px 16px;
 white-space:pre-wrap;
 overflow-wrap:anywhere}
-
-.values{display:grid;
-grid-template-columns:1fr 1fr;
-gap:16px}
-.value{border:1px solid #c8dad3;
-padding:16px;
-border-radius:6px}
-
-.value h3{margin-top:0}
-.number{font-size:22px;
-font-variant-numeric:tabular-nums;
-overflow-wrap:anywhere}
-
-.muted{color:#4c656d}
+section>pre{font-size:14px;
+color:var(--ink)}
 .prose{font-family:inherit;
+font-size:14px;
+color:inherit;
 background:none;
+border:0;
 padding:0}
 
-table{border-collapse:collapse;
-width:100%;
-table-layout:fixed}
+/* The two values, side by side */
+.values{display:grid;
+grid-template-columns:repeat(2,minmax(0,1fr));
+gap:12px;
+margin:16px 0 8px}
+.value{border:1px solid var(--line-strong);
+border-radius:8px;
+padding:16px}
+.value h3{font-size:13px;
+color:var(--muted);
+margin:0 0 8px}
+.number{font:600 18px/1.4 var(--mono);
+font-variant-numeric:tabular-nums;
+overflow-wrap:anywhere;
+margin-bottom:12px;
+padding-bottom:12px;
+border-bottom:1px solid var(--line)}
+.value p{font-size:13px;
+margin:4px 0 0}
+.value h3+p{color:var(--muted)}
+.values+p.muted{font-size:12px;
+margin:8px 0 0}
+.values+p.muted+h3{margin-top:16px}
+
+/* Relation counts and notes under a subheading */
+section>h3+p{font-size:13px;
+color:var(--muted);
+margin:0 0 12px}
+
+/* Tables: header band, horizontal hairlines */
+table{width:100%;
+table-layout:fixed;
+border-collapse:separate;
+border-spacing:0;
+border:1px solid var(--line);
+border-radius:8px;
+margin:8px 0 16px}
 td,th{text-align:left;
 vertical-align:top;
-border-bottom:1px solid #d8e3df;
-padding:10px;
+padding:8px 12px;
 overflow-wrap:anywhere}
+th{font-size:12px;
+font-weight:600;
+color:var(--muted);
+background:var(--surface-2);
+border-bottom:1px solid var(--line-strong)}
+th:first-child{width:32%;
+border-top-left-radius:6px}
+th:last-child{border-top-right-radius:6px}
+td{font:13px/1.5 var(--mono);
+font-variant-numeric:tabular-nums;
+border-bottom:1px solid var(--line)}
+tbody tr:last-child td{border-bottom:0}
+.prose td{font-family:inherit}
 
-th{font-weight:600}
+/* Disclosures: source identity, cells of a range, evidence */
+details{border:1px solid var(--line);
+border-radius:8px;
+padding:0 12px;
+margin:16px 0}
 summary{cursor:pointer;
-padding:12px 0}
+font-size:13px;
+font-weight:600;
+color:var(--ink-2);
+padding:12px 0;
+overflow-wrap:anywhere}
+summary:hover{color:var(--accent)}
+details[open]>summary{border-bottom:1px solid var(--line);
+margin:0 -12px 12px;
+padding-left:12px;
+padding-right:12px}
+
 img{max-width:100%;
 height:auto}
-
 .table-scroll{overflow:auto}
-.label{font-size:14px}
-a:focus-visible,summary:focus-visible{outline:3px solid #a25a04;
-outline-offset:3px}
+a:focus-visible,summary:focus-visible,pre:focus-visible{outline:2px solid var(--accent);
+outline-offset:2px}
 
-@media(max-width:640px){main{padding:16px}
-header,section{padding:16px}
-.values{grid-template-columns:1fr}
-h1{font-size:24px}
-th,td{padding:8px}
+/* The evidence JSON scrolls inside its frame, on screen only */
+@media screen{
+details pre:not(.prose){max-height:60vh;
+overflow:auto}
 }
 
-@media print{body{background:white}
+@media(max-width:640px){
+main{padding:12px 12px 32px}
+header,section{padding:16px;
+margin-bottom:12px}
+h2{margin:0 -16px 16px;
+padding:0 16px 12px}
+.values{grid-template-columns:minmax(0,1fr)}
+nav a{padding:12px}
+th,td{padding:8px}
+th:first-child{width:38%}
+pre{padding:12px 8px}
+}
+
+@media print{
+:root,body{background:var(--surface)}
 main{max-width:none;
 padding:0}
-section{break-inside:avoid;
-border-top:1px solid #aaa}
+header,section{border-color:var(--line-strong);
+padding:16px;
+margin-bottom:16px}
+h2{margin:0 -16px 16px;
+padding:0 16px 12px}
+section{break-inside:avoid}
+section:target{border-color:var(--line-strong);
+outline:0}
+h2,h3,summary{break-after:avoid}
+.value,tr{break-inside:avoid}
 details>*{display:block}
 }
-
