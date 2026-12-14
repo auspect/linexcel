@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
+  any agent, that changes it.
+
+### Changed
+
+- The investigation report of `linexcel serve` uses the colours, type sizes and
+  corner radii of the application: framed tables, monospaced formulas and cell
+  names, links to the selected cells as a row of buttons, and detailed evidence
+  that scrolls inside its frame. Its content is unchanged.
+
 ## [1.22.1] — 2026-12-11
 
 ### Changed
