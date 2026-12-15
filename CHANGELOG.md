@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   memory grew with the formulas times the cells reached. One walk over each
   cell's direct dependents replaces it there, and for external links and for
   formulas the engine cannot compute. One cycle among 100,000 formulas
-  stopped on the 2 GiB worker cap; it now completes with a peak of 153 MiB,
-  and among 300,000 formulas with 332 MiB. The graphs are unchanged.
+  stopped on the 2 GiB worker cap; it now completes with a peak of 158 MiB,
+  and among 300,000 formulas with 349 MiB. The graphs are unchanged.
 - `linexcel analyze --json` no longer builds the whole JSON text in memory
   before writing it; the text is unchanged. A graph of 100,000 distinct
   formulas ended with a bare `MemoryError` there. If the process that writes the
