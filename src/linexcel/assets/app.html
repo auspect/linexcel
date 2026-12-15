@@ -86,18 +86,16 @@ aside{min-width:0;overflow-wrap:anywhere}
 <section class="card" role="tabpanel" aria-labelledby="tab-nodes" id="view-nodes"><button id="node-back-list" class="node-return" type="button">Retour à la liste</button><div class="explorer"><div><h3>Explorer les nœuds</h3><div class="filters"><select id="sheet-filter" aria-label="Filtrer par feuille"><option value="">Toutes les feuilles</option></select><input id="search" type="search" placeholder="Cellule, formule, nom…" aria-label="Rechercher un nœud"></div><div id="node-list" class="node-list"></div><p id="node-count" class="help" role="status"></p><div id="node-pages" class="row" hidden><button id="node-prev" type="button">Page précédente</button><button id="node-next" type="button">Page suivante</button></div></div><div id="node-detail" class="details"><h3>Choisissez un nœud</h3><p class="muted">Sa formule et sa valeur enregistrée apparaîtront immédiatement. La sélection lance ensuite un recalcul ciblé dans un processus isolé.</p></div></div></section>
 <section class="card" role="tabpanel" aria-labelledby="tab-graph" id="view-graph" hidden>
 <h3>Suivre un calcul</h3><p id="graph-partial-import" class="notice error" hidden></p><button id="graph-reader-return" class="graph-reader-return" hidden>Retour au graphe</button>
-<div class="graph-toolbar"><button id="graph-back" disabled>← Retour</button><input id="graph-search" type="search" placeholder="Cellule, formule ou nom…" aria-label="Rechercher dans le graphe"></div>
-<div id="graph-results" class="graph-results"></div>
-<nav id="graph-breadcrumbs" class="row" aria-label="Parcours dans le classeur" hidden></nav>
+<div class="graph-investigation"><div class="graph-stage">
+<div class="graph-hud"><div class="graph-docked-controls">
+<div class="graph-toolbar"><button id="graph-back" title="Retour" disabled>← Retour</button><input id="graph-search" type="search" placeholder="Cellule, formule ou nom…" aria-label="Rechercher dans le graphe"><div id="graph-results" class="graph-results"></div></div>
 <div class="graph-primary-controls">
 <div class="graph-sheet-control"><label for="graph-sheet">Feuille du classeur</label><select id="graph-sheet" aria-label="Explorer une feuille dans le graphe" aria-describedby="graph-sheet-inventory"><option value="">Choisir une feuille…</option></select></div>
 <div class="graph-depth-control"><label for="graph-depth">Profondeur</label><button id="graph-depth-minus" type="button" aria-label="Réduire la profondeur du voisinage">−</button><input id="graph-depth" type="number" min="1" max="20" step="1" value="1" aria-label="Profondeur du voisinage" aria-describedby="graph-depth-help"><button id="graph-depth-plus" type="button" aria-label="Augmenter la profondeur du voisinage">+</button></div>
 </div>
-<div class="row graph-actions"><div class="graph-zoom-controls"><button id="graph-zoom-out" aria-label="Réduire le graphe">−</button><span id="graph-zoom-level" role="status">100 %</span><button id="graph-zoom-in" aria-label="Agrandir le graphe">+</button></div><button id="graph-fullscreen" type="button" aria-pressed="false" title="Mode concentration">Mode concentration</button><button id="graph-fit">Vue globale</button><button id="graph-read-cell" class="mobile-only">Lire la cellule</button><button id="graph-reader-toggle" type="button" aria-expanded="true" aria-controls="graph-preview" title="Masquer la fiche">Masquer la fiche</button></div>
-<div class="row graph-context-actions"><button id="graph-neighborhood" type="button" hidden>Revenir au voisinage</button><button id="graph-build-cancel" type="button" hidden>Annuler la construction</button></div>
-<p class="notice" id="graph-notice"></p><p id="graph-build-status" class="help" role="status"></p><p id="graph-depth-help" class="help">De 1 à 20 niveaux. Le nombre de nœuds affichés reste limité.</p><p id="graph-sheet-status" class="notice graph-sheet-status" role="status"></p>
-<p id="graph-readability" class="help" role="status" hidden></p>
-<div id="graph-neighbor-nav" class="graph-neighbor-nav"></div><details id="graph-options" class="graph-options"><summary title="Options du graphe">Options du graphe</summary>
+<div class="row graph-actions"><div class="graph-zoom-controls"><button id="graph-zoom-out" aria-label="Réduire le graphe">−</button><span id="graph-zoom-level" role="status">100 %</span><button id="graph-zoom-in" aria-label="Agrandir le graphe">+</button></div><button id="graph-fullscreen" type="button" aria-pressed="false" title="Mode concentration">Mode concentration</button><button id="graph-fit" title="Vue globale">Vue globale</button><button id="graph-read-cell" class="mobile-only">Lire la cellule</button><button id="graph-reader-toggle" type="button" aria-expanded="true" aria-controls="graph-preview" title="Masquer la fiche">Masquer la fiche</button></div>
+<div class="row graph-context-actions"><button id="graph-neighborhood" type="button" title="Revenir au voisinage" hidden>Revenir au voisinage</button><button id="graph-build-cancel" type="button" hidden>Annuler la construction</button></div>
+<details id="graph-options" class="graph-options"><summary title="Options du graphe">Options du graphe</summary>
 <div class="graph-options-body"><div class="row"><button id="graph-focus">Cadrer le centre</button><button id="graph-reset">Réinitialiser la vue</button><button id="graph-selected">Voir la fiche du centre</button><button id="graph-build" type="button">Explorer le graphe du classeur</button></div>
 <p id="graph-flow-guide" class="help">Suivez le parcours : les sources alimentent la cellule sélectionnée, puis ses usages. Choisissez une carte pour la lire. Recherchez une cellule pour rejoindre une autre partie du classeur.</p>
 <p id="graph-sheet-inventory" class="help graph-sheet-inventory"></p><p class="help" id="graph-lazy-notice" hidden>Voisinage partiel chargé à la demande. Recherchez une autre cellule pour poursuivre.</p>
@@ -105,7 +103,12 @@ aside{min-width:0;overflow-wrap:anywhere}
 <p id="graph-navigation-guide" class="help">Choisir une feuille centre le graphe sur l’une de ses cellules. Les relations entre feuilles restent visibles. Les limites concernent uniquement l’affichage. Déplacez ou zoomez pour explorer ; Ajuster affiche tous les nœuds. Un grand voisinage s’ouvre à une échelle lisible autour de la sélection.</p>
 <div class="graph-reader-size"><label for="graph-reader-width">Largeur du panneau de lecture</label><input id="graph-reader-width" type="range" min="28" max="62" value="38" step="2"><output for="graph-reader-width" id="graph-reader-width-value">38 %</output></div></div>
 </details>
-<div class="graph-investigation"><div><div id="graph-canvas" tabindex="0" role="application" aria-label="Graphe interactif. Flèches pour déplacer, plus ou moins pour zoomer, touche zéro pour ajuster. Alternative accessible en liste ci-dessous."></div></div><section id="graph-preview" class="graph-preview" aria-label="Lecture du nœud sélectionné"></section></div>
+</div></div>
+<div id="graph-canvas" tabindex="0" role="application" aria-label="Graphe interactif. Flèches pour déplacer, plus ou moins pour zoomer, touche zéro pour ajuster. Alternative accessible en liste ci-dessous."></div></div><section id="graph-preview" class="graph-preview" aria-label="Lecture du nœud sélectionné"></section></div>
+<nav id="graph-breadcrumbs" class="row" aria-label="Parcours dans le classeur" hidden></nav>
+<p class="notice" id="graph-notice"></p><p id="graph-build-status" class="help" role="status"></p><p id="graph-depth-help" class="help">De 1 à 20 niveaux. Le nombre de nœuds affichés reste limité.</p><p id="graph-sheet-status" class="notice graph-sheet-status" role="status"></p>
+<p id="graph-readability" class="help" role="status" hidden></p>
+<div id="graph-neighbor-nav" class="graph-neighbor-nav"></div>
 <details id="graph-list"><summary class="graph-list-summary">Alternative accessible · liste des relations</summary><div id="graph" class="graph-frame"></div></details>
 </section>
 <section class="card" role="tabpanel" aria-labelledby="tab-sheets" id="view-sheets" hidden><h3>Feuilles du classeur</h3><div id="sheet-list"></div><div id="pattern-refresh"></div><div id="workbook-ai"></div></section>
@@ -633,7 +636,7 @@ Object.assign(UI_EN,{
  '(à gauche)':'(to the left)','(au-dessus)':'(above)',
  'C:\\dossiers\\classeur.xlsx':'C:\\folders\\workbook.xlsx',
  'Chargement…':'Loading…','Réponse du serveur illisible (données).':'Unreadable server response (data).',
- 'Formule volatile · non comparée':'Volatile formula · not compared','Références de la formule':'Formula references',
+ 'Formule volatile · non comparée':'Volatile formula · not compared','Références de la formule':'Formula references','Retour':'Back',
  'Sa formule et sa valeur enregistrée apparaîtront immédiatement. La sélection lance ensuite un recalcul ciblé dans un processus isolé.':'Its formula and saved value appear immediately. Selecting it then starts a targeted recalculation in an isolated process.'
 });
 function uiText(value){if(uiLanguage!=='en')return value;const trimmed=value.trim();if(Object.hasOwn(UI_EN,trimmed))return value.replace(trimmed,UI_EN[trimmed]);let result=value.replace(/^Service configuré · Documentation : /,'Service configured · Documentation: ').replace(/^Service indisponible · Documentation : /,'Service unavailable · Documentation: ').replace(/ · Vision : /g,' · Vision: ');for(const [pattern,replacement] of UI_RULES)result=result.replace(pattern,replacement);for(const [original,translated] of UI_LONG_PHRASES){result=result.split(original).join(translated)}return result.replace(/^Total : /,'Total: ').replace(/^Rendu LibreOffice/,'LibreOffice rendering')}
@@ -937,7 +940,7 @@ function calculationStarting(id){return (autoNode===id&&autoTimer!==null)||taskS
 function navigationSnapshot(){return selected?{id:selected,scope:graphCanvasKey,viewport:graphFlow?.getViewport(),positions:Object.fromEntries((graphFlow?.getNodes()||[]).map(n=>[n.id,n.position]))}:null}
 function restoreNavigation(){if(!graphRestore||!graphFlow||graphRestore.scope!==graphCanvasKey)return;graphFlow.setPositions(graphRestore.positions);if(graphRestore.viewport)graphFlow.setViewport(graphRestore.viewport)}
 function markPendingCenter(){ }
-function ensureGraphFlow(){if(!graphFlow)document.querySelector('.graph-toolbar').append($('graph-results'));if(!graphFlow&&window.LinexcelGraph)graphFlow=LinexcelGraph.mount($('graph-canvas'),{toolbar:[document.querySelector('.graph-toolbar'),document.querySelector('.graph-primary-controls'),document.querySelector('.graph-actions'),document.querySelector('.graph-context-actions'),$('graph-options')],breadcrumbs:[$('graph-breadcrumbs')],status:[$('graph-notice'),$('graph-build-status'),$('graph-depth-help'),$('graph-sheet-status'),$('graph-readability'),document.querySelector('.graph-legend')],onSelect:n=>{setGraphReaderVisible(true);if(n.aggregate)loadStructureView(0,n.anchorId,null,true);else if(n.viewId!==undefined)followStructureNode(n);else selectNode(n.nodeId||n.id)},onMove:v=>{const label=$('graph-zoom-level'),text=Math.round(v.zoom*100)+' %';if(label.textContent!==text)label.textContent=text;scheduleGraphReadability()}});return graphFlow}
+function ensureGraphFlow(){if(!graphFlow&&window.LinexcelGraph)graphFlow=LinexcelGraph.mount($('graph-canvas'),{breadcrumbs:[$('graph-breadcrumbs')],status:[$('graph-notice'),$('graph-build-status'),$('graph-depth-help'),$('graph-sheet-status'),$('graph-readability'),document.querySelector('.graph-legend')],onSelect:n=>{setGraphReaderVisible(true);if(n.aggregate)loadStructureView(0,n.anchorId,null,true);else if(n.viewId!==undefined)followStructureNode(n);else selectNode(n.nodeId||n.id)},onMove:v=>{const label=$('graph-zoom-level'),text=Math.round(v.zoom*100)+' %';if(label.textContent!==text)label.textContent=text;scheduleGraphReadability()}});return graphFlow}
 
 function updateStructureControls(){
  const building=tasks.find(t=>t.operation==='build_graph'&&active(t));
@@ -1323,6 +1326,7 @@ function structuralStepsHTML(n){const byId=new Map(nodes().map(n=>[n.id,n])),ids
 function canCalculate(n){return !!n?.formula&&(!n.kind||['cell','formula'].includes(n.kind))}
 async function selectNode(id,remember=true,fromSheet=false,fromHistory=false){
  if(!current)return;if(!fromSheet)graphSheetRequest++;cancelStructure();
+ if(fullGraph){fullGraph=false;graphSignature='';$('graph-build-status').textContent=''}
  const projectId=current.id,request=++selectionRequest,known=nodes().find(n=>n.id===id),previous=navigationSnapshot(),history=fromHistory?graphHistory.at(-1):null;
  pendingSelection={id,request,remember,fromSheet,fromHistory};graphDepthError=null;nodeAccessErrors.delete(projectId+':'+id);
  cancelAutoCalculation();let committed=false,calculation=null;
@@ -1331,7 +1335,6 @@ async function selectNode(id,remember=true,fromSheet=false,fromHistory=false){
  if(known){commit();if(canCalculate(known))calculation=scheduleAutoCalculation(id)}
  try{
   if(graph?.lazy){const loaded=await loadNeighborhood(id,false);if(!loaded||!isCurrent())return;neighborhood=loaded;mergeLazyNodes()}
-  if(fullGraph&&!fullStructure.nodes.some(n=>n.nodeId===id)){const structure=await loadStructureView(0,id,request,false,true);if(!structure||!isCurrent())return;installStructureView(structure)}
   if(!commit())return;
   if(!calculation&&canCalculate(nodes().find(n=>n.id===id)))calculation=scheduleAutoCalculation(id);
   // Stored result/document fetches never hold up selection or the new calculation.

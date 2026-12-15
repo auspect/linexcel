@@ -59,6 +59,7 @@
   --i-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2356685f' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.6'/%3E%3Cpath d='m10.4 10.4 3.4 3.4'/%3E%3C/svg%3E");
   --i-chevron-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2356685f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
   --m-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 4 4 4-4 4'/%3E%3C/svg%3E");
+  --m-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 3.5 5.5 8 10 12.5'/%3E%3C/svg%3E");
   --m-expand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9'/%3E%3C/svg%3E");
   --m-fit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3'/%3E%3Crect x='5.5' y='5.5' width='5' height='5' rx='1'/%3E%3C/svg%3E");
   --m-panel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'%3E%3Crect x='2' y='3' width='12' height='10' rx='1.5'/%3E%3Cpath d='M10 3v10'/%3E%3C/svg%3E");
@@ -596,12 +597,13 @@ pre {
 }
 
 /* ---------------------------------------------------------------- graph toolbar (HUD) */
-/* One floating toolbar; inside it, quiet buttons and grouped controls. */
+/* One docked toolbar above the canvas; inside it, quiet buttons and grouped controls. */
 .graph-hud .graph-docked-controls {
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-hud);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
 }
 .graph-hud button,
 .graph-hud summary,
@@ -649,6 +651,7 @@ pre {
 .graph-hud #graph-fit { --icon: var(--m-fit); }
 .graph-hud #graph-reader-toggle { --icon: var(--m-panel); }
 .graph-hud #graph-neighborhood { --icon: var(--m-hub); }
+.graph-hud #graph-back { --icon: var(--m-back); }
 .graph-hud #graph-options > summary {
   --icon: var(--m-sliders);
   list-style: none;
@@ -707,46 +710,42 @@ pre {
 .graph-hud .graph-context-actions {
   gap: 2px;
 }
-/* A narrow canvas (reader open, long French labels) keeps one toolbar row:
+/* A narrow stage (reader open, long French labels) keeps one toolbar row:
    view toggles become icon squares; their text stays the accessible name. */
-/* Desktop only: containment would make the canvas the containing block and
+/* Desktop only: containment would make the toolbar the containing block and
    stacking context of the phone options sheet. */
 @media (min-width: 651px) {
-  #graph-canvas {
+  .graph-hud {
     container-type: inline-size;
   }
-}
-@container (min-width: 480px) and (max-width: 860px) {
-  /* Two stable rows: navigation (back, search, depth, sheet), then view actions. */
-  .graph-hud .graph-docked-controls::after {
-    content: "";
-    order: 1;
-    flex-basis: 100%;
-    height: 0;
-  }
-  .graph-hud .graph-actions,
-  .graph-hud .graph-context-actions,
-  .graph-hud #graph-options {
-    order: 2;
-  }
-  .graph-hud #graph-options {
-    margin-left: auto;
-  }
-  .graph-hud .graph-toolbar {
-    min-width: 120px;
-  }
-  .graph-hud .graph-toolbar input {
-    width: 100%;
+  .graph-hud .graph-docked-controls {
+    flex-wrap: wrap;
   }
 }
-@container (max-width: 860px) {
+@container (max-width: 960px) {
+  .graph-hud #graph-back::before {
+    content: "" !important;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    font-size: 0 !important;
+    background: currentColor;
+    -webkit-mask: var(--icon) center / contain no-repeat;
+    mask: var(--icon) center / contain no-repeat;
+  }
+  .graph-hud #graph-back,
   .graph-hud #graph-fullscreen,
+  .graph-hud #graph-fit,
   .graph-hud #graph-reader-toggle,
+  .graph-hud #graph-neighborhood,
   .graph-hud #graph-options > summary {
     width: var(--h-md);
     padding: 0;
     gap: 0;
     font-size: 0;
+  }
+  .graph-hud .graph-sheet-control select {
+    width: 124px;
   }
 }
 
@@ -827,7 +826,7 @@ pre {
 .graph-breadcrumb-panel #graph-breadcrumbs {
   gap: 0;
   align-items: center;
-  color: var(--line-strong);
+  color: var(--muted);
 }
 .graph-breadcrumb-panel button,
 .graph-breadcrumb-panel #graph-breadcrumbs button {
@@ -1152,15 +1151,25 @@ pre {
     width: 44px;
     height: 44px;
   }
+  .graph-hud #graph-back::before {
+    content: "" !important;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    font-size: 0 !important;
+    background: currentColor;
+    -webkit-mask: var(--icon) center / contain no-repeat;
+    mask: var(--icon) center / contain no-repeat;
+  }
   .graph-hud #graph-options > summary {
     width: 44px;
     padding: 0;
     font-size: 0;
   }
-  /* Options open as a bottom sheet outside the clipped canvas; the graph's own
-     stacking context (.react-flow, z-index 0) rises so the reader stays below. */
-  .react-flow:has(#graph-options[open]) {
-    z-index: 96 !important; /* React Flow sets an inline z-index: 0 */
+  /* Options open as a bottom sheet outside the clipped canvas; the toolbar's
+     stacking context rises so the reader stays below. */
+  .graph-hud:has(#graph-options[open]) {
+    z-index: 96;
   }
   /* Options open as a bottom sheet outside the clipped canvas. */
   .graph-hud #graph-options[open] {

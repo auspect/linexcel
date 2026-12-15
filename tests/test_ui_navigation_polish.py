@@ -28,10 +28,12 @@ def test_serve_compact_primary_commands_and_one_row_depth(app):
     page.locator("#graph-options > summary").focus()
     page.keyboard.press("Enter")
     assert page.locator("#graph-reset").is_hidden()
+    stage = page.locator(".graph-stage").bounding_box()
     bounds = page.locator("#graph-canvas").bounding_box()
+    assert stage["y"] < 170
     assert bounds["height"] > 150
-    assert bounds["y"] < 200
-    assert page.locator(".react-flow__minimap").is_visible()
+    assert bounds["y"] < 220
+    assert page.locator(".react-flow__minimap").count() == 0
     assert page.locator(".react-flow__controls-zoomin").is_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     export_tests.capture(page, f"serve-compact-{page.viewport_size['width']}")
