@@ -189,3 +189,25 @@ def test_a_cycle_stays_located_on_a_sheet_the_engine_spells_its_own_way(title):
         "F1",
         "G1",
     }
+
+
+def test_a_cycle_reaches_readers_through_let_and_lambda_locals_only():
+    """A local bound to a cycle cell carries it; one bound elsewhere does not."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Loop"
+    sheet["A1"] = 3
+    sheet["E1"] = "=F1+1"
+    sheet["F1"] = "=E1+1"
+    sheet["G1"] = "=_xlfn.LET(_xlpm.x,F1,_xlpm.x*2)"
+    sheet["H1"] = "=_xlfn.LET(_xlpm.Rate,A1,_xlpm.Rate*2)"
+    sheet["I1"] = "=_xlfn.LAMBDA(_xlpm.v,_xlpm.v+1)(E1)"
+    sheet["J1"] = "=_xlfn.LAMBDA(_xlpm.v,_xlpm.v+1)(A1)"
+    stream = io.BytesIO()
+    workbook.save(stream)
+    graph = analyze_workbook(stream.getvalue())["graph"]
+    nodes = {node["addr"]: node for node in graph["nodes"] if node.get("formula")}
+    for address in ("E1", "F1", "G1", "I1"):
+        assert nodes[address].get("valueSource") != "engine", address
+    assert (nodes["H1"]["valueSource"], nodes["H1"]["value"]) == ("engine", 6)
+    assert (nodes["J1"]["valueSource"], nodes["J1"]["value"]) == ("engine", 4)
