@@ -1,18 +1,25 @@
 """What the node-list search (``graph_page`` with a query) finds.
 
-Each case pins what the search returned on 3d2b2f9, before the search was
-made faster, so that a faster search can be checked against it. The rules
-are those of SQLite's ``LIKE`` on the ``nodes`` table, which the scan of the
-literal cells (index schema 5) reproduces in Python: a substring of the id,
-the formula or the text of the saved value, with ASCII letters folded only.
+Each case pins what the search returns: substrings of ids, formulas, saved
+values (including formatted/rounded numbers) and ``nearbyLabels``, with ASCII
+letters folded as SQLite ``LIKE`` does, ranked so exact references lead, then
+formula cells, then non-text inputs/names, and literal text labels last.
 """
 
+import os
 from datetime import datetime
 
 import pytest
 from openpyxl import Workbook
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.table import Table
 
-from linexcel.lazy_store import build_index, graph_page
+from linexcel.lazy_store import (
+    InvalidCursorError,
+    StaleCursorError,
+    build_index,
+    graph_page,
+)
 
 
 def search_workbook():
@@ -97,13 +104,13 @@ CASES = [
     ("a", None, 5),
 ]
 
-#: What the search returned on 3d2b2f9: (total, ids of the page).
+#: Ranked expected search results: (total, ids of the page).
 EXPECTED = {
     ("é", None, 200): (
         34,
         [
-            "Texte!A1",
             "Texte!B1",
+            "Texte!A1",
             "Texte!A2",
             "'Données'!A1",
             "'Données'!B1",
@@ -138,12 +145,14 @@ EXPECTED = {
             "'Données'!A30",
         ],
     ),
-    ("É", None, 200): (3, ["Texte!A1", "Texte!B1", "Texte!A3"]),
+    ("É", None, 200): (3, ["Texte!B1", "Texte!A1", "Texte!A3"]),
     ("e", None, 200): (
         47,
         [
-            "Texte!A1",
             "Texte!B1",
+            "'Plan 2'!A4",
+            "'Plan 2'!A6",
+            "Texte!A1",
             "Texte!A2",
             "Texte!A3",
             "Texte!A4",
@@ -156,8 +165,6 @@ EXPECTED = {
             "Texte!A11",
             "Texte!A12",
             "'Plan 2'!C2",
-            "'Plan 2'!A4",
-            "'Plan 2'!A6",
             "'Données'!A1",
             "'Données'!B1",
             "'Données'!A2",
@@ -194,8 +201,10 @@ EXPECTED = {
     ("E", None, 200): (
         47,
         [
-            "Texte!A1",
             "Texte!B1",
+            "'Plan 2'!A4",
+            "'Plan 2'!A6",
+            "Texte!A1",
             "Texte!A2",
             "Texte!A3",
             "Texte!A4",
@@ -208,8 +217,6 @@ EXPECTED = {
             "Texte!A11",
             "Texte!A12",
             "'Plan 2'!C2",
-            "'Plan 2'!A4",
-            "'Plan 2'!A6",
             "'Données'!A1",
             "'Données'!B1",
             "'Données'!A2",
@@ -248,7 +255,7 @@ EXPECTED = {
     ("SS", None, 200): (2, ["Texte!A5", "Texte!A6"]),
     ("İ", None, 200): (1, ["Texte!A7"]),
     ("i", "Texte", 200): (2, ["Texte!A8", "Texte!A9"]),
-    ("eur", None, 200): (2, ["Texte!A10", "Texte!A11"]),
+    ("eur", None, 200): (2, ["Texte!A11", "Texte!A10"]),
     ("%_", None, 200): (1, ["Texte!A12"]),
     ("b12", None, 200): (2, ["'Plan 2'!B12", "'Plan 2'!B120"]),
     ("2!a1", None, 200): (0, []),
@@ -257,8 +264,7 @@ EXPECTED = {
     ("es!b", None, 200): (0, []),
     ("es'!b", None, 200): (1, ["'Données'!B1"]),
     # Since the search reads a reference however it is typed, `plan 2!` names
-    # the start of every id of Plan 2. `texte!a1` names Texte!A1, which now
-    # comes first: it already did, as the first of the ids the text is in.
+    # the start of every id of Plan 2. `texte!a1` names Texte!A1, which leads.
     ("plan 2!", None, 200): (
         10,
         [
@@ -279,13 +285,13 @@ EXPECTED = {
         10,
         [
             "'Plan 2'!A1",
-            "'Plan 2'!C1",
             "'Plan 2'!A2",
-            "'Plan 2'!C2",
             "'Plan 2'!A3",
             "'Plan 2'!A4",
             "'Plan 2'!A5",
             "'Plan 2'!A6",
+            "'Plan 2'!C1",
+            "'Plan 2'!C2",
             "'Plan 2'!B12",
             "'Plan 2'!B120",
         ],
@@ -293,7 +299,7 @@ EXPECTED = {
     ("12.5", None, 200): (1, ["'Plan 2'!A1"]),
     ("0.3", None, 200): (1, ["'Plan 2'!A2"]),
     ("2024-03", None, 200): (1, ["'Plan 2'!A3"]),
-    ("true", None, 200): (2, ["'Plan 2'!C2", "'Plan 2'!A4"]),
+    ("true", None, 200): (2, ["'Plan 2'!A4", "'Plan 2'!C2"]),
     ("-7", None, 200): (1, ["'Plan 2'!A5"]),
     ("e+20", None, 200): (1, ["'Plan 2'!A6"]),
     ("15/03", None, 200): (1, ["'Plan 2'!C1"]),
@@ -301,8 +307,8 @@ EXPECTED = {
     ("e", "Texte", 200): (
         13,
         [
-            "Texte!A1",
             "Texte!B1",
+            "Texte!A1",
             "Texte!A2",
             "Texte!A3",
             "Texte!A4",
@@ -352,7 +358,16 @@ EXPECTED = {
             "'Données'!A5",
         ],
     ),
-    ("a", None, 5): (52, ["Texte!A1", "Texte!A2", "Texte!A3", "Texte!A4", "Texte!A5"]),
+    ("a", None, 5): (
+        52,
+        [
+            "'Plan 2'!A1",
+            "'Plan 2'!A2",
+            "'Plan 2'!A3",
+            "'Plan 2'!A4",
+            "'Plan 2'!A5",
+        ],
+    ),
 }
 
 
@@ -502,3 +517,145 @@ def test_a_kind_the_named_cell_lacks_still_finds_the_formulas_that_write_it(
     page = graph_page(references, query="'Cross Refs'!$B$15", kind="cell")
     assert sorted(n["id"] for n in page["nodes"]) == [f"{CAFE}!B3", f"{CAFE}!B4"]
     assert page["pagination"]["total"] == 2
+
+
+@pytest.fixture(scope="module")
+def labelled_index(tmp_path_factory):
+    """Workbook exercising nearbyLabels, numeric values, formulas and cursor paging."""
+    book = Workbook()
+    summary = book.active
+    summary.title = "Exec_Summary"
+    summary.merge_cells("A1:C1")
+    summary["A1"] = "Consolidated Headline"
+    summary["A2"] = "Metric"
+    summary["B2"] = "FY26"
+    summary["A3"] = "Revenue"
+    summary["B3"] = 23053536.99
+    summary["C3"] = "=B3*1.1"
+    summary["A4"] = "Gross Profit"
+    summary["B4"] = "=B3*0.4"
+    summary["A5"] = "Opex"
+    summary["B5"] = 4371414.80
+    summary["A6"] = "EBITDA"
+    summary["B6"] = "=B4-B5"
+    summary["A7"] = "EBITDA Margin"
+    summary["B7"] = "=B6/B3"
+    summary["A8"] = "TaxRate"
+    summary["B8"] = 0.24
+    summary["A9"] = "Code"
+    summary["B9"] = "e5"
+    summary["A10"] = "Version"
+    summary["B10"] = "1.2.3"
+    book.defined_names.add(DefinedName("EffectiveTax", attr_text="Exec_Summary!$B$8"))
+
+    tbl = book.create_sheet("Schedule")
+    tbl.append(["Entity", "BonusPool"])
+    for idx in range(2, 12):
+        tbl.append([f"Unit {idx}", idx * 1000])
+    tbl.add_table(Table(displayName="tblBonus", ref="A1:B11"))
+
+    root = tmp_path_factory.mktemp("graph-page-labelled")
+    book.save(root / "labelled.xlsx")
+    path = root / "index.sqlite"
+    build_index(root / "labelled.xlsx", path)
+    return path
+
+
+def test_label_search_ranks_formula_cells_above_text_labels(labelled_index):
+    page = graph_page(labelled_index, query="EBITDA")
+    ids = [n["id"] for n in page["nodes"]]
+    assert ids[0] == "Exec_Summary!B6"
+    assert "Exec_Summary!B7" in ids
+    assert ids.index("Exec_Summary!B6") < ids.index("Exec_Summary!A6")
+    assert ids.index("Exec_Summary!B7") < ids.index("Exec_Summary!A7")
+
+    # Merged section heading and single-cell defined name also locate cells.
+    section_ids = [
+        n["id"]
+        for n in graph_page(labelled_index, query="Consolidated Headline")["nodes"]
+    ]
+    assert "Exec_Summary!C3" in section_ids
+    assert section_ids.index("Exec_Summary!C3") < section_ids.index("Exec_Summary!A1")
+
+    name_ids = [
+        n["id"] for n in graph_page(labelled_index, query="EffectiveTax")["nodes"]
+    ]
+    assert "Exec_Summary!B8" in name_ids
+
+    # Declared table column headers resolve cells beyond the 8-row scan window.
+    table_ids = [
+        n["id"] for n in graph_page(labelled_index, query="BonusPool")["nodes"]
+    ]
+    assert "Schedule!B11" in table_ids
+    assert table_ids.index("Schedule!B11") < table_ids.index("Schedule!B1")
+
+
+def test_numeric_search_finds_formatted_and_rounded_values_without_text_false_positives(
+    labelled_index,
+):
+    for query in ("23,053,536.99", "$23,053,537", "23053536.99"):
+        ids = [n["id"] for n in graph_page(labelled_index, query=query)["nodes"]]
+        assert ids[0] == "Exec_Summary!B3", (query, ids)
+
+    pct_ids = [n["id"] for n in graph_page(labelled_index, query="24%")["nodes"]]
+    assert "Exec_Summary!B8" in pct_ids
+
+    # Malformed numeric-looking text ("e5", "1.2.3") must not match numeric queries.
+    zero_ids = [n["id"] for n in graph_page(labelled_index, query="0")["nodes"]]
+    assert "Exec_Summary!B9" not in zero_ids
+    one_point_two = [n["id"] for n in graph_page(labelled_index, query="1.2")["nodes"]]
+    assert "Exec_Summary!B10" in one_point_two  # literal substring match
+    assert "Exec_Summary!B9" not in one_point_two
+
+
+def test_cursor_pagination_partitions_ranked_results_and_rejects_bad_or_stale_cursors(
+    tmp_path,
+):
+    book = Workbook()
+    ws = book.active
+    ws.title = "Items"
+    for row in range(1, 16):
+        ws.cell(row, 1, f"Metric {row}")
+        ws.cell(row, 2, f"=C{row}*2")
+        ws.cell(row, 3, row * 10)
+    xlsx = tmp_path / "cursor.xlsx"
+    idx = tmp_path / "index.sqlite"
+    book.save(xlsx)
+    build_index(xlsx, idx)
+
+    full = graph_page(idx, query="Metric", limit=200)
+    full_ids = [n["id"] for n in full["nodes"]]
+    assert full["pagination"]["total"] == len(full_ids) == 45
+    assert full["pagination"]["hasMore"] is False
+    assert full["pagination"]["cursor"] is None
+    # Formulas (column B) rank ahead of numeric inputs (C) and text labels (A).
+    assert full_ids[:15] == [f"Items!B{r}" for r in range(1, 16)]
+
+    # Draining with cursor produces the exact same sequence with no gaps or duplicates.
+    seen: list[str] = []
+    cursor = None
+    while True:
+        page = graph_page(idx, query="Metric", limit=7, cursor=cursor)
+        seen.extend(n["id"] for n in page["nodes"])
+        cursor = page["pagination"]["cursor"]
+        if not page["pagination"]["hasMore"]:
+            assert cursor is None
+            break
+        assert cursor is not None
+    assert seen == full_ids
+
+    # Malformed cursor and cursor from another query are rejected.
+    first_cursor = graph_page(idx, query="Metric", limit=5)["pagination"]["cursor"]
+    assert first_cursor is not None
+    with pytest.raises(InvalidCursorError):
+        graph_page(idx, query="Metric", limit=5, cursor="not-a-cursor")
+    with pytest.raises(InvalidCursorError):
+        graph_page(idx, query="Other", limit=5, cursor=first_cursor)
+    with pytest.raises(InvalidCursorError):
+        graph_page(idx, query="Metric", kind="cell", limit=5, cursor=first_cursor)
+
+    # Touching the index invalidates outstanding cursors as stale.
+    stat = idx.stat()
+    os.utime(idx, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    with pytest.raises(StaleCursorError):
+        graph_page(idx, query="Metric", limit=5, cursor=first_cursor)

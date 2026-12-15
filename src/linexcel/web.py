@@ -724,6 +724,8 @@ class TaskStore:
         """Read only bounded SQL results in the HTTP coordinator."""
         from linexcel.lazy_store import (
             MAX_NEIGHBORHOOD_DEPTH,
+            InvalidCursorError,
+            StaleCursorError,
             graph_neighborhood,
             graph_page,
             patterns_page,
@@ -814,6 +816,9 @@ class TaskStore:
             kwargs = {"offset": offset, "limit": limit, "sheet": value("sheet") or None}
             if kind == "patterns":
                 return patterns_page(index, **kwargs)
+            cursor = value("cursor") or None
+            if cursor is not None and "offset" in query:
+                raise APIError(400, "Indiquez soit cursor, soit offset")
             node_kind = value("kind") or None
             if node_kind not in {
                 None,
@@ -826,7 +831,18 @@ class TaskStore:
                 "opaque",
             }:
                 raise APIError(400, "Type de nœud invalide")
-            return graph_page(index, query=value("q") or None, kind=node_kind, **kwargs)
+            try:
+                return graph_page(
+                    index,
+                    query=value("q") or None,
+                    kind=node_kind,
+                    cursor=cursor,
+                    **kwargs,
+                )
+            except InvalidCursorError as exc:
+                raise APIError(400, str(exc)) from None
+            except StaleCursorError as exc:
+                raise APIError(409, str(exc)) from None
 
     @staticmethod
     def _save_result(root: Path, task: dict, result: dict) -> None:

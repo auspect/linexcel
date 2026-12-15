@@ -358,3 +358,55 @@ def test_exact_node_search_does_not_include_prefix_matches(indexed):
     assert code == 200
     assert found["pagination"]["total"] == 1
     assert [n["id"] for n in found["nodes"]] == ["Sheet!A4"]
+    assert found["pagination"]["cursor"] is None
+
+
+def test_nodes_search_cursor_api_contract(indexed):
+    import os
+    from urllib.parse import quote
+
+    app, project = indexed
+    endpoint = f"/api/projects/{project}/nodes"
+    code, first = call(app, "GET", endpoint, query="q=Sheet!A4&limit=1")
+    assert code == 200
+    assert first["pagination"]["cursor"] is None
+
+    code, page1 = call(app, "GET", endpoint, query="q=Sheet!A&limit=3")
+    assert code == 200
+    cursor1 = page1["pagination"]["cursor"]
+    assert page1["pagination"]["hasMore"] is True and cursor1 is not None
+    code, page2 = call(
+        app, "GET", endpoint, query=f"q=Sheet!A&limit=3&cursor={quote(cursor1)}"
+    )
+    assert code == 200
+    assert page2["pagination"]["offset"] == 3
+    ids1 = [n["id"] for n in page1["nodes"]]
+    ids2 = [n["id"] for n in page2["nodes"]]
+    assert len(ids1) == 3 and len(ids2) == 3 and not (set(ids1) & set(ids2))
+
+    # Rejects combining cursor + offset, invalid cursors, and mismatched queries.
+    assert (
+        call(
+            app,
+            "GET",
+            endpoint,
+            query=f"q=Sheet!A&limit=3&offset=3&cursor={quote(cursor1)}",
+        )[0]
+        == 400
+    )
+    assert call(app, "GET", endpoint, query="q=Sheet!A&cursor=bad-token")[0] == 400
+    assert (
+        call(app, "GET", endpoint, query=f"q=Sheet!B&cursor={quote(cursor1)}")[0] == 400
+    )
+
+    # Touching the on-disk index makes the old cursor stale (409).
+    owner = next(iter(app.store.tasks.values()))["owner"]
+    index_path = app.store.project_path(owner, project) / INDEX_FILENAME
+    stat = index_path.stat()
+    os.utime(index_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    assert (
+        call(app, "GET", endpoint, query=f"q=Sheet!A&limit=3&cursor={quote(cursor1)}")[
+            0
+        ]
+        == 409
+    )
