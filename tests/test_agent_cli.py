@@ -804,6 +804,22 @@ def test_a_damaged_index_is_built_again(agent):
     assert agent.run("cell", "book.xlsx", "Data!B2")["items"][0]["formula"] == "=A2*2"
 
 
+def test_a_rebuild_that_meets_damage_does_not_offer_itself(
+    agent, small_disk, monkeypatch
+):
+    from linexcel.lazy_store import WorkbookIndex
+
+    def damaged(_):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    assert small_disk(500, "index", "book.xlsx")["ok"]
+    monkeypatch.setattr(WorkbookIndex, "meta", property(damaged))
+    error = small_disk(500, "cell", "book.xlsx", "Data!B2")["error"]
+    assert error["code"] == "internal" and error["retry"][-1] == "--rebuild"
+    error = small_disk(500, *error["retry"][1:])["error"]
+    assert error["code"] == "internal" and error["retry"] is None
+
+
 def test_a_changed_reference_file_makes_another_snapshot(agent):
     refs = agent.folder / "refs"
     refs.mkdir()
