@@ -485,6 +485,21 @@ def test_sheets_count_what_is_stored_and_inspect_what_is_declared(reader):
     assert data["declared"] == {"range": "A1:C40", "cells": 120}
 
 
+def test_inspect_reads_a_declared_area_under_any_namespace_prefix(agent):
+    book = agent.folder / "book.xlsx"
+    with zipfile.ZipFile(book) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    parts["xl/worksheets/sheet1.xml"] = (
+        b'<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/'
+        b'2006/main"><x:dimension ref="B2:C4"/><x:sheetData/></x:worksheet>'
+    )
+    with zipfile.ZipFile(book, "w") as target:
+        for name, content in parts.items():
+            target.writestr(name, content)
+    sheet = agent.run("inspect", "book.xlsx")["items"][1]
+    assert sheet["declared"] == {"range": "B2:C4", "cells": 6}
+
+
 def test_inspect_builds_nothing(agent):
     reply = agent.run("inspect", "book.xlsx")
     assert reply["items"][0]["indexed"] is False

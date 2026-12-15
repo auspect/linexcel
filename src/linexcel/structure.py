@@ -33,7 +33,9 @@ from linexcel.tables import _collect_defined_names, _force_dimensions
 MAX_NODES_PER_SHEET = 400
 #: Names and relations of a workbook of thousands of sheets fit many times over.
 MAX_WORKBOOK_PART = 16 * 1024 * 1024
-_DECLARED_RE = re.compile(rb'<dimension[^>]*\sref="([A-Z0-9:]+)"')
+_DECLARED_RE = re.compile(
+    rb"""<(?:[\w.-]+:)?dimension\s[^>]*?\bref=["']([A-Z0-9:]+)["']"""
+)
 
 _SHEET_PART_RE = re.compile(r"xl/worksheets/sheet\d+\.xml")
 
