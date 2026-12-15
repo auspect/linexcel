@@ -64,6 +64,22 @@ def save(path, cell_b2="=A2*2", notes="note"):
             target.writestr(name, part)
 
 
+def save_wide(path):
+    """Sixteen sheets of half a MiB of text each, with one formula in each.
+
+    An import stops reading at half of the storage it may use. Text takes no
+    more room once analyzed, where formulas can double: under 12 MiB, what was
+    read always fits and is published.
+    """
+    book = Workbook(write_only=True)
+    for number in range(1, 17):
+        sheet = book.create_sheet(f"S{number}")
+        sheet.append([1, "=A1*2"])
+        for row in range(2_600):
+            sheet.append([f"{number}-{row}-" + "x" * 190])
+    book.save(path)
+
+
 class Agent:
     """Runs ``linexcel`` in a folder, with its own data directory."""
 
@@ -259,6 +275,35 @@ def test_a_storage_limit_is_named_and_its_retry_works(agent):
     error = agent.error("index", "book.xlsx", "--storage-mb", 1, code=3)
     assert (error["limit"], error["value"], error["unit"]) == ("--storage-mb", 1, "MiB")
     assert agent.retry(error)["ok"]
+
+
+def test_an_index_that_storage_stopped_is_completed_by_its_retry(agent):
+    save_wide(agent.folder / "wide.xlsx")
+    little = ("--storage-mb", 12)
+    stopped = agent.run("index", "wide.xlsx", *little, code=3)
+    assert stopped["error"]["limit"] == "--storage-mb"
+    # What was read is published, and answers while nothing more is allowed.
+    kept = agent.run("sheets", "wide.xlsx", *little)
+    assert kept["snapshot"] == stopped["snapshot"]
+    statuses = [sheet["status"] for sheet in kept["items"]]
+    assert (statuses[0], statuses[15]) == ("complete", "not_imported")
+    error = agent.error("cell", "wide.xlsx", "S16!B1", *little, code=3)
+    assert agent.retry(error)["items"][0]["formula"] == "=A1*2"
+    (index,) = agent.retry(stopped["error"])["items"]
+    assert index["formulas"] == 16
+
+
+def test_space_freed_in_the_data_directory_completes_an_index(agent):
+    save_wide(agent.folder / "wide.xlsx")
+    (agent.folder / "data").mkdir()
+    other = agent.folder / "data" / "other"
+    other.write_bytes(b"0" * 60 * 2**20)
+    # The quota stays the same; only what else the directory holds changes.
+    quota = ("--storage-mb", 72)
+    assert agent.run("index", "wide.xlsx", *quota, code=3)["snapshot"]
+    other.unlink()
+    (index,) = agent.run("index", "wide.xlsx", *quota)["items"]
+    assert index["formulas"] == 16
 
 
 def test_a_memory_limit_is_named_and_its_retry_works(agent):

@@ -36,7 +36,6 @@ from linexcel.lazy_store import INDEX_FILENAME, SCHEMA_VERSION, WorkbookIndex
 from linexcel.macros import valid_excel_header
 from linexcel.web_limits import (
     DEFAULT_WORKERS,
-    MAX_TASK_SECONDS,
     MiB,
     TaskDefaults,
     directory_bytes,
@@ -75,6 +74,11 @@ class Limits:
             machine.storage_mb,
             machine.storage_used_bytes,
         )
+
+    def room(self, index: Index | None = None) -> int:
+        """MiB the data directory can still take, once ``index`` is replaced."""
+        used = self.storage_used - (index.bytes if index else 0)
+        return self.storage_mb - used // MiB
 
 
 @dataclass(frozen=True)
@@ -115,6 +119,8 @@ class Index:
     #: The option whose limit ended the import early, and its value.
     stopped: str | None
     stopped_at: float | None
+    #: MiB the data directory could still take when the build started.
+    room: int
 
     def __enter__(self) -> Index:
         return self
@@ -267,20 +273,22 @@ class FileIndexes:
         if note.get("snapshot") != snapshot:
             store.close()
             return None
-        return Index(snapshot, store, True, note["stopped"], note["stoppedAt"])
+        return Index(
+            snapshot, store, True, note["stopped"], note["stoppedAt"], note["room"]
+        )
 
     def _sufficient(self, snapshot: str) -> Index | None:
         """The index, unless this request allows more than what stopped it."""
         index = self._open(snapshot)
         if index is None or index.stopped is None:
             return index
-        allowed = (
-            (self.request.seconds or MAX_TASK_SECONDS)
-            if index.stopped == "--seconds"
-            # The default follows the free space: it alone rebuilds nothing.
-            else self.request.storage_mb or 0
-        )
-        if allowed <= (index.stopped_at or 0):
+        limits = Limits.of(self.request)
+        if index.stopped == "--seconds":
+            more = limits.seconds > (index.stopped_at or 0)
+        else:
+            # A quota can stay the same while what else it covers goes.
+            more = limits.room(index) > index.room
+        if not more:
             return index
         index.store.close()
         return None
@@ -367,6 +375,7 @@ class FileIndexes:
                 "snapshot": snapshot,
                 "stopped": stopped,
                 "stoppedAt": stopped_at if stopped else None,
+                "room": limits.room(),
             }
             store.set_note(_BUILD_NOTE, json.dumps(note))
         if stopped and (existing := self._open(snapshot)):
