@@ -71,7 +71,7 @@ previous results remain available after a task failure.
 The backend is Python (WSGI and isolated calculation workers). The browser
 interface is HTML, CSS and JavaScript, with a bundled React Flow graph and
 Dagre layered layout; it does not run Python in the browser or need Node on
-the user's machine. The graph includes a minimap, fit controls and a focus mode.
+the user's machine. The graph includes a minimap on desktop graphs of 15 nodes or more, fit controls and a focus mode.
 The workspace uses the full screen width; the desktop sidebar can be collapsed.
 The separate standalone HTML report retains its Cytoscape renderer. Choose English or French in the interface, or
 open `/?lang=en`. This choice is independent of the AI documentation language.
