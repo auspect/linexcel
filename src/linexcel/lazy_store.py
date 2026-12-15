@@ -3522,7 +3522,7 @@ class StaleCursorError(ValueError):
     """Raised when the workbook index changed after a pagination cursor was issued."""
 
 
-_CURRENCY_WRAP = re.compile(r"^[€$£¥]\s*|\s*[€$£¥]$")
+_CURRENCY_SYMBOLS = frozenset("€$£¥")
 _DIGIT_SIGN = re.compile(r"[0-9][+-]")
 _NUM_TEXT_CHARS = frozenset("0123456789.+-e")
 _TEXT_STORAGE_TYPES = frozenset({"s", "str", "inlineStr"})
@@ -3593,7 +3593,11 @@ def _search_numeric_ranges(query: str) -> list[tuple[float, float]]:
     ranges = displayed_numbers(text)
     if ranges:
         return ranges
-    stripped = _CURRENCY_WRAP.sub("", text).strip()
+    stripped = text
+    if stripped and stripped[0] in _CURRENCY_SYMBOLS:
+        stripped = stripped[1:].lstrip()
+    if stripped and stripped[-1] in _CURRENCY_SYMBOLS:
+        stripped = stripped[:-1].rstrip()
     if stripped and stripped != text:
         return displayed_numbers(stripped)
     return []
