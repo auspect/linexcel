@@ -93,7 +93,8 @@ def test_a_cursor_survives_another_page_size_and_nothing_else():
         with pytest.raises(QueryError) as caught:
             page(changed, revision=revision)
         assert caught.value.code == code and caught.value.exit == Exit.USAGE
-        assert caught.value.retry == replace(changed, cursor=None).argv()
+        retry = caught.value.to_dict()["error"]["retry"]
+        assert retry == list(replace(changed, cursor=None).argv())
 
 
 def test_text_that_utf8_cannot_write_stays_valid_json():

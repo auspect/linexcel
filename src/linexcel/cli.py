@@ -696,7 +696,7 @@ def _run_analyze(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in agent_cli.COMMANDS:
+    if argv and argv[0] in agent_cli.OPERATIONS:
         return agent_cli.main(argv)
     args = _build_parser().parse_args(argv)
     try:

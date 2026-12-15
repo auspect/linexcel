@@ -17,7 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from enum import IntEnum, StrEnum
 from typing import Any
@@ -213,7 +213,7 @@ class QueryError(Exception):
     value: float | None = None
     unit: str | None = None
     required: float | None = None
-    retry: tuple[str, ...] | None = None
+    retry: Request | None = None
     #: An index that can still be read, as ``@<snapshot>``.
     snapshot: str | None = None
     #: What the workbook says of the item that has no answer.
@@ -226,7 +226,9 @@ class QueryError(Exception):
     def exit(self) -> Exit:
         return self.code.exit
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(
+        self, render_retry: Callable[[Request], object] = lambda r: list(r.argv())
+    ) -> dict[str, Any]:
         error: dict[str, Any] = {
             "code": self.code.value,
             "phase": self.phase,
@@ -235,7 +237,7 @@ class QueryError(Exception):
         for name in ("limit", "value", "unit", "required"):
             if (value := getattr(self, name)) is not None:
                 error[name] = value
-        error["retry"] = list(self.retry) if self.retry else None
+        error["retry"] = render_retry(self.retry) if self.retry else None
         if self.known is not None:
             error["known"] = self.known
         return {
@@ -315,9 +317,7 @@ class Cursors:
 
     def _refused(self, code: Code, message: str) -> QueryError:
         restart = replace(self.request, cursor=None)
-        return QueryError(
-            self.request.op, code, message, phase="cursor", retry=restart.argv()
-        )
+        return QueryError(self.request.op, code, message, phase="cursor", retry=restart)
 
 
 #: An item and its place in the order, which a cursor remembers.
@@ -387,6 +387,6 @@ class Draft:
             value=request.max_bytes,
             unit="bytes",
             required=size,
-            retry=replace(request, max_bytes=size).argv() if possible else None,
+            retry=replace(request, max_bytes=size) if possible else None,
             snapshot=self.snapshot,
         )

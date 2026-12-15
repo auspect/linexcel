@@ -15,7 +15,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import groupby, islice
 from typing import Any
 
@@ -62,67 +62,28 @@ MAX_LISTED_BOOKS = 20
 #: Nodes an item names as its readers or its sources; their number follows.
 MAX_NEIGHBORS = 10
 
-#: The fields of each question: those shown by default, then the others.
-FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "inspect": (
-        (
-            "bytes",
-            "sha256",
-            "sheets",
-            "externalWorkbooks",
-            "indexed",
-            "limits",
-            "state",
-            "declared",
-        ),
-        (),
-    ),
-    "index": (("reused", "bytes", "sheets", "formulas", "inputs", "diagnostics"), ()),
-    "sheets": (("state", "status", "formulas", "inputs", "notes"), ()),
-    "cell": (("formula", "saved", "array", "notes"), ("labels", "numberFormat")),
-    "trace": (
-        (
-            "distance",
-            "formula",
-            "saved",
-            "array",
-            "cells",
-            "workbook",
-            "resolved",
-            "feeds",
-            "reads",
-            "boundary",
-            "notes",
-        ),
-        ("labels", "numberFormat"),
-    ),
-    "links": (
-        (
-            "path",
-            "supplied",
-            "sheets",
-            "from",
-            "to",
-            "formulas",
-            "unresolved",
-            "example",
-            "formula",
-            "reads",
-        ),
-        (),
-    ),
-    "calc": (
-        ("formula", "saved", "calculated", "comparison", "volatile", "array", "notes"),
-        ("numberFormat",),
-    ),
-}
+
+@dataclass(frozen=True)
+class Operation:
+    """A question, its inputs on Request and the facts it can return."""
+
+    run: Callable[[Request], Reply]
+    summary: str
+    shown: tuple[str, ...]
+    others: tuple[str, ...] = ()
+    parameters: tuple[str, ...] = ("limit", "cursor")
+    snapshots: bool = True
+    #: One cell or range at a time, not several.
+    one_ref: bool = False
+    #: Runs the calculation engine: the others read saved facts only.
+    calculates: bool = False
 
 
 def answer(request: Request) -> Reply:
     """Answer one question within its limits."""
     request = _checked(request)
     try:
-        return _ANSWERS[request.op](request)
+        return OPERATIONS[request.op].run(request)
     except sqlite3.DatabaseError as exc:
         # Opening an index checks its first page only.
         rebuild = request.rebuilding()
@@ -132,7 +93,7 @@ def answer(request: Request) -> Reply:
             Code.INTERNAL,
             f"The index is damaged: {exc}. Build it again.",
             "index",
-            retry=None if useless else rebuild.argv(),
+            retry=None if useless else rebuild,
         ) from None
 
 
@@ -380,14 +341,86 @@ def _calc(request: Request) -> Reply:
         return replace(draft, coverage=coverage).page(rows)
 
 
-_ANSWERS: dict[str, Callable[[Request], Reply]] = {
-    "inspect": _inspect,
-    "index": _index,
-    "sheets": _sheets,
-    "cell": _cell,
-    "trace": _trace,
-    "links": _links,
-    "calc": _calc,
+OPERATIONS = {
+    "inspect": Operation(
+        _inspect,
+        "Read what a workbook declares, without indexing it.",
+        (
+            "bytes",
+            "sha256",
+            "sheets",
+            "externalWorkbooks",
+            "indexed",
+            "limits",
+            "state",
+            "declared",
+        ),
+        snapshots=False,
+    ),
+    "index": Operation(
+        _index,
+        "Index a workbook now, rather than at its first question.",
+        ("reused", "bytes", "sheets", "formulas", "inputs", "diagnostics"),
+        parameters=("rebuild",),
+    ),
+    "sheets": Operation(
+        _sheets,
+        "List the sheets, with what the index holds of each.",
+        ("state", "status", "formulas", "inputs", "notes"),
+    ),
+    "cell": Operation(
+        _cell,
+        "Read the formulas and saved values of cells and ranges.",
+        ("formula", "saved", "array", "notes"),
+        ("labels", "numberFormat"),
+        parameters=("refs", "limit", "cursor"),
+    ),
+    "trace": Operation(
+        _trace,
+        "List what a cell reads, or what depends on it, nearest first.",
+        (
+            "distance",
+            "formula",
+            "saved",
+            "array",
+            "cells",
+            "workbook",
+            "resolved",
+            "feeds",
+            "reads",
+            "boundary",
+            "notes",
+        ),
+        ("labels", "numberFormat"),
+        parameters=("refs", "direction", "depth", "nodes", "limit", "cursor"),
+        one_ref=True,
+    ),
+    "links": Operation(
+        _links,
+        "List the links to other workbooks and between sheets.",
+        (
+            "path",
+            "supplied",
+            "sheets",
+            "from",
+            "to",
+            "formulas",
+            "unresolved",
+            "example",
+            "formula",
+            "reads",
+        ),
+        parameters=("source", "limit", "cursor"),
+    ),
+    "calc": Operation(
+        _calc,
+        "Calculate one cell and compare the result with the saved value.",
+        ("formula", "saved", "calculated", "comparison", "volatile", "array", "notes"),
+        ("numberFormat",),
+        parameters=("refs", "limit", "cursor"),
+        one_ref=True,
+        calculates=True,
+    ),
 }
 
 
@@ -699,7 +732,7 @@ def _readers(request: Request, index: Index, after: int) -> Iterator[Reader]:
         Code.USAGE,
         f"{request.source!r} is neither a sheet nor a workbook this one links to.",
         "request",
-        retry=request.instead("links").argv(),
+        retry=request.instead("links"),
         snapshot=index.snapshot,
     )
 
@@ -765,7 +798,7 @@ def _uncalculated(
 
 def _checked(request: Request) -> Request:
     """Refuse what cannot work, before anything is read or built."""
-    if request.op not in _ANSWERS:
+    if request.op not in OPERATIONS:
         raise _usage(request, f"Unknown command {request.op!r}.")
     for name, option, unit, least, most in (
         ("limit", "--limit", "items", 1, MAX_ITEMS),
@@ -794,10 +827,11 @@ def _checked(request: Request) -> Request:
             limit=option,
             value=bound,
             unit=unit,
-            retry=replace(request, **{name: bound}).argv() if bound else None,
+            retry=replace(request, **{name: bound}) if bound else None,
         )
     if request.fields is not None:
-        known = [name for group in FIELDS[request.op] for name in group]
+        operation = OPERATIONS[request.op]
+        known = operation.shown + operation.others
         unknown = [name for name in request.fields if name not in known]
         if unknown or not request.fields:
             raise _usage(
@@ -854,7 +888,7 @@ def _located(files: FileIndexes, index: Index, rect: Rect) -> tuple[int, Rect]:
         Code.UNKNOWN_SHEET,
         f"No sheet is named {rect.sheet!r}.",
         "request",
-        retry=request.instead("sheets").argv(),
+        retry=request.instead("sheets"),
         snapshot=index.snapshot,
     )
 
@@ -880,7 +914,7 @@ def _usage(request: Request, message: str, instead: Request | None = None):
         Code.USAGE,
         message,
         "request",
-        retry=instead.argv() if instead else None,
+        retry=instead,
     )
 
 
@@ -888,7 +922,7 @@ def _usage(request: Request, message: str, instead: Request | None = None):
 
 
 def _shown(request: Request) -> frozenset[str]:
-    chosen = FIELDS[request.op][0] if request.fields is None else request.fields
+    chosen = OPERATIONS[request.op].shown if request.fields is None else request.fields
     return frozenset(chosen)
 
 

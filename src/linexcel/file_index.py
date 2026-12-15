@@ -700,7 +700,7 @@ class FileIndexes:
             limit=stop.option,
             value=stop.at,
             unit=unit,
-            retry=ask and ask.argv(),
+            retry=ask,
             snapshot=snapshot,
         )
 
