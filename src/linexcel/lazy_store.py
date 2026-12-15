@@ -71,6 +71,8 @@ _VALUE_TYPES = {
     "e": "error",
     "d": "date",
 }
+_STORED_AS = {"n": "number", "d": "number", "b": "boolean", "e": "error"}
+_STORAGE_KEY = b'"storageType":"'
 #: Positions after a sheet's cells: a cell's opaque position in one sheet is
 #: ``row * _COLUMN_SPAN + col``; nodes added after the import come later.
 _COLUMN_SPAN = 16385
@@ -164,6 +166,28 @@ def _unpack(data):
         if provenance := node.get("sourceValueProvenance"):
             provenance.update(role="formula_cache", arrayAnchor=node["arrayAnchor"])
     return node
+
+
+def _stored_value(text, data):
+    """``(type, value)`` a node holds, read without decoding its record.
+
+    The type is the only fact that the columns do not tell. Its key cannot be
+    met inside a text of the workbook, where JSON escapes the quotes.
+    """
+    record = zlib.decompress(data)
+    if text is None:
+        unreadable = b'"status":"unreadable"' in record
+        return ("unreadable", None) if unreadable else None
+    at = record.find(_STORAGE_KEY)
+    start = at + len(_STORAGE_KEY)
+    storage = record[start : record.find(b'"', start)].decode() if at >= 0 else ""
+    kind = _STORED_AS.get(storage, "text")
+    if kind == "number":
+        try:
+            return kind, float(text)
+        except ValueError:  # A date or a time, which compares by its serial.
+            return kind, _unpack(data).get("cached_comparison_value")
+    return kind, text == "True" if kind == "boolean" else text
 
 
 class IndexSchemaError(ValueError):
@@ -732,8 +756,13 @@ class WorkbookIndex(Mapping):
             uri_path if writable else readonly_uri,
             uri=not writable,
         )
-        self.db.execute("PRAGMA cache_size=-8192")
-        self.db.execute("PRAGMA temp_store=FILE")
+        try:
+            self.db.execute("PRAGMA cache_size=-8192")
+            self.db.execute("PRAGMA temp_store=FILE")
+        except sqlite3.DatabaseError:
+            # Windows replaces no file that a connection still holds.
+            self.db.close()
+            raise
         if not writable:
             # One read transaction for the reader's lifetime: every statement
             # reads the same snapshot, and the file lock is taken once. In
@@ -1818,6 +1847,60 @@ class WorkbookIndex(Mapping):
             "ORDER BY row,col",
             (sheet, top, bottom),
         )
+
+    def calculated_cells(self, sheet):
+        """``(row, column, pattern)`` of formulas and array members, in order."""
+        return self.db.execute(
+            "SELECT row,col,pattern_id FROM nodes WHERE sheet=? "
+            "AND kind IN ('cell','array_result') ORDER BY row,col",
+            (sheet,),
+        )
+
+    def compared_cells(self, sheet, top, bottom):
+        """The cells of some rows, as ``file_diff`` compares them.
+
+        ``(row, column, formula, value, pattern, array member, decode)`` in
+        order. ``value`` is equal for two cells that hold the same value of the
+        same type, whatever their format; ``decode()`` gives the node. A blank
+        the file does not hold is left out, an empty text is not.
+        """
+        formats = self.grid.formats
+        for row, col, record, raw in self._sheet_merge(
+            sheet,
+            (top, 1, bottom, 1 << 31),
+            "SELECT row,col,formula,search_value,data,pattern_id,kind FROM nodes "
+            f"WHERE sheet=? AND row BETWEEN ? AND ? AND {_CELL_KINDS} "
+            "ORDER BY row,col",
+            (sheet, top, bottom),
+        ):
+            if record is None:
+                value, fmt, _ = raw
+                kind = _STORED_AS.get(formats[fmt][0], "text")
+                decode = partial(self._grid_node, sheet, row, col, raw)
+                yield row, col, None, (kind, value), None, False, decode
+                continue
+            _, _, formula, text, data, pattern, kind = record
+            value = _stored_value(text, data)
+            if value is None and formula is None:
+                continue
+            decode = partial(_unpack, data)
+            yield row, col, formula, value, pattern, kind == "array_result", decode
+
+    def names_in_order(self, scopes):
+        """``((name, scope), id)`` of the defined names, both in lower case.
+
+        ``scopes`` gives the new name of a sheet, by its own in lower case.
+        """
+        found = []
+        for node_id, sheet in self.db.execute(
+            "SELECT id,sheet FROM nodes WHERE kind='name'"
+        ):
+            prefix = f"name:{sheet or '*'}:"
+            if node_id.startswith(prefix) and not str(sheet).startswith("["):
+                scope = (sheet or "").casefold()
+                scope = scopes.get(scope, scope).casefold()
+                found.append(((node_id[len(prefix) :].casefold(), scope), node_id))
+        yield from sorted(found)
 
     def pattern_at(self, sheet, row, col):
         found = self.db.execute(

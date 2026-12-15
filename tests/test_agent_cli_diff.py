@@ -1,0 +1,454 @@
+"""``diff``, driven as an agent drives it: real processes.
+
+Every expected change is written by hand from the two workbooks built here;
+none comes from linexcel.
+"""
+
+import json
+import time
+from array import array
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+from test_agent_cli import (
+    DEFAULT_BYTES,
+    DEFAULT_ITEMS,
+    Agent,
+    damage,
+    ids,
+    save_wide,
+)
+from test_agent_cli_risks import save_book
+
+from linexcel import file_index
+from linexcel.contract import QueryError, Request
+from linexcel.file_diff import Cut, align
+from linexcel.file_index import FileIndexes
+
+
+def compare(agent, old, new, *options, names=(None, None), **more):
+    """Save two workbooks and return their differences, by address."""
+    for path, sheets, defined in zip(
+        ("old.xlsx", "new.xlsx"), (old, new), names, strict=True
+    ):
+        save_book(agent.folder / path, sheets, defined, **more)
+    return agent.run("diff", "old.xlsx", "new.xlsx", "--limit", 200, *options)
+
+
+def changes(reply):
+    """``{id: (change, type, old, new)}``, values and formulas alone."""
+
+    def shown(side):
+        if side is None:
+            return None
+        saved = side.get("saved", {})
+        return side.get("formula") or saved.get("value", saved.get("status"))
+
+    found = {
+        item["id"]: (
+            item["change"],
+            item.get("type", item["kind"]),
+            shown(item.get("old")),
+            shown(item.get("new")),
+        )
+        for item in reply["items"]
+    }
+    assert len(found) == len(reply["items"]) and not reply["page"]["more"]
+    return found
+
+
+@pytest.fixture
+def agent(tmp_path):
+    return Agent(tmp_path)
+
+
+def table(rows, formula="=A{row}*2"):
+    """Distinct inputs in A, a copied formula in B."""
+    cells = {}
+    for row in range(1, rows + 1):
+        cells[f"A{row}"] = row * 10
+        cells[f"B{row}"] = (formula.format(row=row), row * 20)
+    return cells
+
+
+# ---- cells ---------------------------------------------------------------------
+
+
+def test_inputs_and_formulas_are_compared_by_what_they_hold(agent):
+    old = {"A1": 1, "A2": 2, "A3": "x", "A4": 4, "A5": "1", "A6": True, "A8": 8}
+    old |= {"B1": ("=A1*2", 2), "B2": ("=A2*2", 4), "B3": 5, "B4": ("=A4", 4)}
+    new = {"A1": 1, "A2": 20, "A3": "é😀", "A5": 1, "A6": 1, "A7": 0, "A8": 8.0}
+    new |= {"B1": ("=A1*3", 3), "B2": ("=A2*2", 4), "B3": ("=A5", 5), "B4": 4}
+    reply = compare(agent, {"S": old}, {"S": new})
+    assert changes(reply) == {
+        "S!A2": ("changed", "input", 2, 20),
+        "S!A3": ("changed", "input", "x", "é😀"),
+        "S!A4": ("removed", "input", 4, None),
+        "S!A5": ("changed", "input", "1", 1),  # A text became a number.
+        "S!A6": ("changed", "input", True, 1),
+        "S!A7": ("added", "input", None, 0),
+        "S!B1": ("changed", "formula", "=A1*2", "=A1*3"),
+        "S!B3": ("changed", "formula", 5, "=A5"),
+        "S!B4": ("changed", "formula", "=A4", 4),
+    }
+    assert ids(reply) == sorted(ids(reply), key=lambda i: (i[3:], i[2]))
+    assert reply["coverage"]["complete"] and reply["warnings"] == []
+    assert reply["snapshot"] != reply["newSnapshot"]
+
+
+def test_a_result_that_changed_alone_is_told_and_listed_on_request(agent):
+    old = {"S": {"A1": 1, "B1": ("=A1*2", 2), "B2": ("=A1*3", 3), "B3": "=A1"}}
+    new = {"S": {"A1": 1, "B1": ("=A1*2", 999), "B2": ("=A1*3", "#N/A"), "B3": "=A1"}}
+    reply = compare(agent, old, new)
+    # An empty list alone would say that the two workbooks are the same.
+    assert reply["items"] == [] and "result" in reply["warnings"][0]
+    reply = agent.run("diff", "old.xlsx", "new.xlsx", "--kind", "result")
+    assert reply["warnings"] == []
+    assert changes(reply) == {
+        "S!B1": ("changed", "result", 2, 999),
+        "S!B2": ("changed", "result", 3, "#N/A"),
+    }
+    assert reply["items"][0]["formula"] == "=A1*2"
+    assert reply["items"][1]["new"]["saved"]["type"] == "error"
+
+
+def test_an_empty_text_is_not_a_blank_and_a_format_is_not_a_change(agent):
+    old = {"A1": "", "A2": "", "A4": 46_000, "C1": "=A2"}
+    new = {"A1": "", "A3": "", "A4": 46_000, "C1": "=A2"}
+    for path, cells in (("old.xlsx", old), ("new.xlsx", new)):
+        save_book(agent.folder / path, {"S": cells})
+    from openpyxl import load_workbook
+
+    book = load_workbook(agent.folder / "new.xlsx")
+    book["S"]["A4"].number_format = "yyyy-mm-dd"
+    book["S"]["A6"].number_format = "0.00"  # A blank cell with a format.
+    book["S"]["A3"].value = ""
+    book["S"]["A1"].value = ""
+    book.save(agent.folder / "new.xlsx")
+    found = changes(agent.run("diff", "old.xlsx", "new.xlsx"))
+    assert found == {
+        "S!A2": ("removed", "input", "", None),
+        "S!A3": ("added", "input", None, ""),
+    }
+
+
+def test_the_same_workbook_under_two_names_has_no_difference(agent):
+    reply = compare(agent, {"S": table(5)}, {"S": table(5)})
+    assert reply["items"] == [] and reply["warnings"] == []
+    reply = agent.run("diff", "old.xlsx", "old.xlsx")
+    assert reply["items"] == [] and reply["snapshot"] == reply["newSnapshot"]
+
+
+def test_a_defined_name_that_points_elsewhere_is_a_formula_change(agent):
+    cells = {"S": {"A1": 1, "A2": 2, "B1": ("=Rate*2", 2)}}
+    names = {"Rate": "S!$A$1", "Same": "S!$A$2", "Old": "0.2"}
+    reply = compare(
+        agent,
+        cells,
+        cells,
+        names=(names, {"rate": "S!$A$2", "Same": "S!$A$2", "New": "0.3"}),
+    )
+    assert [(i["kind"], i["id"], i["change"]) for i in reply["items"]] == [
+        ("name", "New", "added"),
+        ("name", "Old", "removed"),
+        ("name", "rate", "changed"),
+    ]
+    assert reply["items"][2]["old"] == {"formula": "=S!$A$1"}
+
+
+def test_the_number_of_a_link_is_compared_by_its_workbook(agent):
+    cells = {"S": {"A1": ("='[1]Rates'!A1", 7)}}
+    save_book(agent.folder / "old.xlsx", cells, None, ("a.xlsx", "Rates", {"A1": 7}))
+    save_book(agent.folder / "new.xlsx", cells, None, ("b.xlsx", "Rates", {"A1": 7}))
+    (item,) = agent.run("diff", "old.xlsx", "new.xlsx")["items"]
+    assert (item["id"], item["type"]) == ("S!A1", "formula")
+
+
+# ---- rows and sheets -----------------------------------------------------------
+
+
+def shifted(rows, at, by, **more):
+    """``table`` as Excel writes it once ``by`` rows are inserted at ``at``."""
+    cells = {}
+    for row in range(1, rows + 1):
+        now = row + by if row >= at else row
+        cells[f"A{now}"] = row * 10
+        cells[f"B{now}"] = (f"=A{now}*2", row * 20)
+    return cells | more
+
+
+def test_inserted_rows_are_one_change_and_move_the_references_to_them(agent):
+    report = {
+        "A1": ("=SUM(S!A1:A20)", 1),
+        "A2": ("=S!A15+S!$A$3", 1),
+        "A3": ("=SUM(S!A:A)", 1),
+        "A4": ("=S!A15", 1),
+        "A5": ("=S!A2", 1),
+    }
+    moved = report | {
+        "A1": ("=SUM(S!A1:A22)", 1),
+        "A2": ("=S!A17+S!$A$3", 1),
+        "A4": ("=S!A15", 1),  # Excel would have written A17: it reads other data.
+    }
+    old = {"S": table(20) | {"D1": ("=SUM(B1:B20)", 1)}, "Report": report}
+    new = {"S": shifted(20, 10, 2, A10=7, D1=("=SUM(B1:B22)", 1)), "Report": moved}
+    new["S"]["B19"] = ("=A19*5", 1)
+    reply = compare(agent, old, new)
+    assert changes(reply) == {
+        "S!10:11": ("added", "rows", None, None),
+        "S!B19": ("changed", "formula", "=A17*2", "=A19*5"),
+        "Report!A4": ("changed", "formula", "=S!A15", "=S!A15"),
+    }
+    rows, edit, _ = reply["items"]
+    assert rows["cells"] == 1
+    assert edit["was"] == "S!B17"
+    # The other way round, the same rows went.
+    back = agent.run("diff", "new.xlsx", "old.xlsx", "--limit", 200)
+    assert changes(back) == {
+        "S!10:11": ("removed", "rows", None, None),
+        "S!B17": ("changed", "formula", "=A19*5", "=A17*2"),
+        "Report!A4": ("changed", "formula", "=S!A15", "=S!A15"),
+    }
+
+
+def test_a_deleted_row_leaves_a_lost_reference_where_excel_does(agent):
+    old = {"S": table(9) | {"D1": ("=A5+1", 1), "D2": ("=SUM(A5:A7)", 1)}}
+    new = {"S": {}}
+    for row in range(1, 9):
+        was = row + 1 if row >= 5 else row
+        new["S"] |= {f"A{row}": was * 10, f"B{row}": (f"=A{row}*2", was * 20)}
+    new["S"] |= {"D1": ("=#REF!+1", "#REF!"), "D2": ("=SUM(A5:A6)", 1)}
+    reply = compare(agent, old, new)
+    assert changes(reply) == {"S!5:5": ("removed", "rows", None, None)}
+
+
+def test_rows_added_after_the_last_one_are_one_change(agent):
+    old = {"S": table(5) | {"D1": ("=SUM(A1:A100)", 1)}}
+    new = {"S": table(300) | {"D1": ("=SUM(A1:A100)", 1)}}
+    reply = compare(agent, old, new)
+    assert changes(reply) == {"S!6:300": ("added", "rows", None, None)}
+    assert reply["items"][0]["cells"] == 590
+
+
+def test_a_row_changed_in_place_is_not_taken_for_another(agent):
+    old, new = table(12), table(12)
+    new |= {"A5": 1, "A6": 2, "B6": ("=A6*9", 1)}
+    del new["A9"]
+    reply = compare(agent, {"S": old}, {"S": new})
+    assert changes(reply) == {
+        "S!A5": ("changed", "input", 50, 1),
+        "S!A6": ("changed", "input", 60, 2),
+        "S!B6": ("changed", "formula", "=A6*2", "=A6*9"),
+        "S!A9": ("removed", "input", 90, None),
+    }
+
+
+def test_a_renamed_sheet_is_two_changes_until_its_names_are_paired(agent):
+    old = {"Plan 2025": table(9), "Sum": {"A1": ("=SUM('Plan 2025'!A1:A9)", 1)}}
+    new = {"Plan=2026": table(9), "Sum": {"A1": ("=SUM('Plan=2026'!A1:A9)", 1)}}
+    new["Plan=2026"]["A3"] = 5
+    reply = compare(agent, old, new)
+    assert changes(reply) == {
+        "Plan 2025": ("removed", "sheet", None, None),
+        "Plan=2026": ("added", "sheet", None, None),
+        "Sum!A1": (
+            "changed",
+            "formula",
+            "=SUM('Plan 2025'!A1:A9)",
+            "=SUM('Plan=2026'!A1:A9)",
+        ),
+    }
+    assert reply["items"][0]["formulas"] == 9
+    assert "renamed" in reply["warnings"][0]
+    argv = ("diff", "old.xlsx", "new.xlsx")
+    reply = agent.run(*argv, "--renamed", "plan 2025=Plan=2026")
+    assert changes(reply) == {"'Plan=2026'!A3": ("changed", "input", 30, 5)}
+    assert reply["items"][0]["was"] == "'Plan 2025'!A3"
+    error = agent.error(*argv, "--renamed", "Plan=Sum", code=2)
+    assert error["code"] == "usage" and agent.retry(error)["items"]
+
+
+def test_a_sheet_renamed_in_another_case_is_the_same_sheet(agent):
+    old = {"data": table(9), "Sum": {"A1": ("=SUM(data!A1:A9)", 1)}}
+    new = {"Data": table(9), "Sum": {"A1": ("=SUM(Data!A1:A9)", 1)}}
+    assert compare(agent, old, new)["items"] == []
+
+
+@pytest.mark.parametrize(
+    "old, new, cuts, tail",
+    [
+        ("abcdef", "abXcdef", [(3, 3, 1)], None),
+        ("abXcdef", "abcdef", [(3, 3, -1)], None),
+        ("abcdef", "abcdefXY", [], (7, 7, 2)),
+        ("abcdefXY", "abcdef", [], (7, 7, -2)),
+        ("", "ab", [], (1, 1, 2)),
+        ("abcdefgh", "Xabcdefgh", [(1, 1, 1)], None),
+        ("abcdefgh", "abXXcdYefgh", [(3, 3, 2), (5, 7, 1)], None),
+        ("abcdefghij", "abXcdefhij", [(3, 3, 1), (7, 8, -1)], None),
+        # A row without anything in it counts as a row.
+        ("abcdef", "ab cdef", [(3, 3, 1)], None),
+        ("ab cdef", "abcdef", [(3, 3, -1)], None),
+        # Changed in place, and blanked in place.
+        ("abcdef", "abXdef", [], None),
+        ("abcdef", "ab def", [], None),
+        ("abcdef", "XYZWVU", [], None),
+        # Rows that are all alike tell nothing: the last ones came.
+        ("aaaa", "aaaaaa", [], (5, 5, 2)),
+    ],
+)
+def test_rows_are_matched_by_what_they_hold(old, new, cuts, tail):
+    def rows(text):
+        kept = [(n, ord(c)) for n, c in enumerate(text, 1) if c != " "]
+        return array("q", [n for n, _ in kept]), array("q", [c for _, c in kept])
+
+    found = align(*rows(old), *rows(new))
+    assert found.cuts == [Cut(*cut) for cut in cuts]
+    assert found.tail == (Cut(*tail) if tail else None)
+
+
+# ---- the frame -----------------------------------------------------------------
+
+
+def save_many(folder, rows=120):
+    """Every input and every formula of the first columns differs."""
+    old, new = {}, {}
+    for row in range(1, rows + 1):
+        old |= {f"A{row}": row, f"B{row}": (f"=A{row}*2", row), f"C{row}": f"é{row}"}
+        new |= {f"A{row}": -row, f"B{row}": (f"=A{row}*3", row), f"C{row}": f"é{row}"}
+    save_book(folder / "old.xlsx", {"Été 😀": old})
+    save_book(folder / "new.xlsx", {"Été 😀": new})
+
+
+def test_pages_drain_without_gap_or_duplicate_within_their_bytes(agent):
+    save_many(agent.folder)
+    argv = ("diff", "old.xlsx", "new.xlsx")
+    done = agent.raw(*argv, *agent.data)
+    assert len(done.stdout) <= DEFAULT_BYTES
+    assert len(json.loads(done.stdout)["items"]) == DEFAULT_ITEMS
+    pages = agent.drain(*argv, "--bytes", 4_000, "--limit", 200)
+    expected = [f"'Été 😀'!{c}{row}" for row in range(1, 121) for c in "AB"]
+    assert ids(*pages) == expected
+    for page in pages:
+        size = len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode())
+        assert size < 4_000
+
+
+def test_a_search_out_of_time_says_so_and_goes_on_from_its_cursor(agent):
+    old, new = table(3_000), table(3_000)
+    new |= {"A2": 1, "A2900": 1}
+    for path, cells in (("old.xlsx", old), ("new.xlsx", new)):
+        save_book(agent.folder / path, {"S": cells})
+        agent.run("index", path)
+    argv = ("diff", "old.xlsx", "new.xlsx", "--seconds", 0.001)
+    pages = agent.drain(*argv)
+    assert ids(*pages) == ["S!A2", "S!A2900"]
+    assert len(pages) > 2 and "time" in pages[0]["warnings"][0]
+
+
+def test_a_cursor_is_refused_once_either_workbook_changes(agent):
+    save_many(agent.folder)
+    argv = ("diff", "old.xlsx", "new.xlsx", "--limit", 2)
+    cursor = agent.run(*argv)["page"]["cursor"]
+    for other in (("--kind", "input"), ("--fields", "old")):
+        error = agent.error(*argv, *other, "--cursor", cursor, code=2)
+        assert error["code"] == "invalid_cursor" and agent.retry(error)["items"]
+    for path in ("old.xlsx", "new.xlsx"):
+        cursor = agent.run(*argv)["page"]["cursor"]
+        cells = table(9) | {"C1": path}
+        save_book(agent.folder / path, {"Été 😀": cells})
+        error = agent.error(*argv, "--cursor", cursor, code=2)
+        assert error["code"] == "stale_cursor"
+        assert agent.retry(error)["items"]
+
+
+def test_a_change_over_the_byte_limit_gives_the_command_that_reads_it(agent):
+    save_many(agent.folder)
+    error = agent.error("diff", "old.xlsx", "new.xlsx", "--bytes", 400, code=3)
+    assert error["limit"] == "--bytes"
+    assert agent.retry(error)["items"]
+
+
+def test_a_side_read_in_part_is_said_and_nothing_is_called_removed(agent):
+    for path in ("old.xlsx", "new.xlsx"):
+        save_wide(agent.folder / path)
+    book = agent.folder / "new.xlsx"
+    book.write_bytes(book.read_bytes() + b"\0")  # Other bytes, the same cells.
+    assert agent.run("index", "old.xlsx")["items"][0]["formulas"] == 16
+    size = sum(p.stat().st_size for p in (agent.folder / "data").rglob("*"))
+    quota = size // 2**20 + 12
+    agent.run("index", "new.xlsx", "--storage-mb", quota, code=3)
+    for old, new in (("old.xlsx", "new.xlsx"), ("new.xlsx", "old.xlsx")):
+        reply = agent.run("diff", old, new, "--storage-mb", quota)
+        assert reply["items"] == [] and not reply["page"]["more"]
+        assert reply["coverage"]["complete"] is False
+        assert all(r.startswith("new.xlsx: ") for r in reply["coverage"]["reasons"])
+        assert reply["warnings"][0].startswith("new.xlsx: The import stopped")
+
+
+def test_a_damaged_index_is_the_one_that_is_built_again(agent):
+    save_many(agent.folder)
+    argv = ("diff", "old.xlsx", "new.xlsx")
+    agent.run("index", "old.xlsx")
+    (old,) = (agent.folder / "data").rglob("index-*.sqlite")
+    whole = agent.run(*argv)
+    (new,) = set((agent.folder / "data").rglob("index-*.sqlite")) - {old}
+    for index, path in ((new, "new.xlsx"), (old, "old.xlsx")):
+        damage(index)
+        error = agent.error(*argv, code=1)
+        assert error["retry"][1:3] == ["index", path]
+        agent.retry(error)
+        assert agent.run(*argv)["items"] == whole["items"]
+
+
+@pytest.mark.parametrize(
+    "argv, code",
+    [
+        (("old.xlsx",), "usage"),
+        (("old.xlsx", "absent.xlsx"), "unreadable"),
+        (("absent.xlsx", "old.xlsx"), "unreadable"),
+        (("old.xlsx", "@sha256:" + "0" * 64), "unknown_snapshot"),
+        (("old.xlsx", "old.xlsx", "--kind", "colour"), "usage"),
+    ],
+)
+def test_a_request_that_cannot_work_exits_2_with_one_json_error(agent, argv, code):
+    save_book(agent.folder / "old.xlsx", {"S": {"A1": 1}})
+    error = agent.error("diff", *argv, code=2)
+    assert error["code"] == code and error["message"]
+
+
+def test_the_second_workbook_has_the_time_the_first_one_left(agent):
+    save_many(agent.folder)
+    agent.run("index", "old.xlsx")
+    argv = ("diff", "old.xlsx", "new.xlsx", "--seconds", 0.01)
+    error = agent.error(*argv, code=3)
+    assert (error["limit"], error["value"]) == ("--seconds", 0.01)
+    assert agent.retry(error)["items"]
+
+
+def test_what_the_first_workbook_took_is_not_given_again(agent, monkeypatch):
+    save_many(agent.folder)
+    request = Request(
+        "diff",
+        str(agent.folder / "old.xlsx"),
+        new_workbook=str(agent.folder / "new.xlsx"),
+        data_dir=str(agent.folder / "data"),
+        seconds=30,
+    )
+    agent.run("index", "old.xlsx")
+    files = FileIndexes(request)
+    monkeypatch.setattr(file_index, "supervise", killed)
+    with files.open() as old, pytest.raises(QueryError) as caught:
+        files.deadline = time.monotonic() + 0.5  # As if it had taken the rest.
+        with files.beside(old, request.new_workbook):
+            pass
+    error = caught.value
+    assert (error.limit, error.value) == ("--seconds", 30)
+    assert "second workbook had 1 s left" in error.message
+    assert error.retry == replace(request, seconds=3600)
+
+
+def killed(*_, seconds, **__):
+    assert seconds == 1
+    failure = {"kind": "timeout", "message": "stopped"}
+    return SimpleNamespace(failure=lambda _: failure)

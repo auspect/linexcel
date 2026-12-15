@@ -60,6 +60,18 @@ def add_commands(commands: Any) -> None:
             if operation.snapshots
             else f"{path}.",
         )
+        if "new_workbook" in operation.parameters:
+            parser.add_argument(
+                "new_workbook", help="Path of the newer version, or its @SNAPSHOT."
+            )
+        if "renamed" in operation.parameters:
+            parser.add_argument(
+                "--renamed",
+                action="append",
+                metavar="OLD=NEW",
+                help="Compare a sheet with the one that has another name in the "
+                "newer version. Can be repeated.",
+            )
         if "refs" in operation.parameters and not operation.one_ref:
             parser.add_argument(
                 "refs",
@@ -106,11 +118,15 @@ def add_commands(commands: Any) -> None:
             )
         if operation.kinds:
             listed = "; ".join(f"{k}, {text}" for k, text in operation.kinds.items())
+            default = "all"
+            if operation.on_request:
+                default += f" but {', '.join(operation.on_request)}"
             parser.add_argument(
                 "--kind",
                 type=_names,
                 metavar="KINDS",
-                help=f"Comma-separated kinds to look for (default all). {listed}.",
+                help="Comma-separated kinds to look for "
+                f"(default {default}). {listed}.",
             )
         shown, others = operation.shown, operation.others
         listed = ", ".join(shown) + ("; also " + ", ".join(others) if others else "")
@@ -203,7 +219,8 @@ def main(argv: list[str]) -> int:
                 "request",
             )
         values = {k: v for k, v in vars(arguments).items() if v is not None}
-        values["refs"] = tuple(values.get("refs", ()))
+        for name in ("refs", "renamed"):
+            values[name] = tuple(values.get(name, ()))
         outcome = answer(Request(**values))
     except QueryError as error:
         outcome = error

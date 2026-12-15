@@ -19,12 +19,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import sqlite3
 import tempfile
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -240,6 +241,13 @@ class FileIndexes:
 
     def __init__(self, request: Request):
         self.request = request
+        #: The workbook of the request, or the second of two.
+        self.workbook = request.workbook
+        #: The request with the limits of this build: the second of two has the
+        #: time that the first left.
+        self.allowed = request
+        #: The index of the first of two, closed while the second waits its turn.
+        self.held: Index | None = None
         # One for the whole command, whatever it has to build first.
         seconds = DEFAULT_SECONDS if request.seconds is None else request.seconds
         self.seconds, self.deadline = seconds, time.monotonic() + seconds
@@ -252,7 +260,7 @@ class FileIndexes:
 
     def source(self) -> Source:
         """The request's workbook and references, read and hashed."""
-        path = Path(self.request.workbook)
+        path = Path(self.workbook)
         return self._read(path, self._references())
 
     def indexed(self, source: Source) -> bool:
@@ -264,8 +272,8 @@ class FileIndexes:
 
     def open(self) -> Index:
         """The index of the request's workbook, built if there is none yet."""
-        if self.request.workbook.startswith("@"):
-            snapshot = self.request.workbook[1:]
+        if self.workbook.startswith("@"):
+            snapshot = self.workbook[1:]
             index = self._open(snapshot)
             if index is None:
                 raise self._error(
@@ -359,29 +367,44 @@ class FileIndexes:
     def _sufficient(self, snapshot: str) -> Index | None:
         """The index, unless this request allows more than what stopped it."""
         index = self._open(snapshot)
-        if index and index.stopped and gets_further(self.request, index.stopped):
+        if index and index.stopped and gets_further(self.allowed, index.stopped):
             index.store.close()
             return None
         return index
 
+    @contextmanager
+    def beside(
+        self, index: Index, workbook: str
+    ) -> Generator[tuple[FileIndexes, Index]]:
+        """The index of a second workbook, within the time of the first."""
+        other = FileIndexes(self.request)
+        other.workbook, other.held = workbook, index
+        other.deadline, other.patience = self.deadline, self.patience
+        # In whole seconds: a tenth more than what stopped an import the last
+        # time is no reason to try again.
+        left = max(1, math.ceil(self.deadline - time.monotonic()))
+        other.allowed = replace(self.request, seconds=min(left, self.seconds))
+        with other.open() as second:
+            yield other, second
+
     # Building --------------------------------------------------------------
 
     def _build(self, source: Source) -> Index:
-        limits = Limits.of(self.request)
+        limits = Limits.of(self.allowed)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         key = self._record().stem
         # The path lock protects staging from cleanup and coalesces rebuilds.
         # The directory lock keeps the worker memory budget shared across
         # workbooks, even across CLI processes and MCP sessions.
         with (
-            self._locked(f"{key}.lock") as waited,
-            self._locked(_ONE_WORKER) as queued,
+            self._locked(f"{key}.lock", self.held) as waited,
+            self._locked(_ONE_WORKER, self.held) as queued,
         ):
             if waited or not self.request.rebuild:
                 if index := self._sufficient(source.snapshot):
                     return index
             if waited or queued:
-                limits = Limits.of(self.request)
+                limits = Limits.of(self.allowed)
             if limits.storage_used + source.size > limits.storage_mb * MiB:
                 stop = Stop("--storage-mb", limits.storage_mb, limits.room())
                 raise self.limit(stop, "storage")
@@ -577,7 +600,7 @@ class FileIndexes:
     # Which path holds which snapshot ----------------------------------------
 
     def _record(self) -> Path:
-        parts = [self.request.workbook, self.request.refs_dir]
+        parts = [self.workbook, self.request.refs_dir]
         resolved = [str(Path(part).resolve()) if part else "" for part in parts]
         return self.root / "paths" / (_key("\0".join(resolved)) + ".json")
 
@@ -594,7 +617,7 @@ class FileIndexes:
     def _remember(self, snapshot: str, *, prune: bool = True) -> None:
         record = self._record()
         value = {
-            "path": str(Path(self.request.workbook).resolve()),
+            "path": str(Path(self.workbook).resolve()),
             "snapshot": snapshot,
         }
         with suppress(OSError, ValueError):
@@ -645,6 +668,25 @@ class FileIndexes:
                         if try_lock(stream):
                             delete_released([folder], 0)
 
+    def kept(
+        self, index: Index, key: Any, compute: Callable[[Any], Any], least: float = 1
+    ) -> None:
+        """Give ``compute`` what it returned for this key before, or ``None``.
+
+        What took more than ``least`` seconds is written beside the index, and
+        goes with it: each page of an answer would otherwise find it again.
+        """
+        name = _key(json.dumps([index.revision, key]))
+        path = index.store.path.parent / f"kept-{name}.json"
+        known = None
+        with suppress(OSError, ValueError):
+            known = json.loads(path.read_text("utf-8"))
+        started = time.monotonic()
+        value = compute(known)
+        if known is None and time.monotonic() - started > least:
+            with suppress(OSError):
+                _write_json(path, value)
+
     # Errors ----------------------------------------------------------------
 
     def _error(self, code: Code, message: str, phase: str, **details) -> QueryError:
@@ -655,6 +697,20 @@ class FileIndexes:
             Code.BUSY,
             "Another command has just replaced the index. Run this one again.",
             phase,
+        )
+
+    def rebuilding(self) -> Request:
+        return replace(self.request.rebuilding(), workbook=self.workbook)
+
+    def damaged(self, exc: Exception) -> QueryError:
+        """The index cannot be read: opening one checks its first page only."""
+        rebuild = self.rebuilding()
+        useless = self.workbook.startswith("@") or rebuild == self.request
+        return self._error(
+            Code.INTERNAL,
+            f"The index of {self.workbook} is damaged: {exc}. Build it again.",
+            "index",
+            retry=None if useless else rebuild,
         )
 
     def _unreadable(self, path: object, exc: OSError) -> QueryError:
@@ -707,9 +763,12 @@ class FileIndexes:
         ``more`` says what that command takes.
         """
         request, unit = self.request, "MiB"
-        after_cleanup = None
+        after_cleanup, whose = None, ""
         if stop.option == "--seconds":
             unit, message = "s", "The time allowed ran out"
+            if self.allowed != request and stop.at < self.seconds:
+                whose = f"The second workbook had {stop.at:g} s left. "
+                stop = replace(stop, at=self.seconds)
             larger = [replace(request, seconds=MAX_TASK_SECONDS)]
             otherwise = "This is the longest allowed."
             if phase == _WAITING:
@@ -729,9 +788,9 @@ class FileIndexes:
         else:
             message = "The data directory would hold more than allowed"
             larger = [replace(request, storage_mb=None)]
-            after_cleanup = replace(request.rebuilding(), storage_mb=None)
+            after_cleanup = replace(self.rebuilding(), storage_mb=None)
             otherwise = "Free some space on its disk first."
-        if phase == "import" and request.workbook.startswith("@"):
+        if phase == "import" and self.workbook.startswith("@"):
             larger = []
             after_cleanup = None
             otherwise = "Give the path of the workbook to index it again."
@@ -742,7 +801,7 @@ class FileIndexes:
         return self._error(
             Code.LIMIT,
             Advice(
-                f"{message}: {stop.option} is {stop.at:g} {unit}."
+                f"{whose}{message}: {stop.option} is {stop.at:g} {unit}."
                 + (more if ask else f" {otherwise}")
             ),
             phase,

@@ -20,6 +20,7 @@ import json
 import re
 import shlex
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from enum import IntEnum, StrEnum
@@ -56,6 +57,7 @@ OPTIONS = {
     "depth": "--depth",
     "nodes": "--nodes",
     "source": "--from",
+    "renamed": "--renamed",
     "kind": "--kind",
     "refs_dir": "--refs-dir",
     "data_dir": "--data-dir",
@@ -149,6 +151,8 @@ class Request:
     source: str | None = None
     #: The version that ``diff`` compares with ``workbook``.
     new_workbook: str | None = None
+    #: Sheets that ``diff`` pairs under two names, each as ``Old=New``.
+    renamed: tuple[str, ...] = ()
     #: What to look for, among the kinds of the question; its default if ``None``.
     kind: tuple[str, ...] | None = None
     fields: tuple[str, ...] | None = None
@@ -180,8 +184,11 @@ class Request:
             if value != self.__dataclass_fields__[name].default:
                 if name in {"fields", "kind"}:
                     value = ",".join(value)
-                text = f"{value:g}" if isinstance(value, float) else str(value)
-                words += [option, text]
+                # An option that can be given again takes a sheet's name, which
+                # can hold a comma.
+                for each in value if name == "renamed" else (value,):
+                    text = f"{each:g}" if isinstance(each, float) else str(each)
+                    words += [option, text]
         if self.rebuild:
             words.append("--rebuild")
         return tuple(words)
@@ -404,10 +411,39 @@ class Cursors:
 #: An item and its place in the order, which a cursor remembers. Without an
 #: item, the place where the search stopped because its time ran out.
 Row = tuple[tuple[int, ...], dict[str, Any] | None]
-PAUSED = (
-    "The search stopped at its time limit, before the end of the workbook: "
-    "continue with the cursor."
+_FIRST_ROWS, _STEP_SECONDS = 256, 0.25
+PAUSED = Advice(
+    "The search stopped after the time allowed (--seconds), before the end of the "
+    "workbook: continue with --cursor."
 )
+
+
+class Clock:
+    """The time a search may take, spent a few rows at a time.
+
+    Always one step at least, whatever the time left: a cursor moves.
+    """
+
+    def __init__(self, deadline: float, check: Callable[[], None]):
+        self.deadline, self.check = deadline, check
+        self._rows, self._moved = _FIRST_ROWS, False
+
+    def steps(self, top: int, end: int) -> Iterator[tuple[int, int | None]]:
+        """``(first row, last row)`` of each step, or ``(row, None)`` to stop at."""
+        while top <= end:
+            self.check()
+            started = time.monotonic()
+            if self._moved and started >= self.deadline:
+                yield top, None
+                return
+            bottom = min(end, top + self._rows - 1)
+            yield top, bottom
+            self._moved = True
+            if time.monotonic() - started < _STEP_SECONDS:
+                self._rows *= 2
+            elif self._rows > _FIRST_ROWS:
+                self._rows //= 2
+            top = bottom + 1
 
 
 @dataclass(frozen=True)

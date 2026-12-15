@@ -12,14 +12,13 @@ cursor is enough to go on.
 from __future__ import annotations
 
 import heapq
-import time
 from bisect import bisect_right
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Any
 
 from openpyxl.formula.translate import Translator
 
-from linexcel.contract import Row
+from linexcel.contract import Clock, Row
 from linexcel.facts import cell_facts
 from linexcel.lazy_store import WorkbookIndex
 from linexcel.refs import Rect, a1, parse_ref, quote_sheet
@@ -59,7 +58,6 @@ _GAP = 3
 #: A run of inputs is cut at each multiple of this row, so that its length is
 #: known without reading a million cells first.
 _RUN_ROWS = 50_000
-_FIRST_STEP, _STEP_SECONDS = 256, 0.25
 
 #: Row, column, kind and item of a finding in one sheet.
 _Found = tuple[int, int, int, dict[str, Any]]
@@ -69,13 +67,9 @@ def rows(
     store: WorkbookIndex,
     kinds: tuple[str, ...],
     after: tuple[int, ...] | None,
-    deadline: float,
-    check: Callable[[], None],
+    clock: Clock,
 ) -> Iterator[Row]:
-    """The findings past a position, by sheet, row and column.
-
-    Always one step at least, whatever the time left: a cursor moves.
-    """
+    """The findings past a position, by sheet, row and column."""
     last = after or (0, 0, 0, -1)
     if last[0] == 0:
         for number, (_, _, name) in enumerate(store.name_records(), 1):
@@ -89,26 +83,17 @@ def rows(
         if number < last[0]:
             continue
         search = _Sheet(store, sheet["name"], kinds)
-        top = last[1] if number == last[0] else 1
-        end, step = store.last_row(sheet["name"]), _FIRST_STEP
-        while top <= end:
-            check()
-            started = time.monotonic()
-            bottom = min(end, top + step - 1)
+        first = last[1] if number == last[0] else 1
+        for top, bottom in clock.steps(first, store.last_row(sheet["name"])):
+            if bottom is None:
+                yield (number, top, 0, 0), None
+                return
             previous = last
             for row, column, risk, item in search.step(top, bottom):
                 key = (number, row, column, risk)
                 if key > previous:
                     previous = key
                     yield key, item
-            if time.monotonic() - started < _STEP_SECONDS:
-                step *= 2
-            elif step > _FIRST_STEP:
-                step //= 2
-            top = bottom + 1
-            if top <= end and time.monotonic() >= deadline:
-                yield (number, top, 0, 0), None
-                return
 
 
 # Formulas -------------------------------------------------------------------

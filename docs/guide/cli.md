@@ -54,7 +54,7 @@ cancellation exits 130 without starting optional stages.
 
 ## Ask one question at a time
 
-Eight commands answer one question about a workbook with one bounded line of
+Nine commands answer one question about a workbook with one bounded line of
 JSON. They are made for a script or a coding agent: no reply exceeds 16 KiB
 unless you ask for more, and a longer answer comes in pages.
 Coding agents can also call these operations through the [MCP server](mcp.md).
@@ -68,6 +68,7 @@ Coding agents can also call these operations through the [MCP server](mcp.md).
 | `linexcel links book.xlsx` | The other workbooks it refers to, and which sheets read which. |
 | `linexcel calc book.xlsx 'Sheet1!B2'` | The result of one cell calculated now, beside the saved one. |
 | `linexcel risks book.xlsx` | What deserves a second look: numbers typed inside formulas, breaks in copied formulas, errors, inputs nothing reads, links. |
+| `linexcel diff old.xlsx new.xlsx` | What changed between two versions: typed values, formulas, rows and sheets. |
 | `linexcel index book.xlsx` | Builds the index now, rather than at the first question. |
 
 ```bash
@@ -108,7 +109,39 @@ could be the reader. Charts, pivot tables, validation rules and macros can
 read a cell too, and are not looked at.
 
 A search that reaches `--seconds` returns what it found, perhaps nothing, with
-a warning and a cursor to go on from.
+a warning and a cursor to go on from. So does `diff`.
+
+### What changed between two versions
+
+`linexcel diff old.xlsx new.xlsx` lists the changes in the order of the newer
+workbook: defined names, then sheets that came or went, then cells by sheet,
+row and column. `change` is `added`, `removed` or `changed`, and each cell
+shows its `old` and its `new` side.
+
+| `--kind` | A change is | By default |
+|---|---|---|
+| `input` | A typed value that changed, came or went. The text `"1"` and the number 1 are two values, an empty text is not a blank, and a number format is not compared. | Yes |
+| `formula` | A formula or a defined name that changed, came or went. | Yes |
+| `result` | A saved result that changed while its formula did not. One input can change thousands of them: without this kind, a warning says that there are some. | No |
+
+Excel rewrites references when rows move, and linexcel does the same before it
+compares: rows inserted in the middle of a sheet are one change of the kind
+`rows`, such as `Data!10:11`, and the cells below are matched with the ones
+they come from, named in `was`. A formula is listed when it is not what Excel
+would have made of the old one. Rows are matched by the values typed in them,
+up to 20,000 rows away. Among rows that are alike, or that hold nothing but
+formulas whose references all moved, inserted rows are not recognized and the
+cells are compared at their address. So are the cells of a sheet where columns
+were inserted.
+
+Sheets are matched by name. One found in a single version is one change,
+without its cells. If it was renamed, say so:
+`--renamed "Plan 2025=Plan 2026"`.
+
+Both indexes are built within one `--seconds`. If an import stopped early, the
+reply names the workbook, and no cell is called added or removed for the only
+reason that the other side was not read. Formats, charts, tables, macros and
+validation rules are not compared.
 
 ### The reply
 

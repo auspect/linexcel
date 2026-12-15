@@ -21,7 +21,7 @@ from typing import Any
 
 from openpyxl.utils.cell import coordinate_to_tuple
 
-from linexcel import file_risks
+from linexcel import file_diff, file_risks
 from linexcel.catalog_lineage import Traversal
 from linexcel.contract import (
     DIRECTIONS,
@@ -30,6 +30,7 @@ from linexcel.contract import (
     MAX_NODES,
     OPTIONS,
     Advice,
+    Clock,
     Code,
     Coverage,
     Cursors,
@@ -81,6 +82,8 @@ class Operation:
     calculates: bool = False
     #: What ``kind`` can ask for, with what each is.
     kinds: Mapping[str, str] = field(default_factory=dict)
+    #: Those it leaves out unless they are named.
+    on_request: tuple[str, ...] = ()
 
     @property
     def inputs(self) -> tuple[str, ...]:
@@ -104,16 +107,7 @@ def answer(request: Request) -> Reply:
     try:
         return OPERATIONS[request.op].run(request)
     except sqlite3.DatabaseError as exc:
-        # Opening an index checks its first page only.
-        rebuild = request.rebuilding()
-        useless = request.workbook.startswith("@") or rebuild == request
-        raise QueryError(
-            request.op,
-            Code.INTERNAL,
-            f"The index is damaged: {exc}. Build it again.",
-            "index",
-            retry=None if useless else rebuild,
-        ) from None
+        raise FileIndexes(request).damaged(exc) from None
 
 
 # The questions --------------------------------------------------------------
@@ -384,13 +378,8 @@ def _risks(request: Request) -> Reply:
             draft = replace(
                 draft, coverage=Coverage(False, draft.coverage.scope, (reason,))
             )
-        rows = file_risks.rows(
-            index.store,
-            kinds,
-            cursors.position(),
-            files.deadline,
-            request.check_cancelled,
-        )
+        clock = Clock(files.deadline, request.check_cancelled)
+        rows = file_risks.rows(index.store, kinds, cursors.position(), clock)
         return draft.page(_chosen(rows, request))
 
 
@@ -398,6 +387,107 @@ def _chosen(rows: Iterator[Row], request: Request) -> Iterator[Row]:
     fields = _shown(request)
     for key, item in rows:
         yield key, item and _projected(item, fields)
+
+
+def _diff(request: Request) -> Reply:
+    """What changed from one workbook to another, in the order of the new one."""
+    if not request.new_workbook:
+        raise _usage(request, "Name the two workbooks: the old one, then the new one.")
+    asked = request.kind or tuple(
+        kind for kind in file_diff.KINDS if kind not in file_diff.ON_REQUEST
+    )
+    first = FileIndexes(request)
+    with (
+        first.open() as old,
+        first.beside(old, request.new_workbook) as (second, new),
+    ):
+        renamed = _renamed(request, old, new)
+        query = (asked, sorted(renamed.items()), request.fields)
+        cursors = Cursors(request, query, f"{old.revision} {new.revision}")
+        after = cursors.position()
+        comparison = file_diff.Comparison(
+            file_diff.Side(old.store, first.damaged),
+            file_diff.Side(new.store, second.damaged),
+            asked,
+            renamed,
+            Clock(second.deadline, request.check_cancelled),
+        )
+        if old.snapshot == new.snapshot:
+            rows = iter(())
+        else:
+            second.kept(new, (old.revision, *query[1:2]), comparison.align)
+            rows = comparison.rows(after)
+        scope = ",".join(asked)
+        drafts = [_draft(cursors, index, scope) for index in (old, new)]
+        names = request.workbook, request.new_workbook
+        reasons, warnings = (
+            [
+                _about(name, sentence)
+                for name, sentences in zip(names, said, strict=True)
+                for sentence in sentences
+            ]
+            for said in (
+                [draft.coverage.reasons for draft in drafts],
+                [draft.warnings for draft in drafts],
+            )
+        )
+        if comparison.removed and comparison.added:
+            warnings.append(_ONE_SIDED)
+        # Room is kept for what only the search can tell.
+        maybe = () if "result" in asked else (_RESULTS,)
+        reply = Draft(
+            cursors,
+            old.snapshot,
+            Coverage(not reasons, scope, tuple(reasons)),
+            (*warnings, *maybe),
+            new.snapshot,
+        ).page(_chosen(rows, request))
+        if maybe and not comparison.unasked:
+            kept = tuple(text for text in reply.warnings if text != _RESULTS)
+            reply = replace(reply, warnings=kept)
+        return reply
+
+
+_ONE_SIDED = Advice(
+    "The cells of a sheet found in one version only are not listed. If a sheet was "
+    "renamed, pair its two names, as in --renamed Old=New."
+)
+_RESULTS = Advice(
+    "Saved results changed too, where the formula did not: list them with "
+    "--kind result."
+)
+
+
+def _about(workbook: str, sentence: str) -> str:
+    """A sentence about one of two workbooks."""
+    if isinstance(sentence, Advice):
+        return Advice("{}: " + sentence.text, workbook, *sentence.values)
+    return f"{workbook}: {sentence}"
+
+
+def _renamed(request: Request, old: Index, new: Index) -> dict[str, str]:
+    """``{old name: new name}``, the first in lower case, of the paired sheets."""
+    before, after = (
+        {s["name"].casefold(): s["name"] for s in index.store.meta["sheetDetails"]}
+        for index in (old, new)
+    )
+    pairs: dict[str, str] = {}
+    for text in request.renamed:
+        # The name of a sheet can hold an equals sign.
+        names = [
+            (text[:at].strip().casefold(), text[at + 1 :].strip().casefold())
+            for at, character in enumerate(text)
+            if character == "="
+        ]
+        found = [(a, b) for a, b in names if a in before and b in after]
+        if not found:
+            raise _usage(
+                request,
+                f"{text!r} does not pair a sheet of each workbook, as in Old=New.",
+                replace(request, renamed=(), cursor=None),
+            )
+        pairs[found[0][0]] = after[found[0][1]]
+    return pairs
 
 
 OPERATIONS = {
@@ -497,6 +587,14 @@ OPERATIONS = {
         ("array", "numberFormat"),
         parameters=("kind", "limit", "cursor"),
         kinds=file_risks.KINDS,
+    ),
+    "diff": Operation(
+        _diff,
+        "List what changed between two versions of a workbook.",
+        ("old", "new", "was", "formula", "cells", "formulas", "inputs"),
+        parameters=("new_workbook", "renamed", "kind", "limit", "cursor"),
+        kinds=file_diff.KINDS,
+        on_request=file_diff.ON_REQUEST,
     ),
 }
 
@@ -983,7 +1081,7 @@ def _shown(request: Request) -> frozenset[str]:
     return frozenset(chosen)
 
 
-_IDENTITY = frozenset({"kind", "id", "risk", "change"})
+_IDENTITY = frozenset({"kind", "id", "risk", "change", "type"})
 
 
 def _projected(item: dict[str, Any], fields: Iterable[str]) -> dict[str, Any]:
