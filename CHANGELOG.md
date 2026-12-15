@@ -11,8 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Recalculating a cell in `linexcel serve` no longer gives `#NAME?` as a result
   when the calculation calls a function the engine does not have, such as
-  `MMULT`, `VDB` or `FILTERXML`. It is refused and names the function; one in a
-  branch that is not taken changes nothing.
+  `MMULT`, `VDB` or `FILTERXML`, in the formula itself or behind a defined
+  name. It is refused and names the function; one in a branch that is not taken
+  changes nothing.
 - Indexing a workbook with many links to another one no longer slows down with
   the square of their number.
 - `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
