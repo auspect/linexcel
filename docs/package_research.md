@@ -22,7 +22,7 @@ dense worksheet allocations. Lazy analysis already uses SQLite and compressed
 payloads. Replacing these paths with pandas or another dataframe library needs
 a specific measured bottleneck.
 
-The historical [reliability study](history/pre-1.15/reliability_study.md) records substantial
+The historical [reliability study](https://github.com/auspect/linexcel/blob/main/docs/history/pre-1.15/reliability_study.md) records substantial
 improvements from fixing XML scanning and bounded sheet context. Those are
 earlier measurements, not measurements of the present tree or these packages.
 `loader.py`, `lazy_store.py` and `powerquery.py` still contain explicit stdlib

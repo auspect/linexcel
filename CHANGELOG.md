@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
   any agent, that changes it.
+- Build-time `llms.txt` and per-page rendered Markdown (`.../index.md`) via
+  `mkdocs-llmstxt` (in the `docs` extra), configured in `mkdocs.yml` without
+  `llms-full.txt`, with `scripts/llms_preprocess.py` stripping mkdocstrings
+  source-code folds and `scripts/verify_llms.py` registered as the `llms` gate
+  in `scripts/check.py`, `ci.yml` and `docs.yml`. `docs/formualizer_upgrade_plan.md`
+  is now listed under Audits and `Optional`, archived `docs/history/pre-1.15/*`
+  references link to their GitHub source files so every internal Markdown link
+  resolves, and `README.md` and `docs/index.md` link to
+  `https://auspect.github.io/linexcel/llms.txt`.
 
 ### Changed
 
