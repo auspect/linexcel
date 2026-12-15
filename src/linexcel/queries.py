@@ -398,6 +398,12 @@ def _reference(request: Request, text: str) -> Rect:
         # ``Saved Facts!A1``: a name that a formula would have to quote.
         sheet, _, address = text.rpartition("!")
     rect = parse_ref(address)
+    if rect is not None and rect.sheet is not None:
+        raise _usage(
+            request,
+            f"{text} names two sheets: keep one. A sheet whose own name holds ! "
+            "is quoted, as in 'My!Sheet'!A1.",
+        )
     if not sheet or rect is None:
         raise _usage(
             request,

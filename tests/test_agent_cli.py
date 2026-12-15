@@ -358,6 +358,19 @@ def test_a_request_that_cannot_work_exits_2_with_one_json_error(reader, argv, co
         assert reader.retry(error)["ok"]
 
 
+def test_a_reference_names_one_sheet(agent):
+    book = Workbook()
+    book.active.title = "Model"
+    book.active["A1"] = 1
+    book.create_sheet("My!Sheet")["A1"] = 2
+    book.save(agent.folder / "names.xlsx")
+    for ref in ("Model!Bogus!A1", "'Model'!Bogus!A1", "Model!'My!Sheet'!A1:B2"):
+        error = agent.error("cell", "names.xlsx", ref, code=2)
+        assert error["code"] == "usage" and ref in error["message"]
+    (item,) = agent.run("cell", "names.xlsx", "'My!Sheet'!A1")["items"]
+    assert (item["id"], item["saved"]["value"]) == ("'My!Sheet'!A1", 2)
+
+
 def test_an_unknown_sheet_points_to_the_command_that_lists_them(reader):
     error = reader.error("cell", "book.xlsx", "Nowhere!A1", code=2)
     assert ids(reader.retry(error)) == ["Data", "Saved Facts", "Empty"]
