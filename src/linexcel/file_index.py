@@ -50,8 +50,17 @@ WORKBOOK_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xlam", ".xla"})
 #: A result the worker wrote is an error, a few lines, or a success, which can
 #: be megabytes that nothing here needs.
 _MAX_ERROR_BYTES = MiB
-#: What an import raises on a package it cannot read.
-_INPUT_ERRORS = frozenset({"BadZipFile", "KeyError", "ParseError", "ValueError"})
+#: What an import raises on a package it cannot read; ``error`` is zlib's.
+_INPUT_ERRORS = frozenset(
+    {
+        "BadZipFile",
+        "KeyError",
+        "NotImplementedError",
+        "ParseError",
+        "ValueError",
+        "error",
+    }
+)
 _BUILD_NOTE = "fileBuild"
 
 
@@ -497,7 +506,10 @@ class FileIndexes:
         if option:
             return self.limit(option, limits, "import")
         message = f"The import failed: {failure['kind']}: {failure['message']}"
-        if failure["kind"] in _INPUT_ERRORS:
+        # zipfile raises a bare RuntimeError on an encrypted part; any other one
+        # is not about the file.
+        encrypted = failure["kind"] == "RuntimeError" and "encrypted" in message
+        if encrypted or failure["kind"] in _INPUT_ERRORS:
             return self._error(Code.UNREADABLE, message, "import")
         if diagnostic := failure.get("diagnostic", "").strip():
             message += "\n" + diagnostic[-1_000:]

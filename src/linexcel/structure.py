@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -112,7 +113,15 @@ def declared_workbook(path: Path) -> dict[str, Any]:
                     for kind, target, _ in _relationships(archive, part).values()
                     if kind.endswith("/externalLinkPath")
                 ]
-    except (zipfile.BadZipFile, ET.ParseError, KeyError) as exc:
+    # An encrypted part is a RuntimeError, and an unknown compression one of
+    # its subclasses.
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        RuntimeError,
+        ET.ParseError,
+        KeyError,
+    ) as exc:
         raise ValueError(f"the package is damaged: {exc}") from None
     return {"sheets": sheets, "externalWorkbooks": books}
 

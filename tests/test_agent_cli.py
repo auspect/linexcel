@@ -368,6 +368,31 @@ def test_a_request_that_cannot_work_exits_2_with_one_json_error(reader, argv, co
         assert reader.retry(error)["ok"]
 
 
+@pytest.mark.parametrize("damage", ["deflate", "encrypted"])
+@pytest.mark.parametrize("part", ["xl/workbook.xml", "xl/worksheets/sheet1.xml"])
+def test_a_part_that_cannot_be_unpacked_is_unreadable(agent, damage, part):
+    book = agent.folder / "book.xlsx"
+    with zipfile.ZipFile(book) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    with zipfile.ZipFile(book, "w", zipfile.ZIP_DEFLATED) as target:
+        for name, content in parts.items():
+            target.writestr(name, content)
+        entry = target.getinfo(part)
+    data = bytearray(book.read_bytes())
+    start = entry.header_offset
+    if damage == "deflate":
+        first = start + 30 + len(part)
+        data[first : first + 8] = b"\xff" * 8  # No such deflate block.
+    else:
+        directory = data.rindex(part.encode()) - 46
+        data[start + 6] |= 1
+        data[directory + 8] |= 1
+    book.write_bytes(data)
+    for op in ("inspect", "index"):
+        error = agent.error(op, "book.xlsx", code=2)
+        assert error["code"] == "unreadable" and error["message"]
+
+
 def test_a_reference_names_one_sheet(agent):
     book = Workbook()
     book.active.title = "Model"
