@@ -80,10 +80,18 @@ def local_tokens(tokens) -> set:
     for token in tokens:
         if token.type == "OPERAND" and token.subtype == "RANGE":
             operands[token.value.casefold()].append(token)
-    return {
-        token
-        for ref, flags in occurrences.items()
-        if any(flags)
-        for token, local in zip(operands[ref], flags, strict=True)
-        if local
-    }
+    bound = set()
+    for ref, flags in occurrences.items():
+        if not any(flags):
+            continue
+        # A combined operand such as first:last can account for two AST
+        # references. Only mixed local and outer reads need exact positions.
+        if all(flags):
+            bound.update(operands[ref])
+        elif len(operands[ref]) != len(flags):
+            raise ValueError(f"Ambiguous local and outer references to {ref}.")
+        else:
+            for token, local in zip(operands[ref], flags, strict=True):
+                if local:
+                    bound.add(token)
+    return bound

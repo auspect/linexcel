@@ -2827,6 +2827,15 @@ def _reference_feature(reference: str) -> str:
     return "references"
 
 
+def _index_local_tokens(tokens, node):
+    """Keep the other sources visible even if scope prevents calculation."""
+    try:
+        return local_tokens(tokens)
+    except Exception as exc:
+        node["diagnostics"].append(f"Local names could not be resolved: {exc}")
+        return set()
+
+
 def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
     """Extract each formula's sources, in reading order, within ``budget``.
 
@@ -3067,7 +3076,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                             )
                     try:
                         tokens = formula_tokens(node["formula"])
-                        local = local_tokens(tokens)
+                        local = _index_local_tokens(tokens, node)
                         if any(
                             t.type == "FUNC"
                             and t.subtype == "OPEN"
@@ -3119,7 +3128,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                 node["dynamicReferences"] = plan.evidence
                                 node["volatile"] = True
                                 rewritten = formula_tokens(plan.formula)
-                                local.update(local_tokens(rewritten))
+                                local.update(_index_local_tokens(rewritten, node))
                                 tokens += rewritten
                             except ValueError as exc:
                                 node["diagnostics"].append(str(exc))

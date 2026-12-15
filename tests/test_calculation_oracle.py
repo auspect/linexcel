@@ -105,6 +105,41 @@ CASES = {
     "shadow": SHADOW,
 }
 
+# Some reference operators cannot be recalculated by serve. The graph must
+# still expose the inputs it can resolve, even after a scope parsing error.
+OPERATORS = (
+    Case(
+        "B1",
+        "=_xlfn.LET(_xlpm.first,INDEX(A1:A5,2),_xlpm.last,INDEX(A1:A5,4),"
+        "SUM(_xlpm.first:_xlpm.last))",
+        9,
+        (*RANGE, "S!A4", "S!A5", "_xlpm.first:_xlpm.last"),
+        refusal="_xlpm.first:_xlpm.last",
+    ),
+    Case(
+        "B2",
+        "=_xlfn.LET(_xlpm.s,A1:A3,SUM(_xlpm.s A2:A5))",
+        5,
+        (*RANGE, "S!A4", "S!A5", "_xlpm.s"),
+        refusal="Local names",
+    ),
+    Case(
+        "B3",
+        "=_xlfn.LET(_xlpm.s,A1:A3,SUM((_xlpm.s,A4:A5)))",
+        15,
+        (*RANGE, "S!A4", "S!A5"),
+    ),
+    Case("B4", "=LET(x,A2,SUM(x#))", "#REF!", ("S!A2",), refusal="x#"),
+    Case("B5", "=LET(x,A2,@x)", 2, ("S!A2", "@x"), refusal="@x"),
+    Case(
+        "B6",
+        "=LET(Rate,A2,SUM(Rate:A4))+Rate+A5",
+        15,
+        ("S!A1", "S!A2", "S!A5", "Rate:A4"),
+        refusal="Local names",
+    ),
+)
+
 
 def _write(path, book, cases):
     """Set deliberate saved facts without asking an evaluator for any answer."""
@@ -163,6 +198,12 @@ def books(tmp_path_factory):
     shadow.active["A1"], shadow.active["A2"] = 5, 2
     shadow.defined_names.add(DefinedName("Rate", attr_text="S!$A$1"))
     _write(root / "shadow.xlsx", shadow, SHADOW)
+    operators = Workbook()
+    operators.active.title = "S"
+    operators.defined_names.add(DefinedName("Rate", attr_text="S!$A$1"))
+    for i in range(1, 6):
+        operators.active[f"A{i}"] = i
+    _write(root / "operators.xlsx", operators, OPERATORS)
     return root
 
 
@@ -391,6 +432,22 @@ def test_serve_array_child(project):
     graph = neighborhood(*project("book"), "S!E3")
     assert _sources(graph, "S!E3") == {"S!E2"}
     assert _node(graph, "S!E3")["sourceValueProvenance"]["role"] == "formula_cache"
+
+
+@pytest.mark.parametrize("case", OPERATORS, ids=lambda c: c.cell)
+def test_serve_local_reference_operators(project, case):
+    app, pid = project("operators")
+    graph = neighborhood(app, pid, case.address, depth=4)
+    assert _sources(graph, case.address) == set(case.sources)
+    reverse = neighborhood(app, pid, "S!A2", depth=3)
+    assert "S!A2" in _sources(reverse, case.address)
+    result = evaluate(app, pid, case.address)
+    if case.refusal:
+        assert result["status"] == "unsupported"
+        assert any(case.refusal in message for message in result["diagnostics"])
+    else:
+        assert result["status"] == "completed"
+        assert result["value"] == case.value
 
 
 def test_analyze_array_child(report):
