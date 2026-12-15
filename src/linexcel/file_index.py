@@ -7,7 +7,7 @@ limits; only a finished index is published, in one move.
 
 Under the data directory, beside the workspaces of ``serve``::
 
-    cli/indexes/<key>/index-v5.sqlite   one index for each snapshot
+    cli/indexes/<key>/                  one index for each snapshot
     cli/paths/<key>.json                the snapshot last read for each path
     cli/builds/<key>.lock, <key>.*/     the build running for a path
 
