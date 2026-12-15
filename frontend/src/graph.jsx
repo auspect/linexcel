@@ -398,23 +398,17 @@ export function mount(element, options) {
   function Graph() {
     const hudRef = useRef(null);
     const [model, setModel] = useState(current);
-    const [minimapSize, setMinimapSize] = useState(() =>
-      window.matchMedia("(max-width: 650px)").matches
-        ? { width: 100, height: 74 }
-        : { width: 200, height: 150 },
+    const [isMobile, setIsMobile] = useState(
+      () => window.matchMedia("(max-width: 650px)").matches,
     );
     update = setModel;
     const en = model.language === "en";
+    const showMinimap = !isMobile && model.nodes.length >= 15;
     useEffect(() => {
       const mobile = window.matchMedia("(max-width: 650px)");
-      const updateSize = () =>
-        setMinimapSize(
-          mobile.matches
-            ? { width: 100, height: 74 }
-            : { width: 200, height: 150 },
-        );
-      mobile.addEventListener("change", updateSize);
-      return () => mobile.removeEventListener("change", updateSize);
+      const updateMobile = () => setIsMobile(mobile.matches);
+      mobile.addEventListener("change", updateMobile);
+      return () => mobile.removeEventListener("change", updateMobile);
     }, []);
     useEffect(() => {
       let previousSize=`${element.clientWidth}:${element.clientHeight}`;
@@ -479,6 +473,7 @@ export function mount(element, options) {
         onMove={(_, viewport) => options.onMove?.(viewport)}
         onMoveStart={(event) => {if(event)current.fit=false;}}
         nodesConnectable={false}
+        edgesFocusable={false}
         // React Flow 13 follows the system colour mode unless told otherwise;
         // the page is designed for a light theme only.
         forceColorMode="light"
@@ -512,24 +507,28 @@ export function mount(element, options) {
               }
         }
       >
-        <MiniMap
-          style={{ width: minimapSize.width, height: minimapSize.height }}
-          pannable
-          zoomable
-          nodeColor={(node) =>
-            node.data.tone === "focus"
-              ? "#145b4b"
-              : node.type === "sheet"
-                ? "#c6dff5"
-                : "#cde9df"
-          }
-          ariaLabel={en ? "Graph overview" : "Carte du graphe"}
-        />
+        {showMinimap && (
+          <MiniMap
+            style={{ width: 200, height: 150 }}
+            pannable
+            zoomable
+            nodeColor={(node) =>
+              node.data.tone === "focus"
+                ? "#145b4b"
+                : node.type === "sheet"
+                  ? "#c6dff5"
+                  : "#cde9df"
+            }
+            ariaLabel={en ? "Graph overview" : "Carte du graphe"}
+          />
+        )}
         <Controls orientation={model.portrait?'horizontal':'vertical'} showInteractive={false} fitViewOptions={api.fitOptions()} />
         <Background gap={22} size={1} color="#ccd9d4" />
-        <Panel ref={hudRef} position="top-left" className="graph-hud">
-          <Dock elements={options.toolbar} />
-        </Panel>
+        {options.toolbar?.length ? (
+          <Panel ref={hudRef} position="top-left" className="graph-hud">
+            <Dock elements={options.toolbar} />
+          </Panel>
+        ) : null}
         <Panel position="top-left" className="graph-breadcrumb-panel">
           <Dock elements={options.breadcrumbs} />
         </Panel>
@@ -620,15 +619,14 @@ export function mount(element, options) {
       flushSync(() => update(current));
     },
     fitOptions: () => {
-      const hud =
-        element.querySelector(".graph-hud")?.getBoundingClientRect().height ||
-        50;
+      const hudEl = element.querySelector(".graph-hud");
+      const hud = hudEl ? hudEl.getBoundingClientRect().height + 26 : 12;
       const breadcrumbs = element.querySelector("#graph-breadcrumbs");
       const panel=element.querySelector('.graph-breadcrumb-panel');
       const trail=breadcrumbs&&!breadcrumbs.hidden&&panel
         ? panel.getBoundingClientRect().bottom-element.getBoundingClientRect().top+12 : 0;
       const overlays=['.graph-status-panel','.react-flow__minimap','.react-flow__controls'].map(s=>element.querySelector(s)?.getBoundingClientRect().height||0);
-      const top=options.compact?12:Math.max(hud+26,trail),bottom=Math.min(Math.max(...overlays)+16,element.clientHeight*.34);
+      const top=options.compact?12:Math.max(hud,trail),bottom=Math.min(Math.max(...overlays)+16,element.clientHeight*.34);
       return {
         padding: {
           top: `${top}px`,

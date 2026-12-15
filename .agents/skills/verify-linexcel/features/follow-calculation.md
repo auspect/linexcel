@@ -66,9 +66,9 @@ with these steps in order.
   `expect-text #node-detail :: =ROUND(C8-C6*RebateRate-C8*Assumptions!`,
   `text detail :: #node-detail`, `shot node-detail`.
 - **Mobile.** Repeat the graph session with `--name calc-graph-mobile
-  --viewport mobile`. The reader is stacked under the graph, and its value
-  chips are shortened with an ellipsis on screen; the same assertions on
-  `#graph-preview` hold because they read the full text.
+  --viewport mobile`. The reader is stacked under the graph with its formula,
+  full wrapped cache/engine values and verdict visible without ellipsis
+  clipping; the same assertions on `#graph-preview` hold.
 
 ## Gotchas
 
