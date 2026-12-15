@@ -798,6 +798,14 @@ class WorkbookIndex(Mapping):
         ).fetchone()
         return row[0] if row else None
 
+    def note(self, key: str) -> str | None:
+        """What ``set_note`` wrote beside the index, for whoever keeps it."""
+        return self._metadata_value(key)
+
+    def set_note(self, key: str, value: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO metadata VALUES (?,?)", (key, value))
+        self.db.commit()
+
     def _grid_cell(self, key):
         """``(sheet, row, col, raw)`` when ``key`` is a grid cell's id."""
         located = self.grid.locate(key)

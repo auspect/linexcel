@@ -34,6 +34,7 @@ from linexcel.ask import AskLimits
 from linexcel.catalog import CatalogLimits
 from linexcel.lazy_store import INDEX_FILENAME, LEGACY_INDEX_FILENAMES
 from linexcel.web_limits import (
+    DEFAULT_WORKERS,
     LIMIT_KINDS,
     MAX_TASK_SECONDS,
     STORAGE_REFUSED,
@@ -111,7 +112,7 @@ def inside(base: Path, name: str) -> Path:
 class WebConfig:
     data_dir: Path
     mount_path: str = ""
-    max_workers: int = 2
+    max_workers: int = DEFAULT_WORKERS
     total_memory_mb: int = 2048
     max_upload_mb: int = 256
     max_storage_mb: int = 2048
