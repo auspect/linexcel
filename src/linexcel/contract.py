@@ -22,6 +22,10 @@ VERSION = 1
 
 DEFAULT_ITEMS, MAX_ITEMS = 25, 200
 DEFAULT_BYTES, MAX_BYTES = 16 * 1024, 1024 * 1024
+#: Time to build an index, unless more is asked. The shell of a coding agent
+#: kills a command after 60 to 120 seconds, and a build killed leaves nothing;
+#: one that stops by itself before that keeps what it read.
+DEFAULT_SECONDS = 50
 
 
 class Exit(IntEnum):

@@ -127,7 +127,7 @@ limit names the option that sets it, with the value in force.
 ### The index
 
 The first question about a workbook builds an index on disk, in the isolated
-worker and within the limits of `linexcel serve`; the next ones read it. The
+worker of `linexcel serve`; the next ones read it. The
 file is hashed each time, so a question never gets the answer of an earlier
 version. A new index replaces the previous one only once it is complete: after
 a failed build, the error gives the previous `snapshot`, which
@@ -137,15 +137,21 @@ a failed build, the error gives the previous `snapshot`, which
 |---|---|---|
 | `--data-dir DIR` | `~/.linexcel` | Where the indexes are kept, in `cli/`. |
 | `--refs-dir DIR` | none | Folder of the workbooks and add-ins this one refers to. It is part of what is indexed: give it to every command. |
-| `--seconds N` | 3,600 | Time allowed to build an index. |
+| `--seconds N` | 50 | Time allowed to build an index, at most 3,600. |
 | `--memory-mb N` | A quarter of the memory in steps of 512 MiB, at least 1,024 | Memory allowed to build an index. |
 | `--storage-mb N` | As for `serve` | Most the data directory may hold. |
 
 An index is deleted when its workbook changes or is deleted, at the next build.
-`linexcel index book.xlsx --rebuild` builds it again. When time runs out before
-all sheets are read, `index` exits with status 3 and keeps what it read;
-`sheets` then marks the others `not_imported`, and `cell` refuses to answer for
-them.
+`linexcel index book.xlsx --rebuild` builds it again.
+
+The default time is short because the shell of a coding agent often kills a
+command after one or two minutes, and a build that is killed leaves nothing.
+When time runs out, `index` exits with status 3 and keeps what it read.
+`sheets` then marks the sheets it did not reach `not_imported`, and `cell`
+refuses to answer for them. The error estimates the time the whole workbook
+needs, and its `retry` asks for more. A build does not resume where the last one
+stopped: run that command in the background, or with a longer timeout. Until it
+ends, the other commands answer from what was read.
 
 ## Trace only the outputs you need
 

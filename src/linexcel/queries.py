@@ -144,12 +144,7 @@ def _index(request: Request) -> Reply:
     with files.open() as index:
         meta = index.store.meta
         if index.stopped:
-            raise files.limit(
-                index.stopped,
-                replace(Limits.of(request), **_stop_value(index)),
-                "import",
-                index.snapshot,
-            )
+            raise files.incomplete(index)
         item = {
             "kind": "index",
             "id": index.snapshot,
@@ -222,12 +217,7 @@ def _cell(request: Request) -> Reply:
         sheets = [details[number] for number in sorted(wanted)]
         for sheet in sheets:
             if sheet["status"] == "not_imported" and index.stopped:
-                raise files.limit(
-                    index.stopped,
-                    replace(Limits.of(request), **_stop_value(index)),
-                    "import",
-                    index.snapshot,
-                )
+                raise files.incomplete(index)
         query = [
             (number, sorted((r.r1, r.c1, r.r2, r.c2) for r in rects))
             for number, rects in sorted(wanted.items())
@@ -455,11 +445,6 @@ def _with_notes(item: dict[str, Any], notes: list[str]) -> dict[str, Any]:
         if len(notes) > MAX_NOTES:
             item["notes"].append(f"{len(notes) - MAX_NOTES} more")
     return item
-
-
-def _stop_value(index: Index) -> dict[str, Any]:
-    name = "seconds" if index.stopped == "--seconds" else "storage_mb"
-    return {name: index.stopped_at}
 
 
 def _draft(

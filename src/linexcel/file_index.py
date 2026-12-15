@@ -31,11 +31,12 @@ from typing import Any
 
 from linexcel._files import delete_released, long_path, once_released, try_lock
 from linexcel._process_budget import supervise, wall_clock
-from linexcel.contract import Code, QueryError, Request
+from linexcel.contract import DEFAULT_SECONDS, Code, QueryError, Request
 from linexcel.lazy_store import INDEX_FILENAME, SCHEMA_VERSION, WorkbookIndex
 from linexcel.macros import valid_excel_header
 from linexcel.web_limits import (
     DEFAULT_WORKERS,
+    MAX_TASK_SECONDS,
     MiB,
     TaskDefaults,
     directory_bytes,
@@ -65,11 +66,11 @@ class Limits:
 
     @classmethod
     def of(cls, request: Request) -> Limits:
-        """The request's limits, and the defaults of ``linexcel serve``."""
+        """The request's limits, else those of ``linexcel serve`` but the time."""
         machine = launcher_limits(data_dir(request), None, request.storage_mb)
         task = TaskDefaults.for_server(machine.memory_mb, DEFAULT_WORKERS)
         return cls(
-            task.seconds_for("import") if request.seconds is None else request.seconds,
+            DEFAULT_SECONDS if request.seconds is None else request.seconds,
             task.memory_mb if request.memory_mb is None else request.memory_mb,
             machine.storage_mb,
             machine.storage_used_bytes,
@@ -502,6 +503,28 @@ class FileIndexes:
             message += "\n" + diagnostic[-1_000:]
         return self._error(Code.INTERNAL, message, "import")
 
+    def incomplete(self, index: Index) -> QueryError:
+        """Why this index misses what the request needs, and how to get it."""
+        assert index.stopped is not None and index.stopped_at is not None
+        limits = Limits.of(self.request)
+        if index.stopped == "--seconds":
+            limits = replace(limits, seconds=index.stopped_at)
+        else:
+            limits = replace(limits, storage_mb=int(index.stopped_at))
+        error = self.limit(index.stopped, limits, "import", index.snapshot)
+        if error.retry and index.stopped == "--seconds":
+            estimate = index.store.meta.get("importEstimate")
+            error.message += (
+                " What was read is kept, but a build starts from the beginning: "
+                + (
+                    f"allow it about {estimate['seconds']} s"
+                    if estimate
+                    else f"it can take up to {MAX_TASK_SECONDS} s"
+                )
+                + ", with a tool that waits as long or in the background."
+            )
+        return error
+
     def limit(
         self, option: str, limits: Limits, phase: str, snapshot: str | None = None
     ) -> QueryError:
@@ -511,7 +534,11 @@ class FileIndexes:
         more = Limits.of(defaults)
         if option == "--seconds":
             value, unit, message = limits.seconds, "s", "The time allowed ran out"
-            ask = replace(request, seconds=None) if value < more.seconds else None
+            ask = (
+                replace(request, seconds=MAX_TASK_SECONDS)
+                if value < MAX_TASK_SECONDS
+                else None
+            )
             most = "This is the longest allowed."
         elif option == "--memory-mb":
             value, unit = limits.memory_mb, "MiB"

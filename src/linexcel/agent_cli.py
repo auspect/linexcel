@@ -15,6 +15,7 @@ from typing import Any, NoReturn
 from linexcel.contract import (
     DEFAULT_BYTES,
     DEFAULT_ITEMS,
+    DEFAULT_SECONDS,
     MAX_BYTES,
     MAX_ITEMS,
     Code,
@@ -105,8 +106,9 @@ def add_commands(commands: Any) -> None:
         parser.add_argument(
             "--seconds",
             type=float,
-            help="Time allowed to build an index (default and maximum: "
-            f"{MAX_TASK_SECONDS}).",
+            help=f"Time allowed to build an index (default {DEFAULT_SECONDS}, "
+            f"at most {MAX_TASK_SECONDS}). A build that runs out of it keeps the "
+            "sheets it has read.",
         )
         parser.add_argument(
             "--memory-mb",

@@ -251,6 +251,16 @@ def test_a_time_limit_is_named_and_its_retry_works(agent, command):
     assert agent.retry(error)["ok"]
 
 
+def test_a_first_question_ends_before_the_shell_of_an_agent_gives_up(agent):
+    # Such a tool stops a command after 60 to 120 seconds, and the build with it.
+    limits = agent.run("inspect", "book.xlsx")["items"][0]["limits"]
+    assert limits["seconds"] < 60
+    error = agent.error("index", "book.xlsx", "--seconds", 4.9, code=3)
+    asked = error["retry"][error["retry"].index("--seconds") + 1]
+    assert float(asked) > limits["seconds"]
+    assert agent.retry(error)["items"][0]["formulas"] == ROWS + 4
+
+
 def test_sheets_the_time_limit_left_out_are_unknown_never_empty(agent):
     # Five seconds are kept to publish an import, so none are left to read in.
     few = ("--seconds", 4.9)
