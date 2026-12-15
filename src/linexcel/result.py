@@ -19,7 +19,7 @@ import json
 import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, TextIO, cast
 
 from linexcel.analyzer import analyze_workbook
 from linexcel.execution import ExecutionPolicy
@@ -32,6 +32,32 @@ if TYPE_CHECKING:  # aidoc stays lazily imported at runtime
 Source = str | Path | bytes | bytearray | BinaryIO
 # Covariant containers: callers commonly hold a list[Path] / dict[str, list[Path]].
 Screenshots = Sequence[str | Path] | Mapping[str, Sequence[str | Path]]
+
+
+def _write_json(out: TextIO, value: Any, indent: int | None, level: int = 0) -> None:
+    """Write ``json.dumps(value)`` as it would read, element by element.
+
+    The graph, its lists and its metadata are opened here, and each element
+    below them is encoded on its own. ``json.dump`` would stream too, but from
+    Python 3.13 only ``json.dumps`` encodes indented text in C: ``json.dump``
+    took four times as long on a graph of 30,000 nodes.
+    """
+    keyed = isinstance(value, dict) and all(isinstance(key, str) for key in value)
+    if level >= 2 or not value or not (keyed or isinstance(value, list)):
+        text = json.dumps(value, ensure_ascii=False, indent=indent, default=str)
+        # JSON escapes a newline inside a string: each one in the text indents.
+        out.write(text.replace("\n", "\n" + " " * (indent * level)) if indent else text)
+        return
+    inner = "" if indent is None else "\n" + " " * (indent * (level + 1))
+    items = value.items() if keyed else enumerate(value)
+    out.write("{" if keyed else "[")
+    for index, (key, item) in enumerate(items):
+        out.write(("," if indent is not None else ", ") if index else "")
+        out.write(inner)
+        if keyed:
+            out.write(json.dumps(key, ensure_ascii=False) + ": ")
+        _write_json(out, item, indent, level + 1)
+    out.write(inner[: len(inner) - (indent or 0)] + ("}" if keyed else "]"))
 
 
 def _first_shot(shots: str | Path | Sequence[str | Path]) -> str | Path | None:
@@ -314,9 +340,25 @@ class LineageResult:
     def to_json(self, *, indent: int | None = None) -> str:
         return json.dumps(self.graph, ensure_ascii=False, indent=indent, default=str)
 
-    def save_json(self, path: str | Path) -> Path:
+    def write_json(self, out: TextIO, *, indent: int | None = None) -> None:
+        """Write the text of :meth:`to_json` to ``out``, one node at a time.
+
+        The graph of a large workbook is then held once, as objects, and not a
+        second time as text several times larger.
+        """
+        _write_json(out, self.graph, indent)
+
+    def save_json(self, path: str | Path, *, indent: int | None = 1) -> Path:
+        """Write the graph to ``path``, which is left untouched on failure."""
         path = Path(path)
-        path.write_text(self.to_json(indent=1), encoding="utf-8")
+        partial = path.with_name(f"{path.name}.partial")
+        try:
+            with partial.open("w", encoding="utf-8") as out:
+                self.write_json(out, indent=indent)
+            partial.replace(path)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
         return path
 
     def save_screenshots(
