@@ -5,6 +5,9 @@ import json
 
 import pytest
 from openpyxl import Workbook
+from test_agent_cli import make_heavy
+
+from linexcel.queries import OPERATIONS
 
 mcp = pytest.importorskip("mcp")
 pytestmark = pytest.mark.anyio
@@ -52,6 +55,9 @@ async def call(client, name, arguments):
 async def test_tools_describe_the_arguments_of_each_question(client):
     tools = {t.name: t for t in (await client.list_tools()).tools}
     assert {"inspect", "index", "sheets", "cell"} <= tools.keys()
+    assert tools.keys() == OPERATIONS.keys()
+    for name, operation in OPERATIONS.items():
+        assert set(tools[name].input_schema["properties"]) == set(operation.inputs)
     for name in ("inspect", "index", "sheets", "cell"):
         schema = tools[name].input_schema
         assert schema["type"] == "object" and schema["additionalProperties"] is False
@@ -142,9 +148,23 @@ async def test_retries_are_accepted_tool_calls(client, book, tmp_path):
 async def test_missing_workbook_and_invalid_arguments_are_tool_errors(client, book):
     error = await call(client, "cell", {**book, "refs": "Data!A1"})
     assert error["error"]["code"] == "usage"
+    extra = await call(client, "sheets", {**book, "rebuild": True})
+    assert extra["error"]["code"] == "usage"
     missing = await call(client, "sheets", {**book, "workbook": "missing.xlsx"})
     assert missing["error"]["code"] == "unreadable"
     assert missing["error"]["retry"] is None
+
+
+@pytest.mark.slow
+async def test_import_hits_the_worker_memory_cap_and_can_be_retried(
+    client, book, tmp_path
+):
+    make_heavy(tmp_path / "prix été.xlsx")
+    args = {**book, "memory_mb": 128}
+    error = (await call(client, "index", args))["error"]
+    assert (error["limit"], error["value"]) == ("--memory-mb", 128)
+    assert error["retry"] != {"name": "index", "arguments": args}
+    assert (await call(client, **error["retry"]))["ok"]
 
 
 @pytest.mark.slow

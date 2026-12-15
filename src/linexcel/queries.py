@@ -78,9 +78,24 @@ class Operation:
     #: Runs the calculation engine: the others read saved facts only.
     calculates: bool = False
 
+    @property
+    def inputs(self) -> tuple[str, ...]:
+        return (
+            "workbook",
+            *self.parameters,
+            "fields",
+            "max_bytes",
+            "refs_dir",
+            "data_dir",
+            "seconds",
+            "memory_mb",
+            "storage_mb",
+        )
+
 
 def answer(request: Request) -> Reply:
     """Answer one question within its limits."""
+    request.check_cancelled()
     request = _checked(request)
     try:
         return OPERATIONS[request.op].run(request)

@@ -23,7 +23,6 @@ import secrets
 import shlex
 import sqlite3
 import tempfile
-import threading
 import time
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
@@ -198,12 +197,13 @@ def _key(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
 
-def _hashed(path: Path, copy_to: Path | None = None) -> tuple[str, int]:
+def _hashed(request: Request, path: Path, copy_to: Path | None) -> tuple[str, int]:
     """SHA-256 and size of a file, copied on the way when asked."""
     digest, size = hashlib.sha256(), 0
     with path.open("rb") as source:
         with copy_to.open("xb") if copy_to else open(os.devnull, "wb") as target:
             while chunk := source.read(MiB):
+                request.check_cancelled()
                 digest.update(chunk)
                 target.write(chunk)
                 size += len(chunk)
@@ -313,11 +313,13 @@ class FileIndexes:
                     raise self._error(
                         Code.UNREADABLE, f"{path} is not an Excel workbook.", "source"
                     )
-            digest, size = _hashed(path, copy_to and copy_to / "workbook.xlsx")
+            digest, size = _hashed(
+                self.request, path, copy_to and copy_to / "workbook.xlsx"
+            )
             hashes = []
             for current in references:
                 target = copy_to and copy_to / "references" / current.name
-                hashes.append((current.name, _hashed(current, target)[0]))
+                hashes.append((current.name, _hashed(self.request, current, target)[0]))
         except OSError as exc:
             raise self._unreadable(current, exc) from None
         return Source(path, digest, size, tuple(hashes))
@@ -405,7 +407,8 @@ class FileIndexes:
                 if time.monotonic() >= deadline:
                     stop = Stop("--seconds", limits.seconds)
                     raise self.limit(stop, "waiting for another build")
-                time.sleep(0.05)
+                self.request.cancelled.wait(0.05)
+                self.request.check_cancelled()
             yield waited
 
     def _import(
@@ -437,8 +440,9 @@ class FileIndexes:
             seconds=limits.seconds,
             memory_mb=limits.memory_mb,
             over_storage=lambda: directory_bytes(self.data_dir) > quota,
-            cancelled=threading.Event(),
+            cancelled=self.request.cancelled,
         )
+        self.request.check_cancelled()
         failure = run.failure(task)
         if failure is None:
             result = task / "result.json"
@@ -478,8 +482,9 @@ class FileIndexes:
                 seconds=self.deadline - time.monotonic(),
                 memory_mb=memory_mb,
                 over_storage=lambda: False,
-                cancelled=threading.Event(),
+                cancelled=self.request.cancelled,
             )
+            self.request.check_cancelled()
             result, failure = None, run.failure(task)
             if failure is None:
                 result, failure = _read_result(run, task / "result.json")

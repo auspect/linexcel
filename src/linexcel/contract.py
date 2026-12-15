@@ -17,8 +17,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import threading
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import IntEnum, StrEnum
 from typing import Any
 
@@ -100,6 +101,14 @@ class Request:
     seconds: float | None = None
     memory_mb: int | None = None
     storage_mb: int | None = None
+    #: A caller can stop its own work, including the isolated import.
+    cancelled: threading.Event = field(
+        default_factory=threading.Event, compare=False, repr=False, kw_only=True
+    )
+
+    def check_cancelled(self) -> None:
+        if self.cancelled.is_set():
+            raise QueryError(self.op, Code.CANCELLED, "Request cancelled.", "command")
 
     def argv(self) -> tuple[str, ...]:
         """The command line that asks this, leaving defaults out."""
@@ -347,6 +356,7 @@ class Draft:
         if row is None:
             self._require(len(encode(self._reply(kept, page).to_dict())))
         while row is not None and len(kept) < request.limit:
+            request.check_cancelled()
             key, item = row
             row = next(rows, None)
             following = Page(True, self.cursors.issue(key)) if row else Page()

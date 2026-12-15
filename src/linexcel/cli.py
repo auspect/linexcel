@@ -46,6 +46,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     agent_cli.add_commands(sub)
+    sub.add_parser("mcp", help="Serve workbook questions over MCP on stdio.")
 
     library = sub.add_parser(
         "library", help="Search the deterministic workbook library."
@@ -700,6 +701,13 @@ def main(argv: list[str] | None = None) -> int:
         return agent_cli.main(argv)
     args = _build_parser().parse_args(argv)
     try:
+        if args.command == "mcp":
+            import asyncio
+
+            from linexcel.mcp_server import serve
+
+            asyncio.run(serve())
+            return 0
         if args.command == "library":
             from linexcel.library_cli import run
 
