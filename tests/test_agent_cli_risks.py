@@ -171,6 +171,15 @@ def test_an_input_only_an_unused_name_points_to_is_unread(agent):
     assert list(risks(agent, "unread")) == ["S!A1", "S!A3"]
 
 
+def test_a_reference_that_is_not_resolved_leaves_unread_inputs_open(agent):
+    cells = {"A1": "A", "A2": 2, "B1": '=INDIRECT(TEXT(NOW(),"0")&A1)'}
+    save_book(agent.folder / "book.xlsx", {"S": cells})
+    reply = agent.run("risks", "book.xlsx", "--kind", "unread")
+    assert ids(reply) == ["S!A2"]
+    assert reply["coverage"]["complete"] is False
+    assert "S!B1" in reply["coverage"]["reasons"][0]
+
+
 def test_inconsistent_cells_differ_from_the_copied_formula_around_them(reader):
     found = risks(reader, "inconsistent")
     assert {cell: item["expected"] for cell, item in found.items()} == {
@@ -275,7 +284,7 @@ def test_stale_results_are_calculated_only_when_asked(agent):
     assert reply["items"][0]["calculated"]["status"] == "completed"
     # What could not be calculated is said, never passed over.
     (reason,) = reply["coverage"]["reasons"]
-    assert "1 saved results" in reason and "'Été'!A3" in reason
+    assert "1 saved result " in reason and "'Été'!A3" in reason
     assert reply["coverage"]["complete"] is False
     by_default = agent.run("risks", "book.xlsx", "--limit", 200)
     assert "stale" not in by_default["coverage"]["scope"]
@@ -371,7 +380,11 @@ def test_a_search_out_of_time_says_so_and_goes_on_from_its_cursor(agent):
     pages = agent.drain(*argv)
     assert ids(*pages) == ["S!B3900"]
     assert pages[0]["items"] == [] and len(pages) > 2
-    assert "time" in pages[0]["warnings"][0] and pages[-1]["warnings"] == []
+    for page in pages:
+        # Never complete while the search has not seen the end.
+        stopped = any("time allowed" in r for r in page["coverage"]["reasons"])
+        assert page["coverage"]["complete"] is not stopped
+        assert stopped or not page["page"]["more"]
 
 
 def test_a_finding_over_the_byte_limit_gives_the_command_that_reads_it(reader):

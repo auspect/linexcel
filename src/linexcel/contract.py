@@ -487,7 +487,10 @@ class Draft:
             kept.append(item)
             used, page = size, following
         if row is not None and row[1] is None:
-            paused = replace(self, warnings=(*self.warnings, PAUSED))
+            # More than another page: nothing says yet what there is past it.
+            reasons = (*self.coverage.reasons, PAUSED)
+            coverage = Coverage(False, self.coverage.scope, reasons)
+            paused = replace(self, coverage=coverage)
             reply = paused._reply(kept, Page(True, self.cursors.issue(row[0])))
             size = len(encode(reply.to_dict()))
             if not kept:

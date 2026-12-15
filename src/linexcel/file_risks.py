@@ -276,20 +276,17 @@ class _Sheet:
 
     def _saved_errors(self, top: int, bottom: int) -> Iterator[_Found]:
         """Formulas whose saved result is an error, one for each error."""
-        for row, column, node_id, pattern in self.store.saved_as(
+        for row, column, node_id, pattern, error in self.store.saved_as(
             self.sheet, top, bottom, EXCEL_ERRORS
         ):
-            node = self.store[node_id]
-            item = _item(self.store, node, "error", {})
-            saved = item["saved"]
-            if saved.get("type") != "error":
+            if (pattern, error) in self.errors:
+                continue
+            item = _item(self.store, self.store[node_id], "error", {})
+            if item["saved"].get("type") != "error":
                 continue  # A text spelt like an error.
             if pattern:
-                key = (pattern, saved["value"])
-                if key in self.errors:
-                    continue
-                self.errors.add(key)
-                cells, first, last = self.store.group_errors(pattern, saved["value"])
+                self.errors.add((pattern, error))
+                cells, first, last = self.store.group_errors(pattern, error)
                 if first != node_id:
                     continue
                 _with_group(item, (cells, last))

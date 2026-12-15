@@ -397,8 +397,9 @@ def _risks(request: Request) -> Reply:
             if count := compared["unchecked"]["cells"]:
                 first, why = (compared["unchecked"][k] for k in ("first", "why"))
                 reason = (
-                    f"{count} saved results could not be checked by a calculation, "
-                    f"the first in {first}: {short(_relabelled(index, why))}"
+                    f"{count} saved result{'s' if count > 1 else ''} could not be "
+                    f"checked by a calculation, the first in {first}: "
+                    + short(_relabelled(index, why))
                 )
                 reasons = (*draft.coverage.reasons, reason)
                 coverage = Coverage(False, draft.coverage.scope, reasons)

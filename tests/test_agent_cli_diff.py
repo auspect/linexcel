@@ -5,6 +5,7 @@ none comes from linexcel.
 """
 
 import json
+import random
 import time
 from array import array
 from dataclasses import replace
@@ -23,7 +24,7 @@ from test_agent_cli_risks import save_book
 
 from linexcel import file_index
 from linexcel.contract import QueryError, Request
-from linexcel.file_diff import Cut, align
+from linexcel.file_diff import Alignment, Cut, align
 from linexcel.file_index import FileIndexes
 
 
@@ -343,7 +344,9 @@ def test_a_search_out_of_time_says_so_and_goes_on_from_its_cursor(agent):
     argv = ("diff", "old.xlsx", "new.xlsx", "--seconds", 0.001)
     pages = agent.drain(*argv)
     assert ids(*pages) == ["S!A2", "S!A2900"]
-    assert len(pages) > 2 and "time" in pages[0]["warnings"][0]
+    assert len(pages) > 2 and pages[-1]["coverage"]["complete"]
+    assert pages[0]["coverage"]["complete"] is False
+    assert "time allowed" in pages[0]["coverage"]["reasons"][0]
 
 
 def test_a_cursor_is_refused_once_either_workbook_changes(agent):
@@ -452,3 +455,40 @@ def killed(*_, seconds, **__):
     assert seconds == 1
     failure = {"kind": "timeout", "message": "stopped"}
     return SimpleNamespace(failure=lambda _: failure)
+
+
+def test_any_edit_of_the_rows_is_described_in_full():
+    """The blocks found never overlap, and account for every row that moved."""
+    chance = random.Random(7)
+    for _ in range(4_000):
+        # Few letters make rows alike, many make them distinct; 0 is blank.
+        letters = chance.choice([2, 4, 30])
+        old = [chance.randrange(letters) for _ in range(chance.randrange(30))]
+        new = list(old)
+        for _ in range(chance.randrange(4)):
+            at, size = chance.randrange(len(new) + 1), chance.randrange(1, 5)
+            kind = chance.choice("idc")
+            if kind == "i":
+                new[at:at] = [chance.randrange(letters) for _ in range(size)]
+            elif kind == "d":
+                del new[at : at + size]
+            elif at < len(new):
+                new[at] = chance.randrange(letters)
+
+        def rows(sheet):
+            kept = [(row, mark) for row, mark in enumerate(sheet, 1) if mark]
+            return array("q", [r for r, _ in kept]), array("q", [m for _, m in kept])
+
+        found = align(*rows(old), *rows(new))
+        was, now = 1, 1
+        for cut in [*found.cuts, *([found.tail] if found.tail else [])]:
+            # As many rows on both sides since the last block, then this one.
+            assert cut.old >= was and cut.old - was == cut.new - now, (old, new, cut)
+            assert cut.rows
+            was, now = cut.old + max(0, -cut.rows), cut.new + max(0, cut.rows)
+        if found.tail:
+            # Nothing is left past the last block on either side.
+            assert not any(old[was - 1 :]) and not any(new[now - 1 :])
+        for row in range(1, len(old) + 1):
+            moved = Alignment(found.cuts).moved(row)
+            assert moved is None or 1 <= moved

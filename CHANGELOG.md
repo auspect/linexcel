@@ -66,7 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a workbook: typed values, formulas, defined names, rows and sheets, and saved
   results on request. Inserted or deleted rows are one change, and a formula is
   listed only when it is not what Excel would have made of the old one.
-  `--renamed OLD=NEW` pairs a sheet that changed its name. Also an MCP tool. See
+  `--renamed OLD=NEW` pairs a sheet that changed its name. Two versions of a
+  workbook of one million copied formulas, already indexed, are compared in 40
+  seconds with a peak of 62 MiB. Also an MCP tool. See
   [What changed between two versions](docs/guide/cli.md#what-changed-between-two-versions).
 - Install `linexcel[mcp]` to use `linexcel mcp` over standard input and output.
   Coding agents can ask the same seven bounded questions as the CLI, from

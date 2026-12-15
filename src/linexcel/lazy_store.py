@@ -1920,13 +1920,13 @@ class WorkbookIndex(Mapping):
         ).fetchone()
 
     def saved_as(self, sheet, top, bottom, texts):
-        """``(row, column, id, pattern)`` of results that read like a text.
+        """``(row, column, id, pattern, text)`` of results that read like a text.
 
         Formulas and array members, in order. A text can be spelt like an
         error: the node says which it is.
         """
         return self.db.execute(
-            "SELECT row,col,id,pattern_id FROM nodes WHERE sheet=? "
+            "SELECT row,col,id,pattern_id,search_value FROM nodes WHERE sheet=? "
             "AND row BETWEEN ? AND ? AND kind IN ('cell','array_result') "
             f"AND search_value IN ({','.join('?' * len(texts))}) ORDER BY row,col",
             (sheet, top, bottom, *texts),

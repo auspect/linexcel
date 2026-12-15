@@ -81,6 +81,8 @@ tool_timeout_sec = 120
 | `trace` | What one cell or range reads, nearest first, or what reads it with `direction` set to `dependents`. `depth` and `nodes` set how far it goes. |
 | `links` | The other workbooks the file refers to and the sheets that read each other. With `source`, the formulas that read that workbook or sheet. |
 | `calc` | One cell calculated now, beside its saved value. |
+| `risks` | What deserves a second look: typed constants, unread inputs, breaks in copied formulas, errors, links. `kind` is a list that keeps [some of them](cli.md#what-deserves-a-second-look), and `["stale"]` calculates the workbook. |
+| `diff` | [What changed](cli.md#what-changed-between-two-versions) from `workbook` to a newer version, `new_workbook`. `renamed` pairs sheets, each as `"Old=New"`. |
 | `index` | Builds the index now, rather than at the first question. |
 
 Each is the [command of the same name](cli.md#ask-one-question-at-a-time) and
@@ -108,8 +110,8 @@ workbook path because clients start in different directories.
 ```
 
 `inspect` never builds an index. The other tools build it when there is none.
-All of them leave the workbook untouched, and all but `calc` read saved
-values without calculating anything.
+All of them leave the workbook untouched. All but `calc`, and `risks` when
+`kind` names `stale`, read saved values without calculating anything.
 
 - A page defaults to 25 items and 16 KiB of compact UTF-8 JSON. Adjust
   `limit` and `max_bytes` up to 200 items and 1 MiB. The budget applies to

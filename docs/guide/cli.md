@@ -117,7 +117,8 @@ Those that `calc` would refuse, or that depend on more than 20,000 cells, are
 counted in `coverage`.
 
 A search that reaches `--seconds` returns what it found, perhaps nothing, with
-a warning and a cursor to go on from. So does `diff`.
+a cursor to go on from, and `coverage` says that it is not complete. So does
+`diff`.
 
 ### What changed between two versions
 
