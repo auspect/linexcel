@@ -1048,6 +1048,27 @@ pre {
 .graph-reader-tabs > button[role="tab"]:active:not(:disabled) {
   transform: none;
 }
+.inspector-coord {
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.formula-chip {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+}
+@media (hover: hover) and (pointer: fine) {
+  .formula-chip:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--accent-tint);
+    color: var(--accent-hover);
+  }
+}
 /* Value strip: key and value, the match as a state chip. */
 .inspector-values > span,
 .graph-reader-body .inspector-values span {
@@ -1119,6 +1140,7 @@ pre {
   .graph-breadcrumb-panel button,
   .graph-breadcrumb-panel #graph-breadcrumbs button,
   .graph-reader-tabs > button[role="tab"],
+  .formula-chip,
   .tabs > button[role="tab"],
   .workspace-active .tabs > button[role="tab"],
   .workspace > aside > details > summary,

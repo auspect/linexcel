@@ -1,0 +1,379 @@
+"""Behaviour tests for the unified cell inspector and hop-1 step ordering."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from graph_test_helpers import french_words, open_workspace_menu
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright.sync_playwright() as driver:
+        instance = driver.chromium.launch(
+            channel=os.environ.get("LINEXCEL_BROWSER_CHANNEL") or None
+        )
+        yield instance
+        instance.close()
+
+
+def _serve_asset(route) -> bool:
+    url = route.request.url
+    if url.endswith(("app-graph.js", "app-graph.css")):
+        route.fulfill(
+            body=(APP.parent / url.rsplit("/", 1)[-1]).read_text(encoding="utf-8"),
+            content_type="text/css"
+            if url.endswith(".css")
+            else "application/javascript",
+        )
+        return True
+    parsed = urlsplit(url)
+    if parsed.path in {"/mounted", "/mounted/"}:
+        route.fulfill(
+            body=APP.read_text(encoding="utf-8"),
+            content_type="text/html",
+        )
+        return True
+    return False
+
+
+def _inject_cached_value(xlsx_path: Path, sheet_xml: str, cell_ref: str, value: str):
+    """Write a saved Excel formula cache `<v>` into a worksheet XML part."""
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ET.register_namespace("", ns)
+    with zipfile.ZipFile(xlsx_path, "r") as zin:
+        entries = {name: zin.read(name) for name in zin.namelist()}
+    root = ET.fromstring(entries[sheet_xml])
+    cell = root.find(f".//{{{ns}}}c[@r='{cell_ref}']")
+    assert cell is not None, f"Cell {cell_ref} not found in {sheet_xml}"
+    val = cell.find(f"{{{ns}}}v")
+    if val is None:
+        val = ET.SubElement(cell, f"{{{ns}}}v")
+    val.text = value
+    entries[sheet_xml] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    with zipfile.ZipFile(xlsx_path, "w") as zout:
+        for name, data in entries.items():
+            zout.writestr(name, data)
+
+
+def _mount_indexed_workbook(page, xlsx_path: Path, index_path: Path, project_name: str):
+    from linexcel.lazy import evaluate_node
+    from linexcel.lazy_store import graph_neighborhood, graph_page
+
+    project = {"id": "p1", "name": project_name, "revision": 1}
+    tasks: list[dict] = []
+
+    def handle(route):
+        if _serve_asset(route):
+            return
+        url = urlsplit(route.request.url)
+        path = url.path.removeprefix("/mounted/api/")
+        query = parse_qs(url.query)
+        if path == "config":
+            body = {}
+        elif path == "projects":
+            body = {"projects": [project]}
+        elif path == "projects/p1":
+            body = {"project": project, "graph": graph_page(index_path), "tasks": tasks}
+        elif path == "projects/p1/nodes":
+            body = graph_page(
+                index_path,
+                query=query.get("q", [None])[0],
+                sheet=query.get("sheet", [None])[0],
+                offset=int(query.get("offset", ["0"])[0]),
+                limit=int(query.get("limit", ["200"])[0]),
+            )
+        elif path == "projects/p1/neighborhood":
+            body = graph_neighborhood(
+                index_path,
+                query["nodeId"][0],
+                depth=int(query.get("depth", ["1"])[0]),
+            )
+        elif path == "projects/p1/tasks":
+            payload = route.request.post_data_json
+            if payload["operation"] == "build_graph":
+                route.fulfill(
+                    status=409,
+                    json={"error": {"message": "Overview unavailable in fixture"}},
+                )
+                return
+            assert payload["operation"] == "evaluate"
+            node_id = payload["nodeId"]
+            result = evaluate_node(xlsx_path, node_id, index_path=index_path)
+            task = {
+                "id": f"eval-{len(tasks) + 1}",
+                "operation": "evaluate",
+                "nodeId": node_id,
+                "status": "succeeded",
+                "resultAvailable": True,
+                "result": result,
+            }
+            tasks.append(task)
+            body = {"task": task}
+        elif path.startswith("tasks/"):
+            task_id = path.split("/")[1]
+            body = {"task": next(t for t in tasks if t["id"] == task_id)}
+        else:
+            raise AssertionError(f"Unexpected request: {path}")
+        route.fulfill(json=body)
+
+    page.route("**/*", handle)
+
+
+def _assert_unclipped_value_strip(
+    root_locator, expected_cache: str, expected_engine: str, expected_verdict: str
+):
+    values = root_locator.locator(".inspector-values")
+    playwright.expect(values).to_be_visible()
+    playwright.expect(values).to_contain_text(expected_cache)
+    playwright.expect(values).to_contain_text(expected_engine)
+    playwright.expect(values).to_contain_text(expected_verdict)
+    spans = values.locator(":scope > span")
+    assert spans.count() >= 3
+    for i in range(spans.count()):
+        span = spans.nth(i)
+        playwright.expect(span).to_be_visible()
+        metrics = span.evaluate(
+            """el => {
+              const style = getComputedStyle(el);
+              return {
+                text: el.textContent,
+                overflowX: el.scrollWidth - el.clientWidth,
+                textOverflow: style.textOverflow,
+                whiteSpace: style.whiteSpace,
+              };
+            }"""
+        )
+        assert metrics["textOverflow"] != "ellipsis", metrics
+        assert metrics["overflowX"] <= 1, metrics
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_mobile_inspector_keeps_formula_values_verdict_and_chips_visible(
+    browser, tmp_path, language
+):
+    from openpyxl import Workbook
+
+    from linexcel.lazy_store import build_index
+
+    wb = Workbook()
+    ws_exec = wb.active
+    ws_exec.title = "Exec_Summary"
+    ws_exec["A9"] = "Ending Cash Balance"
+    ws_exec["B9"] = "=Cashflow!F7"
+
+    ws_cf = wb.create_sheet("Cashflow")
+    ws_cf["E7"] = "Net Closing Cash"
+    ws_cf["F7"] = 18574926.91
+
+    xlsx = tmp_path / "fy26_cash_mismatch.xlsx"
+    index = tmp_path / "index.sqlite"
+    wb.save(xlsx)
+    _inject_cached_value(xlsx, "xl/worksheets/sheet1.xml", "B9", "12345678")
+    build_index(xlsx, index)
+
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_indexed_workbook(page, xlsx, index, "FY26 Cash Review")
+
+    expected_verdict = (
+        "Differs from the cache" if language == "en" else "Différent du cache"
+    )
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_workspace_menu(page)
+        page.locator("[data-project='p1']").click()
+        page.locator("[data-node='Exec_Summary!B9']").click()
+
+        # 1. Nodes tab unified inspector at 390px.
+        detail = page.locator("#node-detail")
+        playwright.expect(detail.locator("h2")).to_contain_text("Ending Cash Balance")
+        playwright.expect(detail.locator("h2")).to_contain_text("Exec_Summary · B9")
+        detail_formula = detail.locator(".inspector-summary .formula")
+        playwright.expect(detail_formula).to_be_visible()
+        playwright.expect(detail_formula).to_have_text("=Cashflow!F7")
+        _assert_unclipped_value_strip(
+            detail, "12345678", "18574926.91", expected_verdict
+        )
+        detail_chip = detail.locator(
+            ".formula-chips button.formula-chip[data-related='Cashflow!F7']"
+        )
+        playwright.expect(detail_chip).to_be_visible()
+        assert detail_chip.bounding_box()["height"] >= 44
+
+        # 2. Graph tab unified inspector at 390px.
+        page.locator("#tab-graph").click()
+        preview = page.locator("#graph-preview")
+        playwright.expect(preview).to_be_visible()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Ending Cash Balance"
+        )
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Exec_Summary · B9"
+        )
+        graph_formula = preview.locator(".graph-reader-heading .formula")
+        playwright.expect(graph_formula).to_be_visible()
+        assert graph_formula.evaluate("el => getComputedStyle(el).display") != "none"
+        playwright.expect(graph_formula).to_have_text("=Cashflow!F7")
+        _assert_unclipped_value_strip(
+            preview, "12345678", "18574926.91", expected_verdict
+        )
+
+        # No horizontal overflow on 390px phone viewport.
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Clickable formula reference chip navigates to Cashflow!F7.
+        graph_chip = preview.locator(
+            ".formula-chips button.formula-chip[data-related='Cashflow!F7']"
+        )
+        playwright.expect(graph_chip).to_be_visible()
+        assert graph_chip.bounding_box()["height"] >= 44
+        graph_chip.click()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Net Closing Cash"
+        )
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Cashflow · F7"
+        )
+        assert not errors
+    finally:
+        page.close()
+
+
+def _build_sales_workbook() -> bytes:
+    spec = importlib.util.spec_from_file_location(
+        "linexcel_validation_workbooks",
+        Path(__file__).resolve().parents[1] / "validation_workbooks.py",
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.build_sales_workbook()
+
+
+def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
+    browser, tmp_path
+):
+    from linexcel.lazy_store import build_index
+
+    xlsx = tmp_path / "fy26_commercial_review.xlsx"
+    index = tmp_path / "index.sqlite"
+    xlsx.write_bytes(_build_sales_workbook())
+    build_index(xlsx, index)
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_indexed_workbook(page, xlsx, index, "FY26 Commercial Review")
+
+    direct_sources = {
+        "Summary!C8",
+        "Summary!C6",
+        "name:*:RebateRate",
+        "Assumptions!D8",
+    }
+    try:
+        page.goto("http://localhost/mounted/?lang=en")
+        open_workspace_menu(page)
+        page.locator("[data-project='p1']").click()
+        page.locator("#search").fill("Summary!C10")
+        page.locator("[data-node='Summary!C10']").click()
+
+        # Check Nodes tab inspector.
+        detail = page.locator("#node-detail")
+        detail.locator("#calculation-steps .step-card").first.wait_for()
+        playwright.expect(detail.locator("h2")).to_contain_text(
+            "Net Commercial Contribution"
+        )
+        playwright.expect(detail.locator("h2")).to_contain_text("Summary · C10")
+        for target_id in direct_sources:
+            playwright.expect(
+                detail.locator(
+                    f".formula-chips button.formula-chip[data-related='{target_id}']"
+                )
+            ).to_be_visible()
+
+        detail_step_ids = detail.locator(
+            "#calculation-steps .step-card > summary strong"
+        ).all_inner_texts()
+        assert detail_step_ids[0] == "Summary!C10"
+        assert set(detail_step_ids[1:5]) == direct_sources, detail_step_ids[:10]
+        assert "Sales!J10" in detail_step_ids
+        assert detail_step_ids.index("Sales!J10") >= 5
+        assert french_words(detail.inner_text()) == []
+
+        # Check Graph tab unified inspector has identical hop-1 order, label, chips.
+        page.locator("#tab-graph").click()
+        preview = page.locator("#graph-preview")
+        preview.locator("#graph-calculation-steps .step-card").first.wait_for()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Net Commercial Contribution"
+        )
+        graph_step_ids = preview.locator(
+            "#graph-calculation-steps .step-card > summary strong"
+        ).all_inner_texts()
+        assert graph_step_ids[0] == "Summary!C10"
+        assert set(graph_step_ids[1:5]) == direct_sources, graph_step_ids[:10]
+        assert "Sales!J10" in graph_step_ids
+        assert graph_step_ids.index("Sales!J10") >= 5
+        assert french_words(preview.inner_text()) == []
+
+        # Clicking a formula chip jumps directly to that precedent.
+        preview.locator(
+            ".formula-chips button.formula-chip[data-related='Summary!C8']"
+        ).click()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Summary · C8"
+        )
+        assert not errors
+    finally:
+        page.close()
+
+
+def test_evaluate_node_keeps_hop_one_dependencies_first_in_large_closure(tmp_path):
+    """Direct hop-1 sources must stay ahead of 200+ deep leaves in step order."""
+    from openpyxl import Workbook
+
+    from linexcel.lazy import evaluate_node
+    from linexcel.lazy_store import build_index
+
+    wb = Workbook()
+    ws_leaf = wb.active
+    ws_leaf.title = "A_Leaf"
+    for row in range(1, 221):
+        ws_leaf[f"A{row}"] = f"={row}*2"
+
+    ws_chain = wb.create_sheet("A_Chain")
+    ws_chain["A1"] = "=SUM(A_Leaf!A1:A220)"
+
+    ws_direct = wb.create_sheet("Z_Direct")
+    ws_direct["B1"] = "=10+5"
+
+    ws_summary = wb.create_sheet("Summary")
+    ws_summary["Z1"] = "=Z_Direct!B1+A_Chain!A1"
+
+    xlsx = tmp_path / "large_closure.xlsx"
+    index = tmp_path / "index.sqlite"
+    wb.save(xlsx)
+    build_index(xlsx, index)
+
+    result = evaluate_node(xlsx, "Summary!Z1", index_path=index)
+    assert result["status"] == "completed"
+    step_ids = [step["nodeId"] for step in result["steps"]]
+    assert step_ids[0] == "Summary!Z1"
+    assert result["steps"][0]["hop"] == 0
+    assert set(step_ids[1:3]) == {"Z_Direct!B1", "A_Chain!A1"}, step_ids[:10]
+    assert all(step["hop"] == 1 for step in result["steps"][1:3])
+    leaf_indices = [i for i, nid in enumerate(step_ids) if nid.startswith("A_Leaf!")]
+    assert leaf_indices and min(leaf_indices) >= 3
