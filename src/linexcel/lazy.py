@@ -19,6 +19,7 @@ from typing import Any
 from openpyxl.styles.numbers import is_date_format
 from openpyxl.utils.datetime import to_excel
 
+from linexcel.formula_scope import local_tokens
 from linexcel.refs import (
     a1,
     parse_ref,
@@ -227,12 +228,17 @@ def _pattern_signature(
         )
     try:
         tokens = formula_tokens(formula)
+        local = local_tokens(tokens)
         identity = []
         readable = []
         for token in tokens:
             value = token.value
             tag = (token.type, token.subtype)
-            if token.type == "OPERAND" and token.subtype == "RANGE":
+            if (
+                token.type == "OPERAND"
+                and token.subtype == "RANGE"
+                and token not in local
+            ):
                 binding = nodes.get(node.get("reference_bindings", {}).get(value), {})
                 if binding.get("kind") == "name":
                     # A name such as TVA or RC is not a column/cell reference.
@@ -387,9 +393,10 @@ def _name_expression(node: dict, nodes=None, active=(), aliases=None) -> str | N
     if nodes is None or node["id"] in active or len(active) >= 32:
         return None
     tokens = formula_tokens(node["formula"])
+    local = local_tokens(tokens)
     size = 0
     for token in tokens:
-        if token.type == "OPERAND" and token.subtype == "RANGE":
+        if token.type == "OPERAND" and token.subtype == "RANGE" and token not in local:
             dependency = nodes.get(
                 node.get("reference_bindings", {}).get(token.value), {}
             )
@@ -862,8 +869,13 @@ def _evaluate_index(
         row, column = node["row"], node["column"]
         if node.get("formula"):
             tokens = formula_tokens(node.get("evaluationFormula", node["formula"]))
+            local = local_tokens(tokens)
             for token in tokens:
-                if token.type == "OPERAND" and token.subtype == "RANGE":
+                if (
+                    token.type == "OPERAND"
+                    and token.subtype == "RANGE"
+                    and token not in local
+                ):
                     dep = node.get("reference_bindings", {}).get(token.value)
                     named = nodes.get(dep, {})
                     if token.value in node.get("resolvedReferences", {}):

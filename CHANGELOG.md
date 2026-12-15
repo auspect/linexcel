@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
+  and recalculating a formula. A local `Rate` can shadow a workbook name
+  without adding a false dependency or returning `#VALUE!`. Both `serve` and
+  `analyze` keep real workbook reads in initializers and outside the local
+  scope. Excel's `_xlpm.` parameters no longer appear as sources in reports.
+
 ### Added
 
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
