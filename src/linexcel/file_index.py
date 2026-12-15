@@ -32,7 +32,7 @@ from typing import Any
 
 from linexcel._files import delete_released, long_path, once_released, try_lock
 from linexcel._process_budget import WorkerRun, supervise, wall_clock
-from linexcel.contract import DEFAULT_SECONDS, Code, QueryError, Request
+from linexcel.contract import DEFAULT_SECONDS, Advice, Code, QueryError, Request
 from linexcel.lazy_store import INDEX_FILENAME, SCHEMA_VERSION, WorkbookIndex
 from linexcel.macros import valid_excel_header
 from linexcel.web_limits import (
@@ -72,6 +72,8 @@ _LIMIT_OPTIONS = {
 #: index built with another one is built again, and never read.
 _CONTENT = 2
 _BUILD_NOTE = "fileBuild"
+#: The phase of a command that another one keeps waiting.
+_WAITING = "waiting for another build"
 #: Beside a partial index: the limits of a later build that held no more.
 _ATTEMPT = "attempt.json"
 
@@ -414,7 +416,7 @@ class FileIndexes:
                 self.request.check_cancelled()
                 if time.monotonic() >= deadline:
                     stop = Stop("--seconds", limits.seconds)
-                    raise self.limit(stop, "waiting for another build")
+                    raise self.limit(stop, _WAITING)
             yield waited
 
     def _import(
@@ -658,8 +660,8 @@ class FileIndexes:
     def incomplete(self, index: Index) -> QueryError:
         """Why this index misses what the request needs, and how to get it."""
         assert index.stopped is not None
-        error = self.limit(index.stopped, "import", index.snapshot)
-        if error.retry and index.stopped.option == "--seconds":
+        more = ""
+        if index.stopped.option == "--seconds":
             estimate = index.store.meta.get("importEstimate")
             if estimate is None:
                 time_needed = f"it can take up to {MAX_TASK_SECONDS} s"
@@ -670,20 +672,31 @@ class FileIndexes:
                 )
             else:
                 time_needed = f"allow it about {estimate['seconds']} s"
-            error.message += (
+            more = (
                 " What was read is kept, but a build starts from the beginning: "
                 f"{time_needed}, with a tool that waits as long or in the background."
             )
-        return error
+        return self.limit(index.stopped, "import", index.snapshot, more)
 
-    def limit(self, stop: Stop, phase: str, snapshot: str | None = None) -> QueryError:
-        """What a limit stopped, and the same command with more when there is more."""
+    def limit(
+        self, stop: Stop, phase: str, snapshot: str | None = None, more: str = ""
+    ) -> QueryError:
+        """What a limit stopped, and the same command with more when there is more.
+
+        ``more`` says what that command takes.
+        """
         request, unit = self.request, "MiB"
         after_cleanup = None
         if stop.option == "--seconds":
             unit, message = "s", "The time allowed ran out"
             larger = [replace(request, seconds=MAX_TASK_SECONDS)]
             otherwise = "This is the longest allowed."
+            if phase == _WAITING:
+                message = (
+                    "Another build holds the data directory, and the time allowed to "
+                    "wait for it ran out"
+                )
+                otherwise += " Run this one again once the other has ended."
         elif stop.option == "--memory-mb":
             message = f"The {phase} needed more memory than allowed"
             ceiling = launcher_memory_mb(physical_memory_mb())
@@ -707,8 +720,10 @@ class FileIndexes:
         )
         return self._error(
             Code.LIMIT,
-            f"{message}: {stop.option} is {stop.at:g} {unit}."
-            + ("" if ask else f" {otherwise}"),
+            Advice(
+                f"{message}: {stop.option} is {stop.at:g} {unit}."
+                + (more if ask else f" {otherwise}")
+            ),
             phase,
             limit=stop.option,
             value=stop.at,

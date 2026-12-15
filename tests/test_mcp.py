@@ -2,10 +2,11 @@
 
 import asyncio
 import json
+import re
 
 import pytest
 from openpyxl import Workbook
-from test_agent_cli import make_heavy
+from test_agent_cli import make_heavy, save_wide
 
 from linexcel.queries import OPERATIONS
 
@@ -47,6 +48,12 @@ async def call(client, name, arguments):
     assert body["op"] == name and body["v"] == 1
     assert result.is_error is not body["ok"]
     assert json.loads(result.content[0].text) == body
+    if body["ok"]:
+        said = [*body["coverage"]["reasons"], *body["warnings"]]
+    else:
+        said = [body["error"]["message"]]
+    # A tool has arguments, not the options of a command line.
+    assert not re.search("--[a-z]", " ".join(said)), said
     if body["ok"]:
         assert len(result.content[0].text.encode()) <= arguments.get("max_bytes", 16384)
     return body
@@ -154,6 +161,13 @@ async def test_retries_are_accepted_tool_calls(client, book, tmp_path):
     assert sheets["op"] == "sheets" and sheets["items"][0]["id"] == "Data"
 
 
+async def test_a_partial_answer_names_the_argument_to_raise(client, book, tmp_path):
+    save_wide(tmp_path / "prix été.xlsx")
+    reply = await call(client, "sheets", {**book, "storage_mb": 12})
+    assert not reply["coverage"]["complete"]
+    assert "storage_mb was 12" in " ".join(reply["warnings"])
+
+
 async def test_missing_workbook_and_invalid_arguments_are_tool_errors(client, book):
     error = await call(client, "cell", {**book, "refs": "Data!A1"})
     assert error["error"]["code"] == "usage"
@@ -200,6 +214,7 @@ async def test_cancel_stops_a_build_while_other_calls_finish(client, book, tmp_p
         args = {**book, "workbook": str(second), "seconds": 0.05}
         error = (await call(client, "sheets", args))["error"]
         assert error["phase"] == "waiting for another build"
+        assert "Another build holds the data directory" in error["message"]
         assert error["code"] == "limit" and error["limit"] == "seconds"
         assert error["retry"]["arguments"]["seconds"] > args["seconds"]
         building.cancel()

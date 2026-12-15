@@ -9,13 +9,7 @@ from dataclasses import MISSING, fields
 from typing import Any, get_type_hints
 
 from linexcel import __version__, queries
-from linexcel.contract import Code, QueryError, Request, encode
-
-
-def _argument(option: str) -> str:
-    if option == "--bytes":
-        return "max_bytes"
-    return option.removeprefix("--").replace("-", "_")
+from linexcel.contract import ARGUMENTS, Code, QueryError, Request, encode
 
 
 def _arguments(name: str, operation: queries.Operation):
@@ -101,14 +95,14 @@ async def serve() -> None:
             except asyncio.CancelledError:
                 request.cancelled.set()
                 raise
-            body = reply.to_dict()
+            body = reply.to_dict(ARGUMENTS.__getitem__)
         except ValidationError as exc:
             first = exc.errors(include_input=False)[0]
             where = ".".join(map(str, first["loc"]))
             message = f"{where}: {first['msg']}"
             body = QueryError(name, Code.USAGE, message, "request").to_dict()
         except QueryError as error:
-            body = error.to_dict(retry, _argument)
+            body = error.to_dict(retry, ARGUMENTS.__getitem__)
         except Exception as exc:
             body = QueryError.internal(name, exc).to_dict()
         return types.CallToolResult(

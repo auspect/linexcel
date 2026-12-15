@@ -182,6 +182,43 @@ def ids(*pages):
     return [item["id"] for page in pages for item in page["items"]]
 
 
+def test_every_input_of_a_question_survives_the_command_that_asks_it(monkeypatch):
+    """A retry is printed as a command: what it leaves out, or misspells, is lost."""
+    from linexcel import agent_cli
+    from linexcel.contract import Code, QueryError, Request
+    from linexcel.queries import OPERATIONS
+
+    asked = []
+
+    def answer(request):
+        asked.append(request)
+        raise QueryError(request.op, Code.USAGE, "", "request")
+
+    monkeypatch.setattr(agent_cli, "answer", answer)
+    values = {
+        "refs": ("'A b'!A1",),
+        "direction": "dependents",
+        "depth": 3,
+        "nodes": 4,
+        "source": "rates.xlsx",
+        "fields": ("a", "b"),
+        "limit": 5,
+        "max_bytes": 6,
+        "cursor": "c1.x",
+        "refs_dir": "refs",
+        "data_dir": "data",
+        "rebuild": True,
+        "seconds": 7.5,
+        "memory_mb": 800,
+        "storage_mb": 9,
+    }
+    for op, operation in OPERATIONS.items():
+        given = {k: values[k] for k in operation.inputs if k != "workbook"}
+        request = Request(op, "my book.xlsx", **given)
+        agent_cli.main(list(request.argv()[1:]))
+        assert asked.pop() == request
+
+
 # ---- bounds, order and cursors -------------------------------------------------
 
 
@@ -932,6 +969,7 @@ def test_distinct_workbooks_share_one_build_budget_across_processes(agent, monke
     )
     (error,) = waiting
     assert error["phase"] == "waiting for another build"
+    assert "Another build holds the data directory" in error["message"]
     assert error["code"] == "limit" and error["limit"] == "--seconds"
     assert float(error["retry"][error["retry"].index("--seconds") + 1]) > 0.1
     assert agent.retry(error)["items"][0]["id"] == "Data"

@@ -27,6 +27,8 @@ from linexcel.contract import (
     MAX_BYTES,
     MAX_ITEMS,
     MAX_NODES,
+    OPTIONS,
+    Advice,
     Code,
     Coverage,
     Cursors,
@@ -666,16 +668,21 @@ def _open_ends(request: Request, walk: Traversal, index: Index) -> Iterator[str]
         return labels + (f" and {rest} more" if rest > 0 else "")
 
     if {"node_budget", "edge_budget"} & ends.keys():
-        yield f"Stopped at --nodes {request.nodes}" + (
-            f": at most {MAX_NODES} are allowed."
-            if request.nodes < MAX_NODES
-            else ", the most allowed: trace from one of the cells it reached."
+        yield Advice(
+            f"Stopped at --nodes {request.nodes}"
+            + (
+                f": at most {MAX_NODES} are allowed."
+                if request.nodes < MAX_NODES
+                else ", the most allowed: trace from one of the cells it reached."
+            )
         )
     if "depth" in ends:
-        yield f"More lies beyond --depth {request.depth}, past {named('depth')}."
+        yield Advice(
+            "More lies beyond --depth {}, past {}.", request.depth, named("depth")
+        )
     if "unresolved_external" in ends:
         links = named("unresolved_external")
-        yield f"In a workbook not supplied (see --refs-dir): {links}."
+        yield Advice("In a workbook not supplied (see --refs-dir): {}.", links)
     if "unsupported_reference" in ends:
         yield f"Not resolved, so it can read more: {named('unsupported_reference')}."
     for reason, kind in (("power_query", "Power Query"), ("macro", "a macro")):
@@ -815,14 +822,14 @@ def _checked(request: Request) -> Request:
     """Refuse what cannot work, before anything is read or built."""
     if request.op not in OPERATIONS:
         raise _usage(request, f"Unknown command {request.op!r}.")
-    for name, option, unit, least, most in (
-        ("limit", "--limit", "items", 1, MAX_ITEMS),
-        ("max_bytes", "--bytes", "bytes", 1, MAX_BYTES),
-        ("depth", "--depth", "cells", 1, MAX_NODES),
-        ("nodes", "--nodes", "nodes", 1, MAX_NODES),
-        ("seconds", "--seconds", "s", 0, MAX_TASK_SECONDS),
-        ("memory_mb", "--memory-mb", "MiB", MIN_MEMORY_MB, physical_memory_mb()),
-        ("storage_mb", "--storage-mb", "MiB", 1, None),
+    for name, unit, least, most in (
+        ("limit", "items", 1, MAX_ITEMS),
+        ("max_bytes", "bytes", 1, MAX_BYTES),
+        ("depth", "cells", 1, MAX_NODES),
+        ("nodes", "nodes", 1, MAX_NODES),
+        ("seconds", "s", 0, MAX_TASK_SECONDS),
+        ("memory_mb", "MiB", MIN_MEMORY_MB, physical_memory_mb()),
+        ("storage_mb", "MiB", 1, None),
     ):
         value = getattr(request, name)
         if value is None:
@@ -836,10 +843,12 @@ def _checked(request: Request) -> Request:
         raise QueryError(
             request.op,
             Code.USAGE,
-            f"{option} {value:g} is out of bounds: from {least:g}"
-            + (f" to {most:g} {unit}." if most else f" {unit}."),
+            Advice(
+                f"{OPTIONS[name]} {value:g} is out of bounds: from {least:g}"
+                + (f" to {most:g} {unit}." if most else f" {unit}.")
+            ),
             "request",
-            limit=option,
+            limit=OPTIONS[name],
             value=bound,
             unit=unit,
             retry=replace(request, **{name: bound}) if bound else None,
@@ -989,7 +998,7 @@ def _draft(
     warnings = ()
     if index.stopped:
         option, at = index.stopped.option, index.stopped.at
-        warnings = (f"The import stopped at its limit: {option} was {at:g}.",)
+        warnings = (Advice(f"The import stopped at its limit: {option} was {at:g}."),)
     return Draft(
         cursors, index.snapshot, Coverage(not reasons, scope, tuple(reasons)), warnings
     )

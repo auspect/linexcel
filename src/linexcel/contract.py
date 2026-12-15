@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import shlex
 import threading
 from collections.abc import Callable, Iterator
@@ -37,6 +38,50 @@ DEFAULT_SECONDS = 50
 #: apart from it.
 DEFAULT_DEPTH, DEFAULT_NODES, MAX_NODES = 2, 200, 5_000
 DIRECTIONS = ("precedents", "dependents")
+
+#: How the command line spells the fields of a ``Request`` that have an option,
+#: in the order it writes them. A transport that takes the fields themselves
+#: spells them with ``ARGUMENTS``.
+OPTIONS = {
+    "direction": "--direction",
+    "depth": "--depth",
+    "nodes": "--nodes",
+    "source": "--from",
+    "refs_dir": "--refs-dir",
+    "data_dir": "--data-dir",
+    "fields": "--fields",
+    "limit": "--limit",
+    "max_bytes": "--bytes",
+    "seconds": "--seconds",
+    "memory_mb": "--memory-mb",
+    "storage_mb": "--storage-mb",
+    "cursor": "--cursor",
+}
+ARGUMENTS = {option: name for name, option in OPTIONS.items()}
+
+
+class Advice(str):
+    """A sentence that names options, spelled as the command line does.
+
+    ``values`` fill the ``{}`` of ``text``. They quote the workbook or the
+    request: a transport with another spelling rewrites the options of ``text``
+    alone, never a path or a sheet whose name looks like one.
+    """
+
+    text: str
+    values: tuple[object, ...]
+
+    def __new__(cls, text: str, *values: object) -> Advice:
+        advice = super().__new__(cls, text.format(*values))
+        advice.text, advice.values = text, values
+        return advice
+
+
+def _spelled(sentence: str, option: Callable[[str], str]) -> str:
+    if not isinstance(sentence, Advice):
+        return sentence
+    text = re.sub("--[a-z-]+", lambda found: option(found[0]), sentence.text)
+    return text.format(*sentence.values)
 
 
 class Exit(IntEnum):
@@ -114,22 +159,11 @@ class Request:
     def argv(self) -> tuple[str, ...]:
         """The command line that asks this, leaving defaults out."""
         words = ["linexcel", self.op, self.workbook, *self.refs]
-        for option, value, default in (
-            ("--direction", self.direction, DIRECTIONS[0]),
-            ("--depth", self.depth, DEFAULT_DEPTH),
-            ("--nodes", self.nodes, DEFAULT_NODES),
-            ("--from", self.source, None),
-            ("--refs-dir", self.refs_dir, None),
-            ("--data-dir", self.data_dir, None),
-            ("--fields", ",".join(self.fields or ()) or None, None),
-            ("--limit", self.limit, DEFAULT_ITEMS),
-            ("--bytes", self.max_bytes, DEFAULT_BYTES),
-            ("--seconds", self.seconds, None),
-            ("--memory-mb", self.memory_mb, None),
-            ("--storage-mb", self.storage_mb, None),
-            ("--cursor", self.cursor, None),
-        ):
-            if value != default:
+        for name, option in OPTIONS.items():
+            value = getattr(self, name)
+            if value != self.__dataclass_fields__[name].default:
+                if name == "fields":
+                    value = ",".join(value)
                 text = f"{value:g}" if isinstance(value, float) else str(value)
                 words += [option, text]
         if self.rebuild:
@@ -187,7 +221,7 @@ class Reply:
     def exit(self) -> Exit:
         return Exit.OK
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, render_option: Callable[[str], str] = str) -> dict[str, Any]:
         return {
             "v": VERSION,
             "ok": True,
@@ -197,10 +231,10 @@ class Reply:
             "coverage": {
                 "complete": self.coverage.complete,
                 "scope": self.coverage.scope,
-                "reasons": list(self.coverage.reasons),
+                "reasons": [_spelled(r, render_option) for r in self.coverage.reasons],
             },
             "page": {"more": self.page.more, "cursor": self.page.cursor},
-            "warnings": list(self.warnings),
+            "warnings": [_spelled(w, render_option) for w in self.warnings],
             "untrusted": self.untrusted,
         }
 
@@ -250,15 +284,10 @@ class QueryError(Exception):
         error: dict[str, Any] = {
             "code": self.code.value,
             "phase": self.phase,
-            "message": self.message,
+            "message": _spelled(self.message, render_option),
         }
         if self.limit:
-            # Only limit messages contain options. Never rewrite a path, cell
-            # value or sheet name that happens to look like one.
             error["limit"] = render_option(self.limit)
-            error["message"] = self.message.replace(self.limit, error["limit"]).replace(
-                "--fields", render_option("--fields")
-            )
         if self.after_cleanup:
             action = render_retry(self.after_cleanup)
             text = (
@@ -332,8 +361,10 @@ class Cursors:
         if query != expected_query:
             raise self._refused(
                 Code.INVALID_CURSOR,
-                "This cursor belongs to another query: between two pages, only "
-                "--limit and --bytes may change.",
+                Advice(
+                    "This cursor belongs to another query: between two pages, only "
+                    "--limit and --bytes may change."
+                ),
             )
         if revision != expected_revision:
             raise self._refused(
@@ -411,9 +442,15 @@ class Draft:
         raise QueryError(
             request.op,
             Code.LIMIT,
-            f"The next item needs a reply of {size} bytes, over the --bytes limit of "
-            f"{request.max_bytes}."
-            + ("" if possible else f" The most allowed is {MAX_BYTES}: use --fields."),
+            Advice(
+                f"The next item needs a reply of {size} bytes, over the --bytes limit "
+                f"of {request.max_bytes}."
+                + (
+                    ""
+                    if possible
+                    else f" The most allowed is {MAX_BYTES}: use --fields."
+                )
+            ),
             phase="reply",
             limit="--bytes",
             value=request.max_bytes,
