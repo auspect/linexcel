@@ -1908,7 +1908,7 @@ window.linexcelOpenWorkspace=async({projectId,nodeId,sheet}={})=>{
   if(current?.id!==projectId)await openProject(projectId);
   if(current?.id!==projectId)return;
   overviewAttempted=true;cancelStructure();fullGraph=false;graphSignature='';
-  if(nodeId){await selectNode(nodeId);if(current?.id!==projectId)return;switchTab('graph')}
+  if(nodeId){const selecting=selectNode(nodeId);switchTab('graph');await selecting}
   else if(sheet){$('sheet-filter').value=sheet;await filterNodes();switchTab('nodes')}
   else switchTab('graph');
  }catch(e){message(uiText(e.message))}
