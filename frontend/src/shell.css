@@ -412,9 +412,6 @@
 .graph-reader-body .value-card strong {
   font-size: 17px;
 }
-.graph-reader-body .value-card .help {
-  display: none;
-}
 .graph-reader-footer {
   padding: 6px 10px;
 }

@@ -416,8 +416,8 @@ def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_cavea
         detail.locator("#calculation-steps .step-card").first.wait_for()
         detail.locator(".inspector-evidence > summary").click()
         detail_ev = detail.locator(".inspector-evidence")
-        playwright.expect(detail_ev).to_contain_text(caveat)
-        playwright.expect(detail_ev).to_contain_text("2025")
+        playwright.expect(detail_ev).to_contain_text(caveat, use_inner_text=True)
+        playwright.expect(detail_ev).to_contain_text("2025", use_inner_text=True)
         if language == "en":
             assert french_words(detail_ev.inner_text()) == []
 
@@ -426,8 +426,8 @@ def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_cavea
         preview.locator("#graph-calculation-steps .step-card").first.wait_for()
         preview.locator(".formula-proof > summary").click()
         graph_ev = preview.locator(".formula-proof")
-        playwright.expect(graph_ev).to_contain_text(caveat)
-        playwright.expect(graph_ev).to_contain_text("2025")
+        playwright.expect(graph_ev).to_contain_text(caveat, use_inner_text=True)
+        playwright.expect(graph_ev).to_contain_text("2025", use_inner_text=True)
         if language == "en":
             assert french_words(graph_ev.inner_text()) == []
 
@@ -436,17 +436,23 @@ def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_cavea
         page.locator("#search").fill("Assumptions!D8")
         page.locator("[data-node='Assumptions!D8']").click()
         detail.locator(".inspector-evidence > summary").click()
-        playwright.expect(detail_ev).to_contain_text(input_origin)
-        playwright.expect(detail_ev).to_contain_text(caveat)
+        playwright.expect(detail_ev).to_contain_text(input_origin, use_inner_text=True)
+        playwright.expect(detail_ev).to_contain_text(caveat, use_inner_text=True)
         if language == "en":
             assert french_words(detail_ev.inner_text()) == []
 
         page.locator("#tab-graph").click()
         preview.locator(".formula-proof > summary").click()
-        playwright.expect(graph_ev).to_contain_text(input_origin)
-        playwright.expect(graph_ev).to_contain_text(caveat)
+        playwright.expect(graph_ev).to_contain_text(input_origin, use_inner_text=True)
+        playwright.expect(graph_ev).to_contain_text(caveat, use_inner_text=True)
         if language == "en":
             assert french_words(graph_ev.inner_text()) == []
+
+        # 3. Origin and caveat remain visible and unclipped on 390 px mobile too.
+        page.set_viewport_size({"width": 390, "height": 844})
+        playwright.expect(graph_ev).to_contain_text(input_origin, use_inner_text=True)
+        playwright.expect(graph_ev).to_contain_text(caveat, use_inner_text=True)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
     finally:
         page.close()
@@ -473,6 +479,7 @@ def test_formula_chips_use_design_radius_and_group_role(browser, tmp_path):
         page.locator("[data-project='p1']").click()
         page.locator("#search").fill("Summary!C10")
         page.locator("[data-node='Summary!C10']").click()
+        page.locator("#calculation-steps .step-card").first.wait_for()
 
         for tab_id, root_selector in [
             (None, "#node-detail"),
