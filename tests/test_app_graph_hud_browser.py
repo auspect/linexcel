@@ -517,3 +517,89 @@ def test_search_isolated_cell_from_overview_clears_loading_overlay(browser, tmp_
         assert not errors
     finally:
         page.close()
+
+
+def test_clicking_cell_in_overview_group_keeps_group_while_search_exits(
+    browser, tmp_path
+):
+    """Clicking a leaf card in an overview group keeps the group & breadcrumb;
+    searching a cell from the same group still exits overview to neighborhood."""
+    xlsx, index, hierarchy = _build_sales_fixture(tmp_path)
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "FY26 Overview Group")
+
+    def select_overview_card(predicate_js: str):
+        page.evaluate(
+            f"""() => {{
+              const flow = document.querySelector('#graph-canvas')._flow;
+              const target = (flow?.getNodes() || []).find({predicate_js});
+              if (!target) throw new Error('Overview node not found');
+              flow.select(target.id);
+            }}"""
+        )
+
+    try:
+        page.goto("http://localhost/mounted/?lang=en")
+        open_workspace_menu(page)
+        page.locator("[data-project='p1']").click()
+        page.locator("#tab-graph").click()
+
+        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible()
+        page.wait_for_function(
+            """() => (document.querySelector('#graph-canvas')._flow?.getNodes() || [])
+              .some(n => n.data?.title === 'Summary')"""
+        )
+        # Drill down: Workbook -> Summary -> Input group -> B2 … G16 (33 cards).
+        select_overview_card("n => n.data?.title === 'Summary'")
+        page.wait_for_function(
+            """() => (document.querySelector('#graph-canvas')._flow?.getNodes() || [])
+              .some(n => n.data?.original?.level === 'sources')"""
+        )
+        select_overview_card("n => n.data?.original?.level === 'sources'")
+        page.wait_for_function(
+            """() => (document.querySelector('#graph-canvas')._flow?.getNodes() || [])
+              .some(n => String(n.data?.title || '').includes('G16'))"""
+        )
+        select_overview_card("n => String(n.data?.title || '').includes('G16')")
+        page.wait_for_function(
+            """() => (document.querySelector('#graph-canvas')._flow?.getNodes() || [])
+              .length >= 30"""
+        )
+        initial_count = page.locator("#graph-canvas .react-flow__node").count()
+        assert initial_count == 33, initial_count
+        playwright.expect(page.locator("#graph-breadcrumbs button")).to_have_count(4)
+
+        # Click the displayed leaf cell Summary!G16 inside the group.
+        select_overview_card("n => n.data?.original?.nodeId === 'Summary!G16'")
+
+        # Reader opens beside the 33 cards; group and breadcrumbs stay mounted.
+        preview = page.locator("#graph-preview")
+        playwright.expect(preview).to_be_visible()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Summary · G16"
+        )
+        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible()
+        playwright.expect(page.locator("#graph-breadcrumbs")).to_be_visible()
+        playwright.expect(page.locator("#graph-breadcrumbs button")).to_have_count(4)
+        playwright.expect(
+            page.locator("#graph-canvas .react-flow__node")
+        ).to_have_count(initial_count)
+        assert page.locator("#view-graph").evaluate(
+            "el => el.classList.contains('hierarchy-view')"
+        )
+
+        # Searching that same cell from #graph-search still exits overview cleanly.
+        page.locator("#graph-search").fill("Summary!G16")
+        page.locator('#graph-results [data-related="Summary!G16"]').click()
+        playwright.expect(page.locator("#graph-neighborhood")).to_be_hidden()
+        playwright.expect(page.locator("#graph-breadcrumbs")).to_be_hidden()
+        assert not page.locator("#view-graph").evaluate(
+            "el => el.classList.contains('hierarchy-view')"
+        )
+        open_graph_depth(page)
+        playwright.expect(page.locator("#graph-depth-plus")).to_be_enabled()
+        assert not errors
+    finally:
+        page.close()

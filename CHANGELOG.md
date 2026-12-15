@@ -29,9 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Searching or selecting a cell from the workbook graph overview exits overview
-  mode into that cell's lineage neighborhood with depth controls enabled instead
-  of remaining trapped in a two-card overview slice.
+- Searching a cell from the workbook graph overview (or selecting a cell outside
+  the currently displayed overview group) exits overview mode into that cell's
+  lineage neighborhood with depth controls enabled, clearing the pending
+  loading overlay even when the cell has no indexed relationships. Clicking a
+  cell already displayed inside an open overview group keeps the group and its
+  breadcrumb trail while opening the inspector beside it.
 - The Graph toolbar now precedes the canvas in DOM order above the stage rather
   than floating over the viewport, and SVG edges are removed from the Tab order
   (`edgesFocusable={false}`), so keyboard focus reaches search within three Tab
