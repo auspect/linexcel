@@ -7,7 +7,9 @@ import shutil
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import IO
+from typing import IO, TypeVar
+
+T = TypeVar("T")
 
 
 def try_lock(stream: IO[bytes]) -> bool:
@@ -34,21 +36,21 @@ def try_lock(stream: IO[bytes]) -> bool:
     return True
 
 
-def once_released(action: Callable[[], object], seconds: float = 2.0) -> None:
+def once_released(action: Callable[[], T], seconds: float = 2.0) -> T:
     """Do ``action`` on files that something may hold a moment longer.
 
     Windows reports a job as empty before the handles of its processes are
-    closed, and a scanner can open a file that was just written. Deleting or
-    replacing it then fails with a sharing violation or a denied access that
-    clears by itself. Any other failure, and one that lasts, is raised.
+    closed, and a scanner can open a file that was just written. Reading,
+    deleting or replacing it then fails with a sharing violation or a denied
+    access that clears by itself. Any other failure, and one that lasts, is raised.
     """
     deadline = time.monotonic() + seconds
     while True:
         try:
-            action()
-            return
+            return action()
         except PermissionError as exc:
-            held = getattr(exc, "winerror", None) in {5, 32}
+            # Opening a file, unlike deleting or replacing one, gives no winerror.
+            held = os.name == "nt" and getattr(exc, "winerror", None) in {None, 5, 32}
             if not held or time.monotonic() >= deadline:
                 raise
             time.sleep(0.02)

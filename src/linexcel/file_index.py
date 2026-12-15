@@ -444,16 +444,24 @@ class FileIndexes:
 
         That is the indexes no path names, and what a killed command left of
         its build. A workbook whose folder is missing too can be on a drive
-        that is not plugged in: it keeps its index.
+        that is not plugged in: it keeps its index. While one record cannot
+        be read, nothing says which index it names, and none is deleted.
         """
         named = set()
         for record in (self.root / "paths").glob("*.json"):
-            with suppress(OSError, ValueError, KeyError):
-                value = json.loads(record.read_text("utf-8"))
+            try:
+                text = once_released(lambda record=record: record.read_bytes(), 0.5)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return
+            with suppress(ValueError, KeyError):
+                value = json.loads(text)
                 path = Path(value["path"])
                 if path.parent.is_dir() and not path.exists():
-                    record.unlink()
-                    (self.root / "builds" / f"{record.stem}.lock").unlink()
+                    with suppress(OSError):
+                        record.unlink()
+                        (self.root / "builds" / f"{record.stem}.lock").unlink()
                 else:
                     named.add(_key(value["snapshot"]))
         for folder in (self.root / "indexes").glob("*"):

@@ -500,6 +500,26 @@ def test_copies_share_an_index_and_replaced_indexes_do_not_pile_up(agent):
     assert agent.run("index", "copy.xlsx")["items"][0]["reused"] is True
 
 
+def test_a_record_that_cannot_be_read_costs_no_index(agent):
+    save(agent.folder / "other.xlsx", cell_b2="=A2*5")
+    agent.run("index", "other.xlsx")
+    (record,) = (agent.folder / "data").rglob("paths/*.json")
+    content = record.read_bytes()
+    # Unreadable on every system: what another program holding it looks like.
+    record.unlink()
+    record.mkdir()
+    for factor in (3, 4):
+        save(agent.folder / "book.xlsx", cell_b2=f"=A2*{factor}")
+        agent.run("index", "book.xlsx")
+    record.rmdir()
+    record.write_bytes(content)
+    assert agent.run("index", "other.xlsx")["items"][0]["reused"] is True
+    # With every record readable again, the replaced index goes.
+    save(agent.folder / "book.xlsx", cell_b2="=A2*6")
+    agent.run("index", "book.xlsx")
+    assert len(list((agent.folder / "data").rglob("index-*.sqlite"))) == 2
+
+
 def test_a_failed_build_keeps_the_previous_index(agent):
     snapshot = agent.run("index", "book.xlsx")["snapshot"]
     damaged = (agent.folder / "book.xlsx").read_bytes()[:-400]
