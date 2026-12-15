@@ -7,6 +7,7 @@ import re
 import pytest
 from openpyxl import Workbook
 from test_agent_cli import make_heavy, save_wide
+from test_agent_cli_trace import save_model
 
 from linexcel.queries import OPERATIONS
 
@@ -61,7 +62,8 @@ async def call(client, name, arguments):
 
 async def test_tools_describe_the_arguments_of_each_question(client):
     tools = {t.name: t for t in (await client.list_tools()).tools}
-    assert {"inspect", "index", "sheets", "cell"} <= tools.keys()
+    questions = {"inspect", "index", "sheets", "cell", "trace", "links", "calc"}
+    assert questions <= tools.keys()
     assert tools.keys() == OPERATIONS.keys()
     for name, operation in OPERATIONS.items():
         assert set(tools[name].input_schema["properties"]) == set(operation.inputs)
@@ -69,25 +71,38 @@ async def test_tools_describe_the_arguments_of_each_question(client):
         assert hints is not None
         assert hints.read_only_hint and hints.destructive_hint is False
         assert hints.idempotent_hint and hints.open_world_hint is False
-    for name in ("inspect", "index", "sheets", "cell"):
+    for name in questions:
         schema = tools[name].input_schema
         assert schema["type"] == "object" and schema["additionalProperties"] is False
         props = schema["properties"]
-        required = {"workbook", "refs"} if name == "cell" else {"workbook"}
+        about_cells = name in {"cell", "trace", "calc"}
+        required = {"workbook", "refs"} if about_cells else {"workbook"}
         assert set(schema["required"]) == required
         assert props["workbook"]["type"] == "string"
         assert props["max_bytes"]["default"] == 16384
         assert {"fields", "memory_mb", "seconds", "storage_mb"} <= props.keys()
         assert {"data_dir", "refs_dir"} <= props.keys()
         assert "op" not in props
-        assert ("refs" in props) == (name == "cell")
+        assert ("refs" in props) == about_cells
         assert ("rebuild" in props) == (name == "index")
         assert ("cursor" in props) == (name != "index")
         if name != "index":
             assert props["limit"]["default"] == 25
         else:
             assert "limit" not in props
-    assert tools["cell"].input_schema["properties"]["refs"]["items"]["type"] == "string"
+    cell, trace, links, calc = (
+        tools[name].input_schema["properties"]
+        for name in ("cell", "trace", "links", "calc")
+    )
+    assert cell["refs"]["items"]["type"] == "string"
+    assert "maxItems" not in cell["refs"]
+    assert trace["refs"]["maxItems"] == calc["refs"]["maxItems"] == 1
+    assert trace["direction"]["enum"] == ["precedents", "dependents"]
+    defaults = [trace[name]["default"] for name in ("direction", "depth", "nodes")]
+    assert defaults == ["precedents", 2, 200]
+    for argument in (trace["depth"], trace["nodes"], links["source"]):
+        assert argument["description"]
+    assert not {"direction", "depth", "nodes"} & (cell.keys() | links.keys())
 
 
 async def test_pages_drain_whole_and_in_order_without_writing_the_source(
@@ -118,6 +133,65 @@ async def test_pages_drain_whole_and_in_order_without_writing_the_source(
     assert [row["id"] for row in rows] == [f"Data!C{i}" for i in range(1, 61)]
     assert all(row["saved"]["value"] == "€" * 100 for row in rows)
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+@pytest.fixture
+def model(tmp_path):
+    save_model(tmp_path / "model.xlsx")
+    return {
+        "workbook": str(tmp_path / "model.xlsx"),
+        "data_dir": str(tmp_path / "cache"),
+    }
+
+
+async def test_a_trace_drains_and_says_what_its_limits_left_out(client, model):
+    args = {**model, "refs": ["Data!A3"], "direction": "dependents", "depth": 5}
+    cells = []
+    while True:
+        reply = await call(client, "trace", {**args, "limit": 2})
+        assert reply["coverage"]["complete"]
+        cells += [(item["id"], item["distance"]) for item in reply["items"]]
+        if not reply["page"]["more"]:
+            break
+        assert len(cells) < 20
+        args["cursor"] = reply["page"]["cursor"]
+    assert dict(cells) == {
+        "Data!A3": 0,
+        "Data!A1:A5": 1,
+        "Data!B1": 1,
+        "Data!B3": 1,
+        "Data!B2": 2,
+        "'Out put'!A1": 3,
+        "'Out put'!A5": 4,
+    }
+    assert len(cells) == 7
+    del args["cursor"]
+    for argument, value in (("depth", 1), ("nodes", 2)):
+        coverage = (await call(client, "trace", {**args, argument: value}))["coverage"]
+        assert not coverage["complete"]
+        assert f"{argument} {value}" in " ".join(coverage["reasons"])
+    link = await call(client, "trace", {**model, "refs": ["Out put!A3"]})
+    assert "(see refs_dir)" in " ".join(link["coverage"]["reasons"])
+
+
+async def test_links_and_the_formulas_behind_one(client, model):
+    book, *sheets = (await call(client, "links", model))["items"]
+    assert (book["id"], book["supplied"]) == ("rates.xlsx", False)
+    assert [sheet["id"] for sheet in sheets] == ["Data -> 'Out put'", "Data -> Dyn"]
+    (reader,) = (await call(client, "links", {**model, "source": "rates.xlsx"}))[
+        "items"
+    ]
+    assert reader["id"] == "'Out put'!A3"
+
+
+async def test_a_cell_is_calculated_or_the_error_says_what_is_known(client, model):
+    (item,) = (await call(client, "calc", {**model, "refs": ["Data!B2"]}))["items"]
+    assert item["saved"]["value"] == 999 and item["calculated"]["value"] == 30
+    assert item["comparison"] == "different"
+    args = {**model, "refs": ["Out put!A7"]}
+    error = (await call(client, "calc", args))["error"]
+    assert error["code"] == "unsupported" and error["retry"] is None
+    assert error["known"]["formula"] == '=FILTERXML(A8,"//a")'
 
 
 async def retry(client, name, arguments, code):
@@ -159,6 +233,28 @@ async def test_retries_are_accepted_tool_calls(client, book, tmp_path):
     assert page["items"][0]["saved"]["value"] == "€" * 100
     sheets = await retry(client, "cell", {**book, "refs": ["X!A1"]}, "unknown_sheet")
     assert sheets["op"] == "sheets" and sheets["items"][0]["id"] == "Data"
+
+
+async def test_every_retry_of_a_trace_links_or_calc_gets_further(client, model):
+    await call(client, "index", model)
+    trace = {**model, "refs": ["Data!B2"]}
+    for changed in ({"depth": 9_999}, {"nodes": 0}, {"fields": ["colour"]}):
+        await retry(client, "trace", {**trace, **changed}, "usage")
+    kept = {**trace, "direction": "dependents", "depth": 1, "max_bytes": 300}
+    reply = await retry(client, "trace", kept, "limit")
+    # The retry still asks what the failed call did: by default, two cells
+    # away would be all of them.
+    assert reply["coverage"]["scope"] == "dependents"
+    assert "beyond depth 1" in " ".join(reply["coverage"]["reasons"])
+    await retry(client, "links", {**model, "source": "nowhere"}, "usage")
+    await retry(client, "links", {**model, "max_bytes": 100}, "limit")
+    reply = await retry(client, "calc", {**trace, "seconds": 0.01}, "limit")
+    assert reply["items"][0]["calculated"]["value"] == 30
+    for name in ("trace", "calc"):
+        unknown = {**model, "refs": ["Nowhere!A1"]}
+        assert (await retry(client, name, unknown, "unknown_sheet"))["op"] == "sheets"
+        two = {**model, "refs": ["Data!A1", "Data!A2"]}
+        assert (await call(client, name, two))["error"]["code"] == "usage"
 
 
 async def test_a_partial_answer_names_the_argument_to_raise(client, book, tmp_path):
@@ -214,7 +310,9 @@ async def test_cancel_stops_a_build_while_other_calls_finish(client, book, tmp_p
         args = {**book, "workbook": str(second), "seconds": 0.05}
         error = (await call(client, "sheets", args))["error"]
         assert error["phase"] == "waiting for another build"
-        assert "holds the data directory" in error["message"]
+        assert (
+            "Another build or calculation holds the data directory" in error["message"]
+        )
         assert error["code"] == "limit" and error["limit"] == "seconds"
         assert error["retry"]["arguments"]["seconds"] > args["seconds"]
         building.cancel()
@@ -248,3 +346,25 @@ async def test_calls_that_wait_for_a_build_do_not_hold_up_the_others(
         for task in calls:
             task.cancel()
         assert (await call(client, "sheets", small))["items"][0]["id"] == "Data"
+
+
+async def test_a_calculation_waits_for_the_build_of_another_workbook(
+    client, book, model, tmp_path
+):
+    await call(client, "index", model)
+    save(tmp_path / "prix été.xlsx", rows=40_000)
+    calc = {**model, "refs": ["Data!B2"]}
+    building = asyncio.create_task(client.call_tool("index", book))
+    async with asyncio.timeout(60):
+        while not list((tmp_path / "cache").rglob("*.building")):
+            assert not building.done()
+            await asyncio.sleep(0.01)
+        error = (await call(client, "calc", {**calc, "seconds": 0.05}))["error"]
+        assert (error["code"], error["limit"]) == ("limit", "seconds")
+        assert "holds the data directory" in error["message"]
+        assert (await call(client, "trace", calc))["ok"]
+        waiting = asyncio.create_task(call(client, **error["retry"]))
+        assert not building.done()
+        building.cancel()
+        reply = await waiting
+    assert reply["items"][0]["calculated"]["value"] == 30

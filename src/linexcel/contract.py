@@ -23,7 +23,7 @@ import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from enum import IntEnum, StrEnum
-from typing import Any
+from typing import Any, Literal, get_args
 
 VERSION = 1
 
@@ -37,7 +37,16 @@ DEFAULT_SECONDS = 50
 #: bounds its memory and its time; nothing more is gained by bounding the first
 #: apart from it.
 DEFAULT_DEPTH, DEFAULT_NODES, MAX_NODES = 2, 200, 5_000
-DIRECTIONS = ("precedents", "dependents")
+Direction = Literal["precedents", "dependents"]
+DIRECTIONS: tuple[Direction, ...] = get_args(Direction)
+#: What the inputs that only some questions have mean, for a person and a tool.
+MEANINGS = {
+    "direction": "What the cell reads, or what reads it",
+    "depth": "How many cells away to go; ranges and names do not count",
+    "nodes": "Most cells, ranges and names to visit, over all pages",
+    "source": "List the formulas that read this workbook or this sheet, instead of "
+    "a summary.",
+}
 
 #: How the command line spells the fields of a ``Request`` that have an option,
 #: in the order it writes them. A transport that takes the fields themselves
@@ -132,7 +141,7 @@ class Request:
     #: A path, or ``@sha256:…`` for a snapshot already indexed.
     workbook: str
     refs: tuple[str, ...] = ()
-    direction: str = DIRECTIONS[0]
+    direction: Direction = DIRECTIONS[0]
     depth: int = DEFAULT_DEPTH
     nodes: int = DEFAULT_NODES
     #: The workbook or the sheet whose readers ``links`` lists.

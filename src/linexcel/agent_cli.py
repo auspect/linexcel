@@ -22,6 +22,7 @@ from linexcel.contract import (
     MAX_BYTES,
     MAX_ITEMS,
     MAX_NODES,
+    MEANINGS,
     Code,
     QueryError,
     Reply,
@@ -76,21 +77,20 @@ def add_commands(commands: Any) -> None:
                 "--direction",
                 choices=DIRECTIONS,
                 default=DIRECTIONS[0],
-                help="What the cell reads, or what reads it (default "
-                f"{DIRECTIONS[0]}).",
+                help=f"{MEANINGS['direction']} (default {DIRECTIONS[0]}).",
             )
             parser.add_argument(
                 "--depth",
                 type=int,
                 default=DEFAULT_DEPTH,
-                help="How many cells away to go; ranges and names do not count "
+                help=f"{MEANINGS['depth']} "
                 f"(default {DEFAULT_DEPTH}, at most {MAX_NODES}).",
             )
             parser.add_argument(
                 "--nodes",
                 type=int,
                 default=DEFAULT_NODES,
-                help="Most cells, ranges and names to visit, over all pages "
+                help=f"{MEANINGS['nodes']} "
                 f"(default {DEFAULT_NODES}, at most {MAX_NODES}).",
             )
         if "source" in operation.parameters:
@@ -98,8 +98,7 @@ def add_commands(commands: Any) -> None:
                 "--from",
                 dest="source",
                 metavar="NAME",
-                help="List the formulas that read this workbook or this sheet, "
-                "instead of a summary.",
+                help=MEANINGS["source"],
             )
         shown, others = operation.shown, operation.others
         listed = ", ".join(shown) + ("; also " + ", ".join(others) if others else "")

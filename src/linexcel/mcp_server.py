@@ -9,7 +9,14 @@ from dataclasses import MISSING, fields
 from typing import Any, get_type_hints
 
 from linexcel import __version__, queries
-from linexcel.contract import ARGUMENTS, Code, QueryError, Request, encode
+from linexcel.contract import (
+    ARGUMENTS,
+    MEANINGS,
+    Code,
+    QueryError,
+    Request,
+    encode,
+)
 
 
 def _arguments(name: str, operation: queries.Operation):
@@ -22,10 +29,16 @@ def _arguments(name: str, operation: queries.Operation):
         if field.name not in operation.inputs:
             continue
         default = ... if field.default is MISSING else field.default
+        if meaning := MEANINGS.get(field.name):
+            default = Field(default, description=meaning)
         if field.name == "refs":
-            default = Field(
-                min_length=1, description="Cells or ranges like Data!A1:C9."
-            )
+            meaning = "Cells or ranges like Data!A1:C9."
+            if operation.one_ref:
+                meaning = "One cell or range like Data!A1:C9."
+            if operation.calculates:
+                meaning = "One cell like Data!B2."
+            most = 1 if operation.one_ref else None
+            default = Field(min_length=1, max_length=most, description=meaning)
         if field.name == "fields":
             names = ", ".join(operation.shown + operation.others)
             default = Field(None, description=f"Select facts from {names}.")
