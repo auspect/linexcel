@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linexcel analyze` links referenced array results to the formula that owns
   them. Targeted reports retain the owner and individual result cells keep
   their row and column labels. Saved results of legacy arrays and dynamic
-  spills are identified as formula caches.
+  spills are identified as formula caches. For a single cell, the report
+  compares saved and recalculated values when both are available. For a
+  range, it shows one value per sampled cell.
 
 ### Added
 
