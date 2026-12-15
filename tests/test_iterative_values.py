@@ -134,3 +134,80 @@ def test_failed_evaluation_does_not_recover_a_cycle_as_a_number(targeted):
     assert nodes["A1"]["steps"] is None
     assert nodes["D1"]["value"] == 5
     assert nodes["E1"]["value"] == 7
+
+
+def test_a_cycle_reaches_its_readers_through_ranges_columns_and_sheets():
+    """Every reader of the cycle, direct or not, keeps its file reading."""
+    workbook = Workbook()
+    loop = workbook.active
+    loop.title = "Loop"
+    loop["A1"] = 3
+    loop["E1"] = "=F1+1"
+    loop["F1"] = "=E1+1"
+    loop["G1"] = "=F1*2"
+    loop["H1"] = "=SUM(E1:E5)"
+    loop["J1"] = "=SUM(F:F)"
+    loop["K1"] = "=A1*2"
+    workbook.create_sheet("Next sheet")["A1"] = "=Loop!G1"
+    workbook.create_sheet("Tab")["A1"] = "=SUM(Loop!E:E)+'Next sheet'!A1"
+    stream = io.BytesIO()
+    workbook.save(stream)
+    graph = analyze_workbook(stream.getvalue())["graph"]
+    sources = {
+        (node["sheet"], node["addr"]): node.get("valueSource")
+        for node in graph["nodes"]
+        if node.get("formula")
+    }
+    readers = {("Loop", a) for a in ("E1", "F1", "G1", "H1", "J1")}
+    readers |= {("Next sheet", "A1"), ("Tab", "A1")}
+    assert {cell for cell, source in sources.items() if source != "engine"} == readers
+    assert sources[("Loop", "K1")] == "engine"
+
+
+@pytest.mark.parametrize("title", ["Données", "Data.1", "TRUE"])
+def test_a_cycle_stays_located_on_a_sheet_the_engine_spells_its_own_way(title):
+    """Only the cycle and its readers lose their reading, whatever the sheet name."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = title
+    sheet["A1"] = 3
+    sheet["E1"] = "=F1+1"
+    sheet["F1"] = "=E1+1"
+    sheet["G1"] = '=INDIRECT("A1")*2'
+    sheet["K1"] = "=A1*2"
+    stream = io.BytesIO()
+    workbook.save(stream)
+    graph = analyze_workbook(stream.getvalue())["graph"]
+    sources = {
+        node["addr"]: node.get("valueSource")
+        for node in graph["nodes"]
+        if node.get("formula")
+    }
+    assert sources["K1"] == "engine"
+    assert {cell for cell, source in sources.items() if source != "engine"} == {
+        "E1",
+        "F1",
+        "G1",
+    }
+
+
+def test_a_cycle_reaches_readers_through_let_and_lambda_locals_only():
+    """A local bound to a cycle cell carries it; one bound elsewhere does not."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Loop"
+    sheet["A1"] = 3
+    sheet["E1"] = "=F1+1"
+    sheet["F1"] = "=E1+1"
+    sheet["G1"] = "=_xlfn.LET(_xlpm.x,F1,_xlpm.x*2)"
+    sheet["H1"] = "=_xlfn.LET(_xlpm.Rate,A1,_xlpm.Rate*2)"
+    sheet["I1"] = "=_xlfn.LAMBDA(_xlpm.v,_xlpm.v+1)(E1)"
+    sheet["J1"] = "=_xlfn.LAMBDA(_xlpm.v,_xlpm.v+1)(A1)"
+    stream = io.BytesIO()
+    workbook.save(stream)
+    graph = analyze_workbook(stream.getvalue())["graph"]
+    nodes = {node["addr"]: node for node in graph["nodes"] if node.get("formula")}
+    for address in ("E1", "F1", "G1", "I1"):
+        assert nodes[address].get("valueSource") != "engine", address
+    assert (nodes["H1"]["valueSource"], nodes["H1"]["value"]) == ("engine", 6)
+    assert (nodes["J1"]["valueSource"], nodes["J1"]["value"]) == ("engine", 4)

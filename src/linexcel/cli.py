@@ -516,6 +516,18 @@ def _report_recommendations(
         print(f"hint: {hint}", file=sys.stderr)
 
 
+#: The analysis worker has its own cap and names it when it stops; this is the
+#: process that reads the worker's graph back and writes the reports.
+PARENT_OUT_OF_MEMORY = (
+    "linexcel: memory_limit: the linexcel process ran out of memory after the "
+    "analysis, while reading its graph back or writing the reports. Its limit "
+    "is the memory free on this machine: --memory-mb caps only the analysis "
+    "worker, and no linexcel option raises this one. Free memory, or ask for "
+    "less: --no-html skips the HTML report, and --target SHEET!A1 keeps only "
+    "the cells that feed one cell. Only the reports listed above are complete."
+)
+
+
 def _run_analyze(args: argparse.Namespace) -> int:
     from linexcel import analyze as analyze_workbook
     from linexcel.structure import inspect_workbook
@@ -633,11 +645,11 @@ def _run_analyze(args: argparse.Namespace) -> int:
             )
 
     if args.json_path:
-        payload = result.to_json(indent=2)
         if str(args.json_path) == "-":
-            sys.stdout.write(payload + "\n")
+            result.write_json(sys.stdout, indent=2)
+            sys.stdout.write("\n")
         else:
-            args.json_path.write_text(payload, encoding="utf-8")
+            result.save_json(args.json_path, indent=2)
             print(f"JSON:  {args.json_path}", file=sys.stderr)
 
     if not args.no_html:
@@ -730,7 +742,11 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 args.output.write_text(text, encoding="utf-8")
             return 3 if report["status"] == "partial" else 0
-        return _run_analyze(args)
+        try:
+            return _run_analyze(args)
+        except MemoryError:
+            print(PARENT_OUT_OF_MEMORY, file=sys.stderr)
+            return 2
     except KeyboardInterrupt:
         return 130
     except (ValueError, OSError, RuntimeError) as exc:

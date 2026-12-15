@@ -648,7 +648,7 @@ def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
         page.wait_for_function(
             "document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
         )
-        assert page.locator(".react-flow__minimap").is_visible()
+        assert page.locator(".react-flow__minimap").count() == 0
         assert len(operations) == 1 and operations[0]["operation"] == "build_graph"
         assert not any(op["operation"] == "evaluate" for op in operations)
         assert operations[0]["budget"]["seconds"] == 3600
@@ -709,9 +709,8 @@ def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
             assert page.locator("#graph-build-status").is_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.locator("#tab-graph").click()
-        if page.locator("#graph-neighborhood").is_hidden():
-            open_graph_options(page)
-        page.locator("#graph-neighborhood").click()
+        # Searching a cell from the overview already landed in its neighborhood.
+        assert page.locator("#graph-neighborhood").is_hidden()
         fail_view = True
         open_graph_options(page)
         page.locator("#graph-build").click()

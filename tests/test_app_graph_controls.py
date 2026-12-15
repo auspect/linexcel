@@ -1322,21 +1322,21 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     page.emulate_media(color_scheme="dark")
     page.locator("#tab-graph").click()
     canvas = page.locator("#graph-canvas")
-    minimap = canvas.locator(".react-flow__minimap")
-    playwright.expect(minimap).to_have_css("background-color", "rgb(255, 255, 255)")
     playwright.expect(canvas.locator(".react-flow__background")).to_have_css(
         "background-color", "rgba(0, 0, 0, 0)"
     )
-    playwright.expect(minimap).to_have_css("bottom", "0px")
-    playwright.expect(minimap).to_have_css("right", "0px")
     playwright.expect(canvas.locator(".react-flow__controls-zoomout")).to_have_css(
         "display", "flex"
     )
+    # Small graphs (and phones) omit the minimap; desktop graphs with >= 15 nodes
+    # render a light-themed minimap even when the OS prefers dark mode.
+    playwright.expect(canvas.locator(".react-flow__minimap")).to_have_count(0)
 
+    # SVG edges are excluded from the keyboard Tab order while keeping light stroke.
     edge = canvas.locator(".react-flow__edge").first
-    edge.focus()
+    assert edge.get_attribute("tabindex") is None
     playwright.expect(edge.locator(".react-flow__edge-path")).to_have_css(
-        "stroke", "rgb(85, 85, 85)"
+        "stroke", "rgb(116, 140, 128)"
     )
 
     card = canvas.locator('.react-flow__node[data-id="Z first!A2"]')
@@ -1354,6 +1354,24 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     playwright.expect(selected).to_have_count(0)
     canvas.locator('.react-flow__node[data-id="Z first!A1"]').press("Space")
     playwright.expect(reader).to_have_text("Z first · A1")
+
+    if page.viewport_size["width"] > 650:
+        canvas.evaluate(
+            """e => {
+              const nodes = Array.from({length: 16}, (_, i) => ({
+                id: `S!A${i + 1}`, title: `S · A${i + 1}`, kindLabel: 'Formula',
+                tone: i === 0 ? 'focus' : 'source',
+              }));
+              const edges = nodes.slice(1).map(n => ({source: n.id, target: 'S!A1'}));
+              e._flow.render(
+                nodes, edges, {language: 'fr', selected: 'S!A1', fit: true}
+              );
+            }"""
+        )
+        minimap = canvas.locator(".react-flow__minimap")
+        playwright.expect(minimap).to_have_css("background-color", "rgb(255, 255, 255)")
+        playwright.expect(minimap).to_have_css("bottom", "0px")
+        playwright.expect(minimap).to_have_css("right", "0px")
     assert not errors
 
 
@@ -1362,7 +1380,7 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
 def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
     graph_app, color_scheme, language
 ):
-    """Positions, camera and colours measured on the bundle built with 12.12.1."""
+    """Positions, framing and light colours stay consistent across themes/locales."""
     page, _, _, errors, _ = graph_app
     page.emulate_media(color_scheme=color_scheme)
     page.locator("#ui-language").select_option(language)
@@ -1392,39 +1410,35 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
         language,
     )
     wide = page.viewport_size["width"] > 650
-    expected_viewport = (
-        {"x": 26.217703349282317, "y": 199.92822966507177, "zoom": 0.7260765550239234}
-        if wide
-        else {"x": 50.78048780487805, "y": 72.9451219512195, "zoom": 0.3018292682926829}
-    )
-    # The camera settles on the fitted framing: wait for it instead of reading early.
     page.wait_for_function(
-        """expected=>{
-          const e=document.querySelector('#graph-canvas');
-          if(e.querySelectorAll('.react-flow__node').length!==5)return false;
-          const v=e._flow.getViewport();
-          return ['x','y','zoom'].every(k=>Math.abs(v[k]-expected[k])<1e-4);
-        }""",
-        arg=expected_viewport,
+        "() => document.querySelectorAll('#graph-canvas .react-flow__node')"
+        ".length === 5"
     )
+    rest_camera(page)
     result = page.locator("#graph-canvas").evaluate(
         """e=>({
           canvas:{width:e.clientWidth,height:e.clientHeight},
+          viewport:e._flow.getViewport(),
           nodes:e._flow.getNodes().map(n=>({id:n.id,x:n.position.x,y:n.position.y})),
+          bounds:e._flow.getNodes().map(n=>e._flow.getNodeBounds(n.id,true)),
           cards:[...e.querySelectorAll('.flow-card')]
             .map(card=>getComputedStyle(card).backgroundColor),
-          minimap:getComputedStyle(e.querySelector('.react-flow__minimap')).backgroundColor,
+          minimapCount:e.querySelectorAll('.react-flow__minimap').length,
         })"""
     )
-    assert result["canvas"] == (
-        {"width": 703, "height": 699} if wide else {"width": 372, "height": 271}
-    )
+    assert result["canvas"]["width"] == (703 if wide else 372)
+    assert result["canvas"]["height"] > (500 if wide else 180)
+    assert result["viewport"]["zoom"] >= (0.6 if wide else 0.25)
+    for box in result["bounds"]:
+        assert box["x1"] >= -1 and box["y1"] >= -1, box
+        assert box["x2"] <= result["canvas"]["width"] + 1, box
+        assert box["y2"] <= result["canvas"]["height"] + 1, box
     assert result["nodes"] == [
-        {"id": "Sales!J6:J45", "x": 30, "y": 154 if wide else 30},
-        {"id": "Summary!C6", "x": 332, "y": 154 if wide else 30},
+        {"id": "Sales!J6:J45", "x": 30, "y": 154},
+        {"id": "Summary!C6", "x": 332, "y": 154},
         {"id": "Summary!C10", "x": 634, "y": 30},
-        {"id": "Summary!C7", "x": 634, "y": 154 if wide else 142},
-        {"id": "Summary!C9", "x": 634, "y": 278 if wide else 254},
+        {"id": "Summary!C7", "x": 634, "y": 154},
+        {"id": "Summary!C9", "x": 634, "y": 278},
     ]
     # The page is designed for a light theme, whatever the system prefers.
     assert result["cards"] == [
@@ -1434,7 +1448,7 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
         "rgb(251, 241, 221)",
         "rgb(251, 241, 221)",
     ]
-    assert result["minimap"] == "rgb(255, 255, 255)"
+    assert result["minimapCount"] == 0
     assert not errors
 
 

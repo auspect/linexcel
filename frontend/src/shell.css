@@ -108,12 +108,6 @@
 .workspace-active #view-graph > .calculation-policy {
   display: none;
 }
-.workspace-active #view-graph > .graph-toolbar,
-.workspace-active #view-graph > .graph-primary-controls,
-.workspace-active #view-graph > .graph-actions,
-.workspace-active #view-graph > .graph-context-actions {
-  display: none;
-}
 .workspace-active .graph-investigation {
   flex: 1;
   min-height: 0;
@@ -125,9 +119,14 @@
   position: relative;
   min-height: 0;
   height: 100%;
+  display: flex;
+  flex-direction: column;
 }
-.workspace-active .graph-investigation #graph-canvas {
-  height: 100% !important;
+.workspace-active .graph-investigation #graph-canvas,
+.graph-focus-mode #graph-canvas {
+  flex: 1;
+  min-height: 0;
+  height: auto !important;
   border: 0;
   border-radius: 0;
 }
@@ -186,6 +185,40 @@
 .workspace-active .calculation-policy .help {
   display: none;
 }
+.inspector-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inspector-head-row > :first-child {
+  min-width: 0;
+  flex: 1;
+}
+.inspector-head-row > button {
+  flex: none;
+}
+.inspector-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0 0 6px;
+}
+.inspector-label {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.inspector-coord {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .inspector-summary .formula {
   margin: 8px 0;
   padding: 8px;
@@ -193,6 +226,25 @@
   overflow: auto;
   font-size: 13px;
   line-height: 1.5;
+}
+.formula-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+.formula-chip {
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 12px;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.formula-chip-more {
+  font-size: 12px;
+  color: var(--muted);
 }
 .inspector-values {
   display: flex;
@@ -205,7 +257,10 @@
   background: #edf4f0;
   border: 1px solid var(--line);
   border-radius: 6px;
+  white-space: normal;
   overflow-wrap: anywhere;
+  text-overflow: clip;
+  overflow: visible;
 }
 .inspector-decomposition {
   margin: 12px 0 !important;
@@ -291,6 +346,10 @@
 .step-card > summary .step-engine {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .step-columns {
   min-height: 26px;
@@ -353,9 +412,6 @@
 .graph-reader-body .value-card strong {
   font-size: 17px;
 }
-.graph-reader-body .value-card .help {
-  display: none;
-}
 .graph-reader-footer {
   padding: 6px 10px;
 }
@@ -364,32 +420,31 @@
   min-height: 30px;
 }
 .graph-hud {
-  left: 0;
-  right: 0;
-  margin: 10px;
-  z-index: 7;
+  flex: none;
+  position: relative;
+  margin: 0;
+  z-index: 10;
 }
 .graph-hud .graph-docked-controls {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
-  padding: 8px;
-  background: #ffffffed;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 2px 10px #1833310d;
+  padding: 4px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 .graph-hud .graph-toolbar {
-  flex: 1;
-  min-width: 160px;
+  flex: 1 1 120px;
+  min-width: 120px;
   margin: 0;
-  gap: 6px;
+  gap: 4px;
 }
 .graph-hud .graph-toolbar input {
-  min-width: 80px;
-  width: 160px;
-  padding: 6px 8px;
+  flex: 1 1 120px;
+  min-width: 100px;
+  width: 0;
+  padding: 5px 8px;
 }
 .graph-hud .graph-primary-controls {
   display: flex;
@@ -421,7 +476,11 @@
 .graph-hud .graph-context-actions {
   margin: 0;
   display: flex;
+  flex: none;
   gap: 4px;
+}
+.graph-hud .graph-context-actions:not(:has(> button:not([hidden]))) {
+  display: none !important;
 }
 .graph-hud .graph-zoom-controls {
   display: none;
@@ -456,10 +515,11 @@
   width: min(440px, 100%);
 }
 .react-flow__panel.graph-breadcrumb-panel {
-  top: calc(var(--graph-hud-height, 50px) + 18px);
-  margin: 0 12px;
+  top: 8px;
+  left: 0;
+  margin: 0 10px;
   z-index: 6;
-  max-width: calc(100% - 24px);
+  max-width: calc(100% - 20px);
 }
 .graph-breadcrumb-panel #graph-breadcrumbs {
   margin: 0;
@@ -476,14 +536,20 @@
   left: 48px;
   bottom: 0;
   margin: 6px;
+  max-width: calc(100% - 60px);
+  pointer-events: none;
+}
+.react-flow:has(.react-flow__minimap) .react-flow__panel.graph-status-panel {
   /* Leave the vertical zoom controls (left) and the 200 px minimap (right, 15 px margin) visible. */
   max-width: calc(100% - 48px - 12px - 223px);
-  pointer-events: none;
 }
 /* Narrow canvases lay the zoom controls out horizontally: sit above them instead. */
 .react-flow.flow-portrait .react-flow__panel.graph-status-panel {
   left: 0;
   bottom: 64px;
+  max-width: calc(100% - 12px);
+}
+.react-flow.flow-portrait:has(.react-flow__minimap) .react-flow__panel.graph-status-panel {
   max-width: calc(100% - 12px - 223px);
 }
 .graph-status-panel #graph-notice {
@@ -739,7 +805,7 @@
     font-size: 11px !important;
   }
   .react-flow__panel.graph-breadcrumb-panel {
-    top: calc(var(--graph-hud-height, 84px) + 12px);
+    top: 8px;
     margin: 0 8px;
   }
   .graph-breadcrumb-panel button {
@@ -779,9 +845,9 @@
   }
   .step-card > summary,
   .step-columns {
-    grid-template-columns: minmax(90px, 1fr) minmax(0, 1fr) 55px;
+    grid-template-columns: minmax(90px, 1fr) minmax(0, 1fr) minmax(60px, auto);
     font-size: 11px;
-    gap: 4px;
+    gap: 6px;
   }
   .step-card .step-cache,
   .step-columns > span:nth-child(3) {
@@ -806,37 +872,55 @@
 }
 
 @media (max-width: 650px) {
+  .graph-hud .graph-docked-controls {
+    flex-wrap: nowrap;
+    gap: 3px;
+    padding: 4px;
+  }
   .graph-hud #graph-options {
     display: block;
+    flex: none;
   }
   .graph-hud .graph-primary-controls {
-    display: flex;
+    display: none !important;
   }
   .graph-hud .graph-depth-control {
     display: none;
   }
   .graph-hud .graph-sheet-control select {
-    min-height: 40px;
+    min-height: 44px;
     width: 120px;
   }
   .graph-hud #graph-options summary {
-    min-height: 40px;
+    min-height: 44px;
   }
   .graph-breadcrumb-panel {
-    top: calc(var(--graph-hud-height, 84px) + 12px);
+    top: 8px;
   }
 }
 
 @media (max-width: 650px) {
   .graph-hud .graph-toolbar {
-    min-width: 100px;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 3px;
   }
   .graph-hud .graph-toolbar input {
-    width: 90px;
-    min-width: 0;
+    flex: 1 1 120px;
+    width: 0;
+    min-width: 120px;
   }
-  .graph-hud #graph-fullscreen {
+  .graph-hud #graph-back,
+  .graph-hud #graph-fullscreen,
+  .graph-hud #graph-fit,
+  .graph-hud #graph-neighborhood,
+  .graph-hud #graph-options > summary {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+    gap: 0;
     font-size: 0 !important;
+    justify-content: center;
   }
   .graph-hud #graph-options[open] .graph-depth-control {
     display: flex;
@@ -854,6 +938,10 @@
   }
   .graph-hud #graph-options[open] > summary {
     width: 100%;
+    font-size: 13px !important;
+    justify-content: flex-start;
+    padding: 0 8px;
+    gap: 6px;
   }
 }
 
@@ -921,8 +1009,9 @@ body.workspace-active #view-graph.graph-focus-mode {
   border-radius: 0;
 }
 .graph-reader-heading { position: relative; }
-.graph-reader-heading #graph-recalculate { position: absolute; right: 10px; top: 8px; min-height: 36px; }
-.graph-reader-heading h3 { padding-right: 110px; }
+.graph-reader-heading .inspector-head-row { margin-bottom: 6px; }
+.graph-reader-heading h3 { margin: 0; }
+.graph-reader-heading #graph-recalculate { min-height: 36px; }
 .graph-breadcrumb-panel #graph-breadcrumbs { flex-wrap: nowrap; max-width: 100%; }
 .graph-breadcrumb-panel #graph-breadcrumbs button { min-width: 0; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-breadcrumb-panel #graph-ancestors { width: 48px; min-width: 48px; padding: 4px; min-height: 30px; }
@@ -941,10 +1030,11 @@ body.workspace-active #view-graph.graph-focus-mode {
   .step-card > summary { min-height: 44px; }
   .graph-hud #graph-neighborhood { width: 44px; }
   .graph-hud #graph-fullscreen { min-width: 44px; }
-  .react-flow__panel.graph-status-panel,
+  .react-flow .react-flow__panel.graph-status-panel,
+  .react-flow.flow-portrait .react-flow__panel.graph-status-panel,
   .hierarchy-view .react-flow__panel.graph-status-panel {
-    display: block; left: 150px; bottom: 7px; margin: 0;
-    max-width: calc(100% - 268px); font-size: 10px;
+    display: block; left: 156px; bottom: 18px; margin: 0;
+    max-width: calc(100% - 166px); font-size: 11px;
   }
   .flow-mobile-status { display: block; padding: 3px; border-radius: 4px; background: #ffffffeb; text-align: center; }
   .graph-status-panel .graph-docked-controls > * { display: none !important; }
@@ -952,17 +1042,17 @@ body.workspace-active #view-graph.graph-focus-mode {
     display: block !important; position: absolute; bottom: 45px; left: -140px;
     width: calc(var(--graph-stage-width, 100vw) - 28px); max-height: 74px; overflow: auto;
   }
-  .graph-reader-heading { padding: 6px 10px 0; min-height: 48px; }
-  .graph-reader-heading h3 { margin: 8px 0; padding-right: 105px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .graph-reader-heading .formula { display: none; }
-  .graph-reader-heading #graph-recalculate { top: 2px; }
+  .graph-reader-heading { padding: 8px 10px 0; }
+  .graph-reader-heading h3 { margin: 0; overflow-wrap: anywhere; }
+  .graph-reader-heading .formula { display: block; margin: 6px 0 8px; max-height: 64px; overflow: auto; }
   .graph-reader-tabs { padding: 0 8px; }
-  .graph-reader-body { padding: 5px 10px 12px; }
-  .graph-reader-body .inspector-values { flex-wrap: nowrap; gap: 6px; margin: 0 0 4px; font-size: 10px; }
-  .graph-reader-body .inspector-values span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 5px; }
+  .graph-reader-body { padding: 8px 10px 12px; }
+  .graph-reader-body .inspector-values { flex-wrap: wrap; gap: 6px; margin: 0 0 8px; font-size: 12px; }
+  .graph-reader-body .inspector-values span { min-width: 0; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; padding: 4px 8px; }
   .graph-reader-body .inspector-decomposition > h3 { font-size: 12px; margin: 3px 0; }
   .graph-reader-body .inspector-decomposition > .help { display: none; }
   .graph-reader-body .step-columns { min-height: 22px; padding: 2px 0; }
+  .formula-chip { min-height: 44px; min-width: 44px; padding: 6px 10px; }
 }
 
 @media (min-width: 1101px) {
