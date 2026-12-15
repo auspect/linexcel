@@ -56,6 +56,7 @@ class CellLabelIndex:
         self.db = sqlite3.connect(":memory:")
         self.db.execute("CREATE VIRTUAL TABLE boxes USING rtree(id,s1,s2,r1,r2,c1,c2)")
         self.sheets: dict[str, int] = {}
+        self._kinds_by_sheet: dict[str, set[str]] = {}
         self.records: dict[int, tuple[str, str, Any]] = {}
         records = (
             (("merge", sheet, bounds, (sheet, bounds)) for sheet, bounds in merges),
@@ -66,6 +67,7 @@ class CellLabelIndex:
                 r1, c1, r2, c2 = bounds
                 key = len(self.records)
                 sheet_id = self.sheets.setdefault(sheet, len(self.sheets))
+                self._kinds_by_sheet.setdefault(sheet, set()).add(kind)
                 self.records[key] = (kind, sheet, record)
                 self.db.execute(
                     "INSERT INTO boxes VALUES (?,?,?,?,?,?,?)",
@@ -86,7 +88,12 @@ class CellLabelIndex:
     def close(self) -> None:
         self.db.close()
 
+    def has_merges(self, sheet: str) -> bool:
+        return "merge" in self._kinds_by_sheet.get(sheet, ())
+
     def boxes(self, sheet: str, row: int, column: int, kind: str) -> list:
+        if kind not in self._kinds_by_sheet.get(sheet, ()):
+            return []
         hits = []
         for (key,) in self.db.execute(
             "SELECT id FROM boxes WHERE s1=? AND s2=? "

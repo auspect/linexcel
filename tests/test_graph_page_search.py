@@ -659,3 +659,59 @@ def test_cursor_pagination_partitions_ranked_results_and_rejects_bad_or_stale_cu
     os.utime(idx, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
     with pytest.raises(StaleCursorError):
         graph_page(idx, query="Metric", limit=5, cursor=first_cursor)
+
+
+def test_exact_label_beats_label_cap_and_reports_partial(tmp_path):
+    """More than 2,000 substring labels must not hide an exact headline label."""
+    book = Workbook()
+    ledger = book.active
+    ledger.title = "Ledger"
+    for row in range(1, 2501):
+        ledger.append([f"EBITDA adjustment {row}", row, f"=B{row}*2"])
+    summary = book.create_sheet("Summary")
+    summary["A1"] = "EBITDA"
+    summary["B1"] = "=SUM(Ledger!C1:C10)"
+
+    xlsx = tmp_path / "long_ledger.xlsx"
+    idx = tmp_path / "index.sqlite"
+    book.save(xlsx)
+    build_index(xlsx, idx)
+
+    page = graph_page(idx, query="EBITDA", limit=20)
+    ids = [n["id"] for n in page["nodes"]]
+    assert ids[0] == "Summary!B1", ids[:5]
+    assert page["pagination"]["partial"] is True
+
+
+def test_large_table_header_cap_reports_partial(tmp_path):
+    """A table with > 500 rows capped on header expansion must mark partial=True."""
+    book = Workbook()
+    ws = book.active
+    ws.title = "TableSheet"
+    ws.append(["Item", "BonusPool"])
+    for row in range(1, 1201):
+        ws.append([f"Row {row}", row * 10])
+    ws.add_table(Table(displayName="tblBig", ref="A1:B1201"))
+
+    xlsx = tmp_path / "big_table.xlsx"
+    idx = tmp_path / "index.sqlite"
+    book.save(xlsx)
+    build_index(xlsx, idx)
+
+    page = graph_page(idx, query="BonusPool", limit=20)
+    assert page["pagination"]["partial"] is True
+
+
+def test_non_capped_search_reports_partial_false(labelled_index):
+    assert graph_page(labelled_index, query="EBITDA")["pagination"]["partial"] is False
+    assert graph_page(labelled_index)["pagination"]["partial"] is False
+
+
+def test_oversized_or_deeply_nested_cursor_raises_invalid_cursor(labelled_index):
+    import base64
+
+    nested = "s1." + base64.urlsafe_b64encode(
+        b"[" * 30000 + b"]" * 30000
+    ).decode().rstrip("=")
+    with pytest.raises(InvalidCursorError):
+        graph_page(labelled_index, query="EBITDA", cursor=nested)

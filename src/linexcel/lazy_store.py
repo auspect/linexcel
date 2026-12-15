@@ -897,75 +897,6 @@ class WorkbookIndex(Mapping):
         ):
             yield "node", row
 
-    def _search(self, *, sheet, where, args, accept, wanted):
-        """A search's first ``wanted`` items and its grid matches, in one pass.
-
-        The items are those ``_import_order`` gives, in its order, as
-        ``("node", row)`` without data or ``("grid", (sheet, row, col, raw))``.
-        Once ``wanted`` are kept, the rest of each grid is only counted: no
-        more node rows are read or merged.
-        """
-        columns = "seq,id,kind,sheet,row,col"
-        end, order = self._layout_info()
-        by_sheet, sheet_args = ("AND sheet IS ? ", (sheet,)) if sheet else ("", ())
-        extra = f"AND ({where}) " if where else ""
-        found: list[tuple] = []
-        matched = 0
-        keeping = True
-
-        def matching(name):
-            # Counts each grid cell that matches as the scan reaches it, and
-            # yields it only while the page still needs items.
-            nonlocal matched
-            for r, c, *raw in self.grid.scan(name):
-                if accept(name, r, c, raw):
-                    matched += 1
-                    if keeping:
-                        yield r, c, 1, (name, r, c, raw)
-
-        for row in self.db.execute(
-            f"SELECT {columns} FROM nodes WHERE seq<=? AND NOT {_CELL_KINDS} "
-            f"{by_sheet}{extra}ORDER BY seq",
-            (end, *sheet_args, *args),
-        ):
-            if len(found) >= wanted:
-                break
-            found.append(("node", row))
-        for name in order:
-            if sheet and name != sheet:
-                continue
-            cells = matching(name)
-            if len(found) < wanted:
-                nodes = (
-                    (row[4] or 0, row[5] or 0, 0, row)
-                    for row in self.db.execute(
-                        f"SELECT {columns} FROM nodes WHERE sheet=? AND seq<=? "
-                        f"AND {_CELL_KINDS} {extra}ORDER BY row,col,seq",
-                        (name, end, *args),
-                    )
-                )
-                # heapq.merge ends with ``yield from`` the last iterator left:
-                # leaving the merge would close ``cells`` with it. An iterator
-                # without ``close`` keeps the scan open for counting.
-                kept = iter(cells.__next__, None)
-                for *_, source, item in heapq.merge(nodes, kept, key=_merge_key):
-                    found.append(("grid" if source else "node", item))
-                    if len(found) >= wanted:
-                        break
-            keeping = len(found) < wanted
-            for _ in cells:  # the rest of the sheet: counted, not kept
-                pass
-        if len(found) < wanted:
-            for row in self.db.execute(
-                f"SELECT {columns} FROM nodes WHERE seq>? {by_sheet}{extra}"
-                "ORDER BY seq",
-                (end, *sheet_args, *args),
-            ):
-                if len(found) >= wanted:
-                    break
-                found.append(("node", row))
-        return found, matched
-
     def _sheet_merge(self, sheet, bounds, node_sql, node_args, *, accept=None):
         """One sheet's node rows and grid cells, by row and column.
 
@@ -3593,10 +3524,12 @@ class StaleCursorError(ValueError):
 
 _CURRENCY_WRAP = re.compile(r"^[€$£¥]\s*|\s*[€$£¥]$")
 _DIGIT_SIGN = re.compile(r"[0-9][+-]")
+_NUM_TEXT_CHARS = frozenset("0123456789.+-e")
 _TEXT_STORAGE_TYPES = frozenset({"s", "str", "inlineStr"})
 _FORMULA_KINDS = frozenset({"cell", "array_result"})
 MAX_LABEL_SOURCES = 2000
 MAX_TABLE_LABEL_CELLS = 500
+MAX_CURSOR_CHARS = 512
 
 
 def _cursor_digest(*parts) -> str:
@@ -3616,7 +3549,11 @@ def _encode_page_cursor(query_digest: str, revision_digest: str, offset: int) ->
 def _decode_page_cursor(
     cursor: str, expected_query: str, expected_revision: str
 ) -> int:
-    if not isinstance(cursor, str) or not cursor.startswith("s1."):
+    if (
+        not isinstance(cursor, str)
+        or len(cursor) > MAX_CURSOR_CHARS
+        or not cursor.startswith("s1.")
+    ):
         raise InvalidCursorError("Curseur de pagination invalide")
     text = cursor[3:]
     try:
@@ -3634,7 +3571,7 @@ def _decode_page_cursor(
             or seal != _cursor_digest(q_dig, r_dig, offset)
         ):
             raise ValueError
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         raise InvalidCursorError("Curseur de pagination invalide") from None
     if q_dig != expected_query:
         raise InvalidCursorError("Ce curseur correspond à une autre recherche")
@@ -3717,6 +3654,13 @@ class _BoundedTopK:
             evicted = heapq.heapreplace(self._heap, entry)
             del self._by_id[evicted.node_id]
             self._by_id[node_id] = entry
+
+    def would_reject_row(self, tier: int, sub: int, s_ord: int, row: int) -> bool:
+        if self.limit <= 0:
+            return True
+        if len(self._heap) < self.limit:
+            return False
+        return (tier, sub, s_ord, row) > self._heap[0].rank[:4]
 
     def sorted_entries(self) -> list[_WorstFirst]:
         return sorted(self._heap, key=lambda item: item.rank)
@@ -3859,14 +3803,14 @@ def _search_ranked(
     kind: str | None,
     offset: int,
     limit: int,
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict], int, bool]:
     """Bounded, ranked workspace search over ids, formulas, values and nearbyLabels.
 
     Reads each grid cell at most once, keeps at most ``offset + limit`` ranked
-    items in memory, and verifies label-matched candidates through
-    ``WorkbookIndex.cell_labels`` so search agrees with the inspector.
+    items in memory, expands exact-text labels ahead of substring labels, and
+    reports ``partial=True`` whenever a label or table expansion cap is reached.
     """
-    from linexcel.cell_labels import SCAN_DISTANCE
+    from linexcel.cell_labels import MAX_BLANK_RUN, SCAN_DISTANCE
     from linexcel.cell_labels import _text as _label_text
     from linexcel.refs import num_to_col
 
@@ -3962,21 +3906,27 @@ def _search_ranked(
 
     topk = _BoundedTopK(offset + limit)
     total = 0
-    label_sources: list[tuple[str, int, int]] = []
+    exact_sources: list[tuple[str, int, int]] = []
+    sub_sources: list[tuple[str, int, int]] = []
     label_source_seen: set[tuple[str, int, int]] = set()
+    label_cap_hit = False
+    table_cap_hit = False
 
-    def _record_label_source(s: str | None, r: int | None, c: int | None) -> None:
-        if (
-            s is None
-            or r is None
-            or c is None
-            or len(label_sources) >= MAX_LABEL_SOURCES
-        ):
+    def _record_label_source(
+        s: str | None, r: int | None, c: int | None, exact: bool = False
+    ) -> None:
+        nonlocal label_cap_hit
+        if s is None or r is None or c is None:
             return
         key = (s, r, c)
-        if key not in label_source_seen:
-            label_source_seen.add(key)
-            label_sources.append(key)
+        if key in label_source_seen:
+            return
+        bucket = exact_sources if exact else sub_sources
+        if len(bucket) >= MAX_LABEL_SOURCES:
+            label_cap_hit = True
+            return
+        label_source_seen.add(key)
+        bucket.append(key)
 
     # Pass 1: Direct matches from the ``nodes`` table.
     where, args = _filters(sheet, query, kind, reference, num_ranges=num_ranges)
@@ -4010,7 +3960,7 @@ def _search_ranked(
                 if needle in _ascii_lower(raw_val):
                     is_exact_text = _ascii_lower(raw_val.strip()) == stripped_needle
                     if _label_text(raw_val) is not None:
-                        _record_label_source(nsheet, nrow, ncol)
+                        _record_label_source(nsheet, nrow, ncol, is_exact_text)
         elif nkind == "name":
             short = nid.rsplit(":", 1)[-1]
             is_exact_text = _ascii_lower(short) == stripped_needle
@@ -4057,8 +4007,8 @@ def _search_ranked(
             l_where += " AND sheet=?"
             l_args.append(sheet)
         for nsheet, nrow, ncol, blob in store.db.execute(
-            "SELECT sheet,row,col,data FROM nodes" + l_where + " LIMIT ?",
-            [*l_args, MAX_LABEL_SOURCES],
+            "SELECT sheet,row,col,data FROM nodes" + l_where,
+            l_args,
         ):
             unpacked = _unpack(blob)
             raw_val = unpacked.get("value")
@@ -4068,7 +4018,12 @@ def _search_ranked(
                 and isinstance(raw_val, str)
                 and _label_text(raw_val) is not None
             ):
-                _record_label_source(nsheet, nrow, ncol)
+                _record_label_source(
+                    nsheet,
+                    nrow,
+                    ncol,
+                    _ascii_lower(raw_val.strip()) == stripped_needle,
+                )
 
     # Pass 2: Single pass over grid sheets for direct matches and text label sources.
     include_grid_matches = kind in {None, "input"}
@@ -4108,21 +4063,31 @@ def _search_ranked(
     if include_grid_matches or scan_grid_for_labels:
         formats = store.grid.formats
         search_text = store.grid.search_text
+        num_text_possible = set(needle) <= _NUM_TEXT_CHARS
         for name in layout_sheets:
             if (sheet and name != sheet) or name not in store.grid.sheets:
                 continue
+            s_ord = sheet_order.get(name, fallback_sheet_ord)
             for r, c, *raw_list in store.grid.scan(name):
                 raw = tuple(raw_list)
                 value, fmt, _ = raw
                 fmt_kind, _, date_kind, _ = formats[fmt]
                 is_text = fmt_kind in _TEXT_STORAGE_TYPES and type(value) is str
                 text_matched = is_text and (needle in _ascii_lower(value))
-                if text_matched and _label_text(value) is not None:
-                    _record_label_source(name, r, c)
+                is_exact_text = False
+                if text_matched:
+                    is_exact_text = _ascii_lower(value.strip()) == stripped_needle
+                    if _label_text(value) is not None:
+                        _record_label_source(name, r, c, is_exact_text)
                 if not include_grid_matches:
                     continue
                 id_matched = _grid_id_matches(name, r, c)
-                val_matched = text_matched if is_text else like(search_text(raw))
+                if is_text:
+                    val_matched = text_matched
+                elif fmt_kind == "n" and not date_kind and not num_text_possible:
+                    val_matched = False
+                else:
+                    val_matched = like(search_text(raw))
                 num_val = (
                     float(value)
                     if num_ranges and fmt_kind == "n" and not date_kind
@@ -4131,12 +4096,18 @@ def _search_ranked(
                 num_matched = _in_num_ranges(num_val)
                 if not (id_matched or val_matched or num_matched):
                     continue
-                nid = cell_id(name, r, c)
-                is_exact_text = text_matched and (
-                    _ascii_lower(value.strip()) == stripped_needle
-                )
-                is_exact_num = num_matched and _is_exact_num(num_val)
                 total += 1
+                is_exact_num = num_matched and _is_exact_num(num_val)
+                if reference is None:
+                    tier = 3 if is_text else 2
+                    sub = (
+                        (0 if is_exact_text else 1)
+                        if is_text
+                        else (1 if is_exact_num else (2 if num_matched else 3))
+                    )
+                    if topk.would_reject_row(tier, sub, s_ord, r):
+                        continue
+                nid = cell_id(name, r, c)
                 rank = _rank_key(
                     node_id=nid,
                     node_kind="input",
@@ -4158,6 +4129,20 @@ def _search_ranked(
         formats = store.grid.formats
         search_text = store.grid.search_text
         probed_ids: set[str] = set()
+        probed_coords: set[tuple[str, int, int]] = set()
+        sheet_has_nodes_cache: dict[str, bool] = {}
+
+        def _sheet_has_node_cells(s: str) -> bool:
+            cached = sheet_has_nodes_cache.get(s)
+            if cached is None:
+                cached = sheet_has_nodes_cache[s] = (
+                    store.db.execute(
+                        f"SELECT 1 FROM nodes WHERE sheet=? AND {_CELL_KINDS} LIMIT 1",
+                        (s,),
+                    ).fetchone()
+                    is not None
+                )
+            return cached
 
         def _node_matched_directly(
             nid: str,
@@ -4267,58 +4252,64 @@ def _search_ranked(
             *,
             cell_budget: int | None = None,
         ) -> None:
+            nonlocal table_cap_hit
             if r1 > r2 or c1 > c2:
                 return
             seen_coords: set[tuple[int, int]] = set()
-            sql = (
-                "SELECT seq,id,kind,row,col,formula,search_value,"
-                "CASE WHEN kind='input' THEN data ELSE NULL END "
-                f"FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
-                f"AND col BETWEEN ? AND ? AND {_CELL_KINDS}"
-            )
-            q_args: list[Any] = [s, r1, r2, c1, c2]
-            if cell_budget is not None:
-                sql += " LIMIT ?"
-                q_args.append(cell_budget)
             added = 0
-            for (
-                seq,
-                nid,
-                nkind,
-                nrow,
-                ncol,
-                formula,
-                search_value,
-                input_blob,
-            ) in store.db.execute(sql, q_args):
-                seen_coords.add((nrow, ncol))
-                if nkind == "input" and input_blob is not None:
-                    unpacked = _unpack(input_blob)
-                    if (
-                        not unpacked.get("formula")
-                        and unpacked.get("sourceDataType") in _TEXT_STORAGE_TYPES
-                    ):
-                        continue
-                num_val = _node_numeric_value(search_value) if num_ranges else None
-                _consider_label_candidate(
-                    nid=nid,
-                    nkind=nkind,
-                    nsheet=s,
-                    nrow=nrow,
-                    ncol=ncol,
-                    source_flag=0,
-                    seq=seq,
-                    loader=_node_loader(nid),
-                    already_direct=_node_matched_directly(
-                        nid, nkind, s, nrow, ncol, formula, search_value
-                    ),
-                    num_val=num_val,
+            if _sheet_has_node_cells(s):
+                sql = (
+                    "SELECT seq,id,kind,row,col,formula,search_value,"
+                    "CASE WHEN kind='input' THEN data ELSE NULL END "
+                    f"FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
+                    f"AND col BETWEEN ? AND ? AND {_CELL_KINDS}"
                 )
-                added += 1
+                q_args: list[Any] = [s, r1, r2, c1, c2]
+                if cell_budget is not None:
+                    sql += " LIMIT ?"
+                    q_args.append(cell_budget + 1)
+                for (
+                    seq,
+                    nid,
+                    nkind,
+                    nrow,
+                    ncol,
+                    formula,
+                    search_value,
+                    input_blob,
+                ) in store.db.execute(sql, q_args):
+                    seen_coords.add((nrow, ncol))
+                    if nkind == "input" and input_blob is not None:
+                        unpacked = _unpack(input_blob)
+                        if (
+                            not unpacked.get("formula")
+                            and unpacked.get("sourceDataType") in _TEXT_STORAGE_TYPES
+                        ):
+                            continue
+                    if cell_budget is not None and added >= cell_budget:
+                        table_cap_hit = True
+                        return
+                    if (s, nrow, ncol) not in probed_coords:
+                        probed_coords.add((s, nrow, ncol))
+                        num_val = (
+                            _node_numeric_value(search_value) if num_ranges else None
+                        )
+                        _consider_label_candidate(
+                            nid=nid,
+                            nkind=nkind,
+                            nsheet=s,
+                            nrow=nrow,
+                            ncol=ncol,
+                            source_flag=0,
+                            seq=seq,
+                            loader=_node_loader(nid),
+                            already_direct=_node_matched_directly(
+                                nid, nkind, s, nrow, ncol, formula, search_value
+                            ),
+                            num_val=num_val,
+                        )
+                    added += 1
             if include_grid_matches and s in store.grid.sheets:
-                remaining = None if cell_budget is None else max(0, cell_budget - added)
-                if remaining == 0:
-                    return
                 for rr in range(r1, r2 + 1):
                     for cc in range(c1, c2 + 1):
                         if (rr, cc) in seen_coords:
@@ -4330,7 +4321,56 @@ def _search_ranked(
                         fmt_kind, _, date_kind, _ = formats[fmt]
                         if fmt_kind in _TEXT_STORAGE_TYPES:
                             continue
-                        nid = cell_id(s, rr, cc)
+                        if cell_budget is not None and added >= cell_budget:
+                            table_cap_hit = True
+                            return
+                        if (s, rr, cc) not in probed_coords:
+                            probed_coords.add((s, rr, cc))
+                            nid = cell_id(s, rr, cc)
+                            num_val = (
+                                float(value)
+                                if num_ranges and fmt_kind == "n" and not date_kind
+                                else None
+                            )
+                            _consider_label_candidate(
+                                nid=nid,
+                                nkind="input",
+                                nsheet=s,
+                                nrow=rr,
+                                ncol=cc,
+                                source_flag=1,
+                                seq=0,
+                                loader=_grid_loader(s, rr, cc, raw),
+                                already_direct=_grid_matched_directly(s, rr, cc, raw),
+                                num_val=num_val,
+                            )
+                        added += 1
+
+        def _walk_unmerged_axis(s: str, r: int, c: int, dr: int, dc: int) -> None:
+            """Walk one axis from an unmerged label, stopping at barriers/blanks."""
+            has_grid = s in store.grid.sheets
+            has_nodes = _sheet_has_node_cells(s)
+            blank_run = 0
+            for dist in range(1, SCAN_DISTANCE + 1):
+                nr, nc = r + dr * dist, c + dc * dist
+                raw = store.grid.raw(s, nr, nc) if has_grid else None
+                if raw is not None:
+                    value, fmt, _ = raw
+                    fmt_kind, _, date_kind, _ = formats[fmt]
+                    if fmt_kind in _TEXT_STORAGE_TYPES and type(value) is str:
+                        if _label_text(value) is not None:
+                            break
+                        if not value.strip():
+                            blank_run += 1
+                            if blank_run > MAX_BLANK_RUN:
+                                break
+                        else:
+                            blank_run = 0
+                        continue
+                    blank_run = 0
+                    if include_grid_matches and (s, nr, nc) not in probed_coords:
+                        probed_coords.add((s, nr, nc))
+                        nid = cell_id(s, nr, nc)
                         num_val = (
                             float(value)
                             if num_ranges and fmt_kind == "n" and not date_kind
@@ -4340,28 +4380,84 @@ def _search_ranked(
                             nid=nid,
                             nkind="input",
                             nsheet=s,
-                            nrow=rr,
-                            ncol=cc,
+                            nrow=nr,
+                            ncol=nc,
                             source_flag=1,
                             seq=0,
-                            loader=_grid_loader(s, rr, cc, raw),
-                            already_direct=_grid_matched_directly(s, rr, cc, raw),
+                            loader=_grid_loader(s, nr, nc, raw),
+                            already_direct=_grid_matched_directly(s, nr, nc, raw),
                             num_val=num_val,
                         )
-                        if remaining is not None:
-                            remaining -= 1
-                            if remaining <= 0:
-                                return
+                    continue
+                node_row = (
+                    store.db.execute(
+                        "SELECT seq,id,kind,formula,search_value,"
+                        "CASE WHEN kind='input' THEN data ELSE NULL END "
+                        f"FROM nodes WHERE sheet=? AND row=? AND col=? "
+                        f"AND {_CELL_KINDS} LIMIT 1",
+                        (s, nr, nc),
+                    ).fetchone()
+                    if has_nodes
+                    else None
+                )
+                if node_row is None:
+                    blank_run += 1
+                    if blank_run > MAX_BLANK_RUN:
+                        break
+                    continue
+                seq, nid, nkind, formula, search_value, input_blob = node_row
+                if nkind == "input" and input_blob is not None:
+                    unpacked = _unpack(input_blob)
+                    raw_val = unpacked.get("value")
+                    if (
+                        not unpacked.get("formula")
+                        and unpacked.get("sourceDataType") in _TEXT_STORAGE_TYPES
+                        and isinstance(raw_val, str)
+                    ):
+                        if _label_text(raw_val) is not None:
+                            break
+                        if not raw_val.strip():
+                            blank_run += 1
+                            if blank_run > MAX_BLANK_RUN:
+                                break
+                        else:
+                            blank_run = 0
+                        continue
+                blank_run = 0
+                if (s, nr, nc) not in probed_coords:
+                    probed_coords.add((s, nr, nc))
+                    num_val = _node_numeric_value(search_value) if num_ranges else None
+                    _consider_label_candidate(
+                        nid=nid,
+                        nkind=nkind,
+                        nsheet=s,
+                        nrow=nr,
+                        ncol=nc,
+                        source_flag=0,
+                        seq=seq,
+                        loader=_node_loader(nid),
+                        already_direct=_node_matched_directly(
+                            nid, nkind, s, nr, nc, formula, search_value
+                        ),
+                        num_val=num_val,
+                    )
 
-        if label_sources:
+        if len(exact_sources) + len(sub_sources) > MAX_LABEL_SOURCES:
+            label_cap_hit = True
+        active_sources = (exact_sources + sub_sources)[:MAX_LABEL_SOURCES]
+        if active_sources:
             label_idx = store._ensure_label_index()
-            for s, r, c in label_sources:
-                bounds = label_idx.merge_bounds(s, r, c) or (r, c, r, c)
-                r1, c1, r2, c2 = bounds
-                # Right of label (left_text / merged_heading)
-                _probe_rect(s, r1, c2 + 1, r2, c1 + SCAN_DISTANCE)
-                # Below label (above_text / merged_heading)
-                _probe_rect(s, r2 + 1, c1, r1 + SCAN_DISTANCE, c2)
+            for s, r, c in active_sources:
+                if not label_idx.has_merges(s):
+                    _walk_unmerged_axis(s, r, c, 0, 1)
+                    _walk_unmerged_axis(s, r, c, 1, 0)
+                else:
+                    bounds = label_idx.merge_bounds(s, r, c) or (r, c, r, c)
+                    r1, c1, r2, c2 = bounds
+                    # Right of label (left_text / merged_heading)
+                    _probe_rect(s, r1, c2 + 1, r2, c1 + SCAN_DISTANCE)
+                    # Below label (above_text / merged_heading)
+                    _probe_rect(s, r2 + 1, c1, r1 + SCAN_DISTANCE, c2)
 
         # Table column headers matching query.
         t_sql = "SELECT data FROM table_definitions"
@@ -4406,7 +4502,7 @@ def _search_ranked(
 
     ranked = topk.sorted_entries()
     nodes = [entry.loader() for entry in ranked[offset : offset + limit]]
-    return nodes, total
+    return nodes, total, (label_cap_hit or table_cap_hit)
 
 
 def graph_page(
@@ -4460,12 +4556,13 @@ def graph_page(
                             store._grid_node(*found), None, context=True
                         ),
                     )
+        partial = False
         if exact is not None and reference in (None, query):
             matches = [exact[1]] if not kind or exact[0] == kind else []
             total = len(matches)
             nodes = [make() for make in matches[offset : offset + limit]]
         elif query:
-            nodes, total = _search_ranked(
+            nodes, total, partial = _search_ranked(
                 store,
                 query=query,
                 reference=reference,
@@ -4534,6 +4631,7 @@ def graph_page(
                 "total": total,
                 "hasMore": has_more,
                 "cursor": next_cursor,
+                "partial": partial,
             },
         }
 
