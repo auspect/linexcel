@@ -22,6 +22,7 @@ import os
 import secrets
 import shlex
 import sqlite3
+import tempfile
 import threading
 import time
 from collections.abc import Generator
@@ -31,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from linexcel._files import delete_released, long_path, once_released, try_lock
-from linexcel._process_budget import supervise, wall_clock
+from linexcel._process_budget import WorkerRun, supervise, wall_clock
 from linexcel.contract import DEFAULT_SECONDS, Code, QueryError, Request
 from linexcel.lazy_store import INDEX_FILENAME, SCHEMA_VERSION, WorkbookIndex
 from linexcel.macros import valid_excel_header
@@ -68,6 +69,9 @@ _LIMIT_OPTIONS = {
     "memory_limit": "--memory-mb",
     "storage_limit": "--storage-mb",
 }
+#: Raised when the questions need more of an index than its schema says, so
+#: that the indexes built before are built again.
+_CONTENT = 2
 _BUILD_NOTE = "fileBuild"
 #: Beside a partial index: the limits of a later build that held no more.
 _ATTEMPT = "attempt.json"
@@ -150,6 +154,7 @@ class Source:
             __version__,
             version("formualizer"),
             SCHEMA_VERSION,
+            _CONTENT,
             self.path.suffix.lower(),
             self.sha256,
             self.references,
@@ -231,6 +236,9 @@ class FileIndexes:
 
     def __init__(self, request: Request):
         self.request = request
+        # One for the whole command, whatever it has to build first.
+        seconds = DEFAULT_SECONDS if request.seconds is None else request.seconds
+        self.seconds, self.deadline = seconds, time.monotonic() + seconds
         self.data_dir = long_path(data_dir(request))
         self.root = self.data_dir / "cli"
 
@@ -433,17 +441,53 @@ class FileIndexes:
         if failure is None:
             result = task / "result.json"
             if result.stat().st_size <= _MAX_ERROR_BYTES:
-                error = json.loads(result.read_text("utf-8")).get("error")
-                failure = run.classified(error) if error else None
+                failure = _read_result(run, result)[1]
         if failure is not None:
             stop = stops.get(_LIMIT_OPTIONS.get(failure["kind"], ""))
             if stop is None:
-                raise self._failed(failure)
+                raise self._failed(failure, "import")
             if stop.option == "--storage-mb":
                 if index := self._no_better(source.snapshot, stop):
                     return index
             raise self.limit(stop, "import")
         return self._publish(source.snapshot, task / INDEX_FILENAME, stops)
+
+    def calculate(self, index: Index, node_id: str) -> dict[str, Any]:
+        """One cell, calculated in the isolated worker of ``linexcel serve``.
+
+        The index stays open here meanwhile: nothing replaces it under the
+        worker. What the worker writes leaves with its folder.
+        """
+        memory_mb = Limits.of(self.request).memory_mb
+        with tempfile.TemporaryDirectory(
+            prefix="linexcel-calc-", ignore_cleanup_errors=True
+        ) as folder:
+            task = Path(folder) / "tasks" / "calc"
+            task.mkdir(parents=True)
+            _write_json(Path(folder) / "project.json", {})
+            path = str(index.store.path.resolve())
+            question = {"operation": "evaluate", "nodeId": node_id, "index": path}
+            _write_json(task / "request.json", question)
+            run = supervise(
+                "linexcel.web_worker",
+                task,
+                seconds=max(0, self.deadline - time.monotonic()),
+                memory_mb=memory_mb,
+                over_storage=lambda: False,
+                cancelled=threading.Event(),
+            )
+            result, failure = None, run.failure(task)
+            if failure is None:
+                result, failure = _read_result(run, task / "result.json")
+        if result is not None:
+            return result
+        assert failure is not None
+        if failure["kind"] == "timeout":
+            raise self.out_of_time("calculation", index.snapshot)
+        if failure["kind"] == "memory_limit":
+            stop = Stop("--memory-mb", memory_mb)
+            raise self.limit(stop, "calculation", index.snapshot)
+        raise self._failed(failure, "calculation")
 
     def _no_better(self, snapshot: str, stop: Stop, cells: int = 0) -> Index | None:
         """The partial index there is, when a new build holds no more cells.
@@ -578,16 +622,20 @@ class FileIndexes:
             Code.UNREADABLE, f"{path} cannot be read: {reason}.", "source"
         )
 
-    def _failed(self, failure: dict[str, Any]) -> QueryError:
-        message = f"The import failed: {failure['kind']}: {failure['message']}"
+    def _failed(self, failure: dict[str, Any], phase: str) -> QueryError:
+        message = f"The {phase} failed: {failure['kind']}: {failure['message']}"
         # zipfile raises a bare RuntimeError on an encrypted part; any other one
         # is not about the file.
         encrypted = failure["kind"] == "RuntimeError" and "encrypted" in message
-        if encrypted or failure["kind"] in _INPUT_ERRORS:
-            return self._error(Code.UNREADABLE, message, "import")
+        if phase == "import" and (encrypted or failure["kind"] in _INPUT_ERRORS):
+            return self._error(Code.UNREADABLE, message, phase)
         if diagnostic := failure.get("diagnostic", "").strip():
             message += "\n" + diagnostic[-1_000:]
-        return self._error(Code.INTERNAL, message, "import")
+        return self._error(Code.INTERNAL, message, phase)
+
+    def out_of_time(self, phase: str, snapshot: str) -> QueryError:
+        """The question itself met the deadline, the index being there."""
+        return self.limit(Stop("--seconds", self.seconds), phase, snapshot)
 
     def incomplete(self, index: Index) -> QueryError:
         """Why this index misses what the request needs, and how to get it."""
@@ -618,7 +666,7 @@ class FileIndexes:
             larger = [replace(request, seconds=MAX_TASK_SECONDS)]
             otherwise = "This is the longest allowed."
         elif stop.option == "--memory-mb":
-            message = "The import needed more memory than allowed"
+            message = f"The {phase} needed more memory than allowed"
             ceiling = launcher_memory_mb(physical_memory_mb())
             larger = [
                 replace(request, memory_mb=None),
@@ -633,7 +681,7 @@ class FileIndexes:
                 "Free some space on its disk first, then run: "
                 f"{shlex.join(rebuild.argv())}"
             )
-        if request.workbook.startswith("@"):
+        if phase == "import" and request.workbook.startswith("@"):
             larger = []
             otherwise = "Give the path of the workbook to index it again."
         ask = next(
@@ -651,6 +699,14 @@ class FileIndexes:
             retry=ask and ask.argv(),
             snapshot=snapshot,
         )
+
+
+def _read_result(run: WorkerRun, path: Path) -> tuple[Any, dict[str, Any] | None]:
+    """What a worker wrote: its result, or its error with the limit behind it."""
+    written = json.loads(path.read_text("utf-8"))
+    if error := written.get("error"):
+        return None, run.classified(error)
+    return written["result"], None
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:

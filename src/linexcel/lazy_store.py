@@ -651,6 +651,40 @@ def _stream_elements(archive, member: str, tag: str):
             stack.pop()
 
 
+def _stands_for_cells(column):
+    """SQL: a name or a span of sheets, which leads its readers to its cells."""
+    return (
+        f"({column}>='name:' AND {column}<'name;' "
+        f"OR {column}>='sheet-span:' AND {column}<'sheet-span;')"
+    )
+
+
+#: The edges that leave one sheet, directly or through names. The identifier of
+#: a cell starts with its sheet, so a sheet is one stretch of the primary key.
+_SHEET_READERS = f"""
+    WITH RECURSIVE through(id) AS (
+        SELECT target FROM edges WHERE source>=:low AND source<:high
+            AND {_stands_for_cells("target")}
+        UNION SELECT e.target FROM through JOIN edges e ON e.source=through.id
+            WHERE {_stands_for_cells("e.target")}),
+    reads(target) AS (
+        SELECT target FROM edges WHERE source>=:low AND source<:high
+            AND NOT (target>=:low AND target<:high)
+        UNION ALL
+        SELECT e.target FROM through JOIN edges e ON e.source=through.id)
+"""
+#: ``[`` is in no name of a sheet: those of supplied workbooks hold one.
+_FROM_OTHER_SHEETS = (
+    "FROM reads JOIN nodes n ON n.id=reads.target WHERE n.kind='cell' "
+    "AND n.sheet<>:sheet AND instr(n.sheet,'[')=0"
+)
+
+
+def _sheet_stretch(sheet):
+    start = quote_sheet(sheet)
+    return {"low": start + "!", "high": start + chr(ord("!") + 1), "sheet": sheet}
+
+
 class WorkbookIndex(Mapping):
     """A read-through node mapping; iteration streams rows, never a workbook."""
 
@@ -1302,6 +1336,23 @@ class WorkbookIndex(Mapping):
             (sheet, r1, r2, c1, c2),
         ).fetchone()[0] + self.grid.count(sheet, (r1, c1, r2, c2))
 
+    def count_file_cells(self, sheet, bounds):
+        """``count_cells`` without the blanks that only a formula names.
+
+        Those are added once the sheets are read; a cell the reader moved out
+        of a grid is later too, but holds a value.
+        """
+        r1, c1, r2, c2 = bounds
+        return (
+            self.count_cells(sheet, bounds)
+            - self.db.execute(
+                "SELECT count(*) FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
+                "AND col BETWEEN ? AND ? AND kind='input' AND search_value IS NULL "
+                "AND seq>?",
+                (sheet, r1, r2, c1, c2, self._layout_info()[0]),
+            ).fetchone()[0]
+        )
+
     def sheet_cells_after(self, sheet, after, limit):
         """``(position, id, row, col, decode)`` of one sheet's cells.
 
@@ -1502,6 +1553,65 @@ class WorkbookIndex(Mapping):
             "SELECT id,data FROM nodes WHERE kind='range'"
         ):
             yield node_id, _unpack(data)
+
+    def workbook_readers(self):
+        """``(filename, path, formulas, resolved, first)`` of each linked book.
+
+        ``resolved`` counts the formulas whose source a supplied file gives.
+        """
+        for *found, _ in self.db.execute(
+            "SELECT json_extract(f.data,'$.filename') name,"
+            "json_extract(f.data,'$.relationshipPath'),count(DISTINCT n.id),"
+            "count(DISTINCT CASE WHEN json_extract(f.data,'$.placeholder') "
+            "LIKE 'external:%' THEN n.id END),n.id,min(n.seq) "
+            "FROM external_facts f JOIN nodes n ON n.id=f.node GROUP BY name"
+        ):
+            yield found
+
+    def formulas_reading_workbook(self, filename, after, limit):
+        """``(position, id, formula)`` past a position, in import order."""
+        return self.db.execute(
+            "SELECT DISTINCT n.seq,n.id,n.formula FROM external_facts f "
+            "JOIN nodes n ON n.id=f.node WHERE json_extract(f.data,'$.filename')=? "
+            "AND n.seq>? ORDER BY n.seq LIMIT ?",
+            (filename, after, limit),
+        ).fetchall()
+
+    def sheets_reading(self, sheet):
+        """``(sheet, formulas, first)`` of the others whose formulas read it."""
+        for *found, _ in self.db.execute(
+            f"{_SHEET_READERS} SELECT n.sheet,count(DISTINCT n.id),n.id,min(n.seq) "
+            f"{_FROM_OTHER_SHEETS} GROUP BY n.sheet",
+            _sheet_stretch(sheet),
+        ):
+            yield found
+
+    def formulas_reading_sheet(self, sheet, after, limit):
+        """``(position, id, formula, sources)`` of other sheets' formulas.
+
+        Past a position, in import order. A source is a cell or a range of this
+        sheet, or a name that leads to one.
+        """
+        stretch = _sheet_stretch(sheet)
+        through = {
+            node
+            for (node,) in self.db.execute(
+                f"{_SHEET_READERS} SELECT id FROM through", stretch
+            )
+        }
+        for position, node, formula in self.db.execute(
+            f"{_SHEET_READERS} SELECT DISTINCT n.seq,n.id,n.formula "
+            f"{_FROM_OTHER_SHEETS} AND n.seq>:after ORDER BY n.seq LIMIT :limit",
+            {**stretch, "after": after, "limit": limit},
+        ).fetchall():
+            sources = [
+                source
+                for (source,) in self.db.execute(
+                    "SELECT source FROM edges WHERE target=? ORDER BY source", (node,)
+                )
+                if source in through or stretch["low"] <= source < stretch["high"]
+            ]
+            yield position, node, formula, sources
 
     def sheet_cells(self, sheet):
         """The stored nodes of one sheet's cells, row by row, as stored.
@@ -2842,6 +2952,23 @@ def _index_local_tokens(tokens, node):
         return set()
 
 
+def _reads_unknown(node) -> bool:
+    """Whether a formula reads something its index cannot name.
+
+    Any cell can be what it reads: an answer about the formulas that depend on
+    a cell is open while one of these exists. A name or a sheet that does not
+    exist reads nothing; a range built from a local name, ``x:A3``, does.
+    """
+    unresolved = (
+        dep.split(":", 2)[2]
+        for dep in node["dependencies"]
+        if dep.startswith("unresolved:")
+    )
+    return bool(node.get("capabilityDiagnostics")) or any(
+        ":" in reference and "!" not in reference for reference in unresolved
+    )
+
+
 def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
     """Extract each formula's sources, in reading order, within ``budget``.
 
@@ -2860,6 +2987,8 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
     }
     from linexcel.external_index import ExternalSources
 
+    unknown: dict[str, Any] = {"formulas": 0, "first": []}
+    metadata["unknownReads"] = unknown
     with tempfile.TemporaryDirectory(
         prefix="linexcel-refs-", dir=store.path.parent
     ) as temporary:
@@ -3253,6 +3382,10 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                             ),
                             (key, node["sheet"], _dump(group)),
                         )
+                    if _reads_unknown(node) and not node.get("external"):
+                        unknown["formulas"] += 1
+                        if len(unknown["first"]) < 3:
+                            unknown["first"].append(node["id"])
                     store.put(node)
                 db.commit()
             if stopped:

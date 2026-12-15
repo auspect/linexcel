@@ -4,24 +4,29 @@
 ``QueryError`` (``linexcel.contract``). It prints nothing and knows no
 transport: the command line calls it, and an MCP server can.
 
-Every question here reads facts saved in the file. Nothing is calculated, no
-macro runs and no link is followed.
+Every question here but ``calc`` reads facts saved in the file. No macro runs
+and no recorded path to another workbook is followed.
 """
 
 from __future__ import annotations
 
 import heapq
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+import time
+from collections.abc import Callable, Generator, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
-from itertools import groupby
+from itertools import groupby, islice
 from typing import Any
 
 from openpyxl.utils.cell import coordinate_to_tuple
 
+from linexcel.catalog_lineage import Traversal
 from linexcel.contract import (
+    DIRECTIONS,
     MAX_BYTES,
     MAX_ITEMS,
+    MAX_NODES,
     Code,
     Coverage,
     Cursors,
@@ -30,8 +35,19 @@ from linexcel.contract import (
     Reply,
     Request,
     Row,
+    encode,
 )
 from linexcel.file_index import FileIndexes, Index, Limits
+from linexcel.file_lineage import (
+    STRUCTURAL,
+    LocalTraversal,
+    Reader,
+    external_label,
+    is_blank,
+    link_cache,
+    linked_workbooks,
+    readers_of_workbook,
+)
 from linexcel.refs import Rect, parse_ref, quote_sheet, split_sheet_prefix
 from linexcel.web_limits import (
     MAX_TASK_SECONDS,
@@ -42,6 +58,8 @@ MIN_MEMORY_MB = 128
 #: Notes are the import's remarks on an item: the first ones, shortened.
 MAX_NOTES, MAX_NOTE_CHARS = 3, 300
 MAX_LISTED_BOOKS = 20
+#: Nodes an item names as its readers or its sources; their number follows.
+MAX_NEIGHBORS = 10
 
 #: The fields of each question: those shown by default, then the others.
 FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -61,6 +79,41 @@ FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "index": (("reused", "bytes", "sheets", "formulas", "inputs", "diagnostics"), ()),
     "sheets": (("state", "status", "formulas", "inputs", "notes"), ()),
     "cell": (("formula", "saved", "array", "notes"), ("labels", "numberFormat")),
+    "trace": (
+        (
+            "distance",
+            "formula",
+            "saved",
+            "array",
+            "cells",
+            "workbook",
+            "resolved",
+            "feeds",
+            "reads",
+            "boundary",
+            "notes",
+        ),
+        ("labels", "numberFormat"),
+    ),
+    "links": (
+        (
+            "path",
+            "supplied",
+            "sheets",
+            "from",
+            "to",
+            "formulas",
+            "unresolved",
+            "example",
+            "formula",
+            "reads",
+        ),
+        (),
+    ),
+    "calc": (
+        ("formula", "saved", "calculated", "comparison", "volatile", "array", "notes"),
+        ("numberFormat",),
+    ),
 }
 
 
@@ -93,7 +146,7 @@ def _inspect(request: Request) -> Reply:
         raise _usage(
             request,
             "inspect reads the workbook itself: give its path.",
-            replace(request, op="sheets", fields=None, cursor=None),
+            request.instead("sheets"),
         )
     files = FileIndexes(request)
     source = files.source()
@@ -193,28 +246,11 @@ def _cell(request: Request) -> Reply:
     files = FileIndexes(request)
     with files.open() as index:
         details = index.store.meta["sheetDetails"]
-        numbers = {sheet["name"].casefold(): n for n, sheet in enumerate(details)}
         wanted: dict[int, set[Rect]] = {}
         for rect in asked:
-            number = numbers.get((rect.sheet or "").casefold())
-            if number is None:
-                raise QueryError(
-                    request.op,
-                    Code.UNKNOWN_SHEET,
-                    f"No sheet is named {rect.sheet!r}.",
-                    "request",
-                    retry=replace(
-                        request, op="sheets", refs=(), fields=None, cursor=None
-                    ).argv(),
-                    snapshot=index.snapshot,
-                )
-            wanted.setdefault(number, set()).add(
-                replace(rect, sheet=details[number]["name"])
-            )
+            number, found = _located(files, index, rect)
+            wanted.setdefault(number, set()).add(found)
         sheets = [details[number] for number in sorted(wanted)]
-        for sheet in sheets:
-            if sheet["status"] == "not_imported" and index.stopped:
-                raise files.incomplete(index)
         query = [
             (number, sorted((r.r1, r.c1, r.r2, r.c2) for r in rects))
             for number, rects in sorted(wanted.items())
@@ -224,11 +260,129 @@ def _cell(request: Request) -> Reply:
         return _draft(cursors, index, "saved_facts", sheets).page(rows)
 
 
+def _trace(request: Request) -> Reply:
+    """What a cell or a range reads, or what reads it, nearest first."""
+    asked = _one_reference(request)
+    files = FileIndexes(request)
+    with files.open() as index:
+        _, start = _located(files, index, asked)
+        walk = LocalTraversal(
+            index.store,
+            direction="upstream"
+            if request.direction == DIRECTIONS[0]
+            else "downstream",
+            depth=request.depth,
+            limit=request.nodes,
+            # Enough for every node of an ordinary workbook; one limit to raise.
+            edges=5 * request.nodes,
+            deadline=files.deadline,
+        )
+        walk.walk(start)
+        if "time_budget" in walk.caps:
+            raise files.out_of_time("trace", index.snapshot)
+        query = (start.to_a1(), request.direction, request.depth, request.nodes)
+        cursors = Cursors(request, (*query, request.fields), index.revision)
+        draft = _draft(cursors, index, request.direction, _read_sheets(walk, index))
+        reasons = [*draft.coverage.reasons, *_open_ends(request, walk, index)]
+        coverage = Coverage(not reasons, request.direction, tuple(reasons))
+        warnings = (*draft.warnings, *_circular(index, walk.cycles))
+        rows = _trace_rows(index, walk, cursors.position(), _shown(request))
+        return replace(draft, coverage=coverage, warnings=warnings).page(rows)
+
+
+def _links(request: Request) -> Reply:
+    """What crosses the edge of the workbook, or of one of its sheets.
+
+    Without ``source``: each linked workbook, then each pair of sheets where
+    the formulas of one read the other. With it: those formulas, one by one.
+    """
+    files = FileIndexes(request)
+    with files.open() as index, _deadline(files, index, "links"):
+        sheets = index.store.meta["sheetDetails"]
+        query = (request.source and request.source.casefold(), request.fields)
+        cursors = Cursors(request, query, index.revision)
+        after = cursors.position()
+        draft = _draft(cursors, index, "formulas", sheets)
+        if unknown := _unknown_reads(index):
+            reason = f"A reference that could not be resolved may be one: {unknown}."
+            reasons = (*draft.coverage.reasons, reason)
+            draft = replace(draft, coverage=Coverage(False, "formulas", reasons))
+        if request.source is None:
+            return draft.page(_after(after, _crossings(index), request))
+        found = _readers(request, index, after[0] if after else 0)
+        fields = _shown(request)
+        return draft.page(
+            (
+                (position,),
+                _projected(
+                    {
+                        "kind": "name" if node.startswith("name:") else "cell",
+                        "id": _label(index, node),
+                        "formula": formula,
+                        "reads": _neighbors(index, sources),
+                    },
+                    fields,
+                ),
+            )
+            for position, node, formula, sources in found
+        )
+
+
+def _calc(request: Request) -> Reply:
+    """What one cell calculates to, beside the value saved in the file."""
+    asked = _one_reference(request)
+    if asked.ncells > 1:
+        raise _usage(request, "calc calculates one cell, as in Sheet1!B2.")
+    files = FileIndexes(request)
+    with files.open() as index:
+        number, cell = _located(files, index, asked)
+        node_id = cell.to_a1()
+        stored = index.store.get(node_id)
+        node = stored or index.store.implicit_array_member(node_id) or {}
+        item = _cell_item(node_id, {} if is_blank(node) else node)
+        complete, reasons = True, []
+        # A remark on a cell without a formula is a reason not to trust its value.
+        if not any(node.get(k) for k in ("formula", "arrayAnchor", "diagnostics")):
+            item["calculated"] = {"status": "no_formula"}
+        elif stored is None:
+            raise _uncalculated(
+                request,
+                index,
+                item,
+                [
+                    f"The file does not store {node_id}, which the array formula of "
+                    f"{node['arrayAnchor']} fills. Calculate that cell."
+                ],
+            )
+        else:
+            result = files.calculate(index, node_id)
+            if result["status"] != "completed":
+                if index.stopped:
+                    raise files.incomplete(index)
+                raise _uncalculated(request, index, item, result["diagnostics"])
+            item["calculated"] = _calculated(result)
+            item["comparison"] = result["comparison"]
+            if result.get("volatile"):
+                item["volatile"] = True
+            complete = result["coverage"]["status"] == "complete"
+            if not complete:
+                reasons = ["Some cells it depends on gave no value to check."]
+        cursors = Cursors(request, (node_id, request.fields), index.revision)
+        sheet = [index.store.meta["sheetDetails"][number]]
+        draft = _draft(cursors, index, "target_closure", sheet)
+        coverage = Coverage(complete, "target_closure", tuple(reasons))
+        rows = _after(cursors.position(), [item], request)
+        return replace(draft, coverage=coverage).page(rows)
+
+
 _ANSWERS: dict[str, Callable[[Request], Reply]] = {
     "inspect": _inspect,
     "index": _index,
     "sheets": _sheets,
     "cell": _cell,
+    "trace": _trace,
+    "links": _links,
+    "calc": _calc,
 }
 
 
@@ -251,17 +405,13 @@ def _cell_rows(
             rect = Rect(next(iter(rects)).sheet, row, column, row, column)
             node_id = rect.to_a1()
             node = store.get(node_id) or store.implicit_array_member(node_id)
-            if node and node.get("provenance") == "saved_blank":
-                # Formulas read it; the file has no cell there.
-                node = node if node.get("arrayAnchor") else None
+            if node and is_blank(node):
+                node = None
             if node is None and not any(named for *_, named in group):
                 continue
             item = _cell_item(node_id, node or {})
             if "labels" in fields:
-                item["labels"] = [
-                    {"cell": label["cell"], "text": label["text"]}
-                    for label in store.cell_labels(rect.sheet, row, column)
-                ]
+                item["labels"] = _labels(store, rect.sheet, row, column)
             yield (number, row, column), _projected(item, fields)
 
 
@@ -282,6 +432,15 @@ def _positions(
         if r1 <= r2 and c1 <= c2:
             for node_id in store.range_members(sheet, (r1, c1, r2, c2)):
                 yield (*coordinate_to_tuple(node_id.rpartition("!")[2]), False)
+
+
+def _labels(
+    store: Any, sheet: str | None, row: int, column: int
+) -> list[dict[str, str]]:
+    return [
+        {"cell": label["cell"], "text": label["text"]}
+        for label in store.cell_labels(sheet, row, column)
+    ]
 
 
 def _cell_item(node_id: str, node: dict[str, Any]) -> dict[str, Any]:
@@ -322,9 +481,276 @@ def _saved(node: dict[str, Any]) -> dict[str, Any]:
                 saved["serial"] = serial
         else:
             saved["type"] = "number"
-    formula = node.get("provenance") == "saved_cache"
+    formula = node.get("provenance") in {"saved_cache", "external_formula_cache"}
     saved["source"] = "formula_cache" if formula else "input"
     return saved
+
+
+# Traces ---------------------------------------------------------------------
+
+
+def _trace_rows(
+    index: Index,
+    walk: LocalTraversal,
+    after: tuple[int, ...] | None,
+    fields: frozenset[str],
+) -> Iterator[Row]:
+    """The nodes of a walk, in the order it met them: nearest first."""
+    toward, feeds = {}, walk.direction == "upstream"
+    for edge in walk.edges.values():
+        # From each node to the nearer ones that led to it.
+        node, nearer = edge["source"], edge["target"]
+        if not feeds:
+            node, nearer = nearer, node
+        toward.setdefault(node, {})[nearer] = None
+    reasons: dict[str, set[str]] = {}
+    for boundary in walk.boundaries:
+        if boundary["reason"] != "input_constant":
+            reasons.setdefault(boundary["node"], set()).add(boundary["reason"])
+    first = after[0] + 1 if after else 0
+    for number, node_id in islice(enumerate(walk.nodes), first, None):
+        item = _node_item(index, node_id, walk.nodes[node_id], fields)
+        item["distance"] = walk.distances[node_id]
+        if nearer := list(toward.get(node_id, ())):
+            item["feeds" if feeds else "reads"] = _neighbors(index, nearer)
+        if node_id in reasons:
+            item["boundary"] = sorted(reasons[node_id])
+        yield (number,), _projected(item, fields)
+
+
+def _neighbors(index: Index, nodes: list[str]) -> list[str]:
+    labels = [_label(index, node) for node in nodes[:MAX_NEIGHBORS]]
+    if len(nodes) > MAX_NEIGHBORS:
+        labels.append(f"{len(nodes) - MAX_NEIGHBORS} more")
+    return labels
+
+
+def _node_item(
+    index: Index, node_id: str, node: dict[str, Any], fields: frozenset[str]
+) -> dict[str, Any]:
+    store, kind = index.store, node["kind"]
+    label = _label(index, node_id, node)
+    if kind in STRUCTURAL:
+        item: dict[str, Any] = {"kind": "name" if kind == "name" else "range"}
+        item["id"] = label
+        if kind == "name":
+            item["formula"] = node.get("formula")
+        elif kind == "range":
+            item["cells"] = store.count_file_cells(node["sheet"], node["bounds"])
+        _with_notes(item, node.get("diagnostics", []))
+    elif kind == "unresolved":
+        item = {"kind": "unresolved", "id": label}
+        if node.get("external") and ":" in label.rpartition("!")[2]:
+            item["kind"] = "range"
+        elif node.get("external"):
+            item.update(kind="cell", saved={"status": "absent"})
+            value = link_cache(store, node_id)
+            if value is not None:
+                known = {"status": "present", **_typed(value), "source": "link_cache"}
+                item["saved"] = known
+    else:
+        item = _cell_item(label, {} if is_blank(node) else node)
+        if "labels" in fields and not node.get("external"):
+            place = node["sheet"], node["row"], node["column"]
+            item["labels"] = _labels(store, *place)
+        if dynamic := node.get("dynamicReferences"):
+            item["resolved"] = [
+                {
+                    "expression": _short(found["sourceExpression"]),
+                    "reference": found["resolvedReference"],
+                }
+                for found in dynamic[:MAX_NEIGHBORS]
+            ]
+    if node.get("external"):
+        item["workbook"] = node["sourceFile"]
+    return item
+
+
+def _label(index: Index, node_id: str, node: dict[str, Any] | None = None) -> str:
+    """How Excel spells a node; a cell of this workbook is its own name."""
+    marked = (
+        "name:",
+        "sheet-span:",
+        "unresolved:",
+        "external:",
+        "external-unresolved:",
+    )
+    if not node_id.startswith(marked):
+        return node_id
+    node = node or index.store.get(node_id) or {}
+    if node.get("kind") == "name":
+        scope = node.get("sheet")
+        return f"{quote_sheet(scope)}!{node['name']}" if scope else node["name"]
+    if node.get("external"):
+        place = node_id.split(":", 2)[2]
+        return external_label(
+            node["sourceFile"], node["sourceSheet"], place.rpartition("!")[2]
+        )
+    return node.get("reference") or node_id
+
+
+def _read_sheets(walk: LocalTraversal, index: Index) -> list[dict[str, Any]]:
+    """The sheets an answer rests on: a formula of any of them can read a cell."""
+    sheets = index.store.meta["sheetDetails"]
+    if walk.direction == "downstream":
+        return sheets
+    visited = {node.get("sheet") for node in walk.nodes.values()}
+    return [sheet for sheet in sheets if sheet["name"] in visited]
+
+
+def _open_ends(request: Request, walk: Traversal, index: Index) -> Iterator[str]:
+    """Why there can be more than a walk found, and what would show it."""
+    ends: dict[str, list[str]] = {}
+    for boundary in walk.boundaries:
+        ends.setdefault(boundary["reason"], []).append(boundary["node"])
+
+    def named(reason: str) -> str:
+        nodes = list(dict.fromkeys(ends[reason]))
+        labels = ", ".join(_label(index, node) for node in nodes[:MAX_NOTES])
+        rest = len(nodes) - MAX_NOTES
+        return labels + (f" and {rest} more" if rest > 0 else "")
+
+    if {"node_budget", "edge_budget"} & ends.keys():
+        yield f"Stopped at --nodes {request.nodes}" + (
+            f": at most {MAX_NODES} are allowed."
+            if request.nodes < MAX_NODES
+            else ", the most allowed: trace from one of the cells it reached."
+        )
+    if "depth" in ends:
+        yield f"More lies beyond --depth {request.depth}, past {named('depth')}."
+    if "unresolved_external" in ends:
+        links = named("unresolved_external")
+        yield f"In a workbook not supplied (see --refs-dir): {links}."
+    if "unsupported_reference" in ends:
+        yield f"Not resolved, so it can read more: {named('unsupported_reference')}."
+    for reason, kind in (("power_query", "Power Query"), ("macro", "a macro")):
+        if reason in ends:
+            yield f"Filled by {kind}, which is not followed: {named(reason)}."
+    if walk.direction == "downstream" and (unknown := _unknown_reads(index)):
+        yield f"A reference that could not be resolved may read it too: {unknown}."
+
+
+def _unknown_reads(index: Index) -> str:
+    """The formulas whose sources are not all known: the first ones, by name."""
+    unknown = index.store.meta["unknownReads"]
+    count, first = unknown["formulas"], unknown["first"]
+    if not count:
+        return ""
+    names = ", ".join(_label(index, node) for node in first)
+    return names + (f" and {count - len(first)} more" if count > len(first) else "")
+
+
+def _circular(index: Index, cycles: list[list[str]]) -> Iterator[str]:
+    for nodes in cycles[:MAX_NOTES]:
+        yield f"Circular reference: {', '.join(_neighbors(index, nodes))}."
+    if len(cycles) > MAX_NOTES:
+        yield f"Circular references: {len(cycles) - MAX_NOTES} more."
+
+
+# Links ----------------------------------------------------------------------
+
+
+def _crossings(index: Index) -> list[dict[str, Any]]:
+    store = index.store
+    items: list[dict[str, Any]] = []
+    for book in linked_workbooks(store):
+        book["sheets"] = book["sheets"][:MAX_LISTED_BOOKS]
+        if example := book["example"]:
+            book["example"] = _label(index, example)
+        items.append({"kind": "workbook", "id": book.pop("name"), **book})
+    names = [sheet["name"] for sheet in store.meta["sheetDetails"]]
+    order = {name: number for number, name in enumerate(names)}
+    for name in names if len(names) > 1 else ():
+        for reader, formulas, first in sorted(
+            store.sheets_reading(name), key=lambda found: order[found[0]]
+        ):
+            items.append(
+                {
+                    "kind": "sheets",
+                    "id": f"{quote_sheet(name)} -> {quote_sheet(reader)}",
+                    "from": name,
+                    "to": reader,
+                    "formulas": formulas,
+                    "example": first,
+                }
+            )
+    return items
+
+
+def _readers(request: Request, index: Index, after: int) -> Iterator[Reader]:
+    """The formulas that read ``--from``, past a position of the index."""
+    store, wanted = index.store, (request.source or "").casefold()
+    # One more than a page holds, to know whether there is another.
+    for book in linked_workbooks(store):
+        if book["name"].casefold() == wanted:
+            return readers_of_workbook(store, book["name"], after, request.limit + 1)
+    for sheet in store.meta["sheetDetails"]:
+        if sheet["name"].casefold() == wanted:
+            return store.formulas_reading_sheet(sheet["name"], after, request.limit + 1)
+    raise QueryError(
+        request.op,
+        Code.USAGE,
+        f"{request.source!r} is neither a sheet nor a workbook this one links to.",
+        "request",
+        retry=request.instead("links").argv(),
+        snapshot=index.snapshot,
+    )
+
+
+# Calculations ---------------------------------------------------------------
+
+
+def _typed(value: Any) -> dict[str, Any]:
+    if isinstance(value, bool):
+        return {"type": "boolean", "value": value}
+    if isinstance(value, (int, float)):
+        # 12.0 is 12 in Excel, and in the saved values beside it.
+        whole = isinstance(value, float) and value.is_integer() and abs(value) < 2**53
+        return {"type": "number", "value": int(value) if whole else value}
+    return {"type": "blank" if value is None else "text", "value": value}
+
+
+def _calculated(result: dict[str, Any]) -> dict[str, Any]:
+    typed = _typed(result["value"])
+    if result["valueKind"] != "scalar":
+        typed["type"] = result["valueKind"]
+    return {"status": "completed", **typed}
+
+
+def _prefixes(note: str) -> Iterator[str]:
+    """What comes before each ``: `` of a note."""
+    at = note.find(": ")
+    while at > 0:
+        yield note[:at]
+        at = note.find(": ", at + 1)
+
+
+def _uncalculated(
+    request: Request, index: Index, item: dict[str, Any], notes: list[str]
+) -> QueryError:
+    """Why a cell has no result, with its formula and its saved value.
+
+    The error is bounded like a reply: what is known gives way first.
+    """
+    unique = []
+    for note in dict.fromkeys(notes):
+        # ``external:…: why``: the evaluator names the nodes of the index.
+        node = next((n for n in _prefixes(note) if n in index.store), None)
+        if node:
+            note = _label(index, node) + note[len(node) :]
+        unique.append(_short(note))
+    error = QueryError(
+        request.op,
+        Code.UNSUPPORTED,
+        f"{item['id']} cannot be calculated. {' '.join(unique[:MAX_NOTES])}"
+        + (f" And {len(unique) - MAX_NOTES} more." if unique[MAX_NOTES:] else ""),
+        "calculation",
+        snapshot=index.snapshot,
+        known=_projected(item, _shown(request)),
+    )
+    if len(encode(error.to_dict())) > request.max_bytes:
+        error.known = _projected(item, ())
+    return error
 
 
 # Requests -------------------------------------------------------------------
@@ -337,6 +763,8 @@ def _checked(request: Request) -> Request:
     for name, option, unit, least, most in (
         ("limit", "--limit", "items", 1, MAX_ITEMS),
         ("max_bytes", "--bytes", "bytes", 1, MAX_BYTES),
+        ("depth", "--depth", "cells", 1, MAX_NODES),
+        ("nodes", "--nodes", "nodes", 1, MAX_NODES),
         ("seconds", "--seconds", "s", 0, MAX_TASK_SECONDS),
         ("memory_mb", "--memory-mb", "MiB", MIN_MEMORY_MB, physical_memory_mb()),
         ("storage_mb", "--storage-mb", "MiB", 1, None),
@@ -398,6 +826,45 @@ def _reference(request: Request, text: str) -> Rect:
             "'My sheet'!A1:C9 or Sheet1!A:A.",
         )
     return replace(rect, sheet=sheet)
+
+
+def _one_reference(request: Request) -> Rect:
+    if len(request.refs) != 1:
+        raise _usage(request, "Name one cell, as in Sheet1!B2.")
+    return _reference(request, request.refs[0])
+
+
+def _located(files: FileIndexes, index: Index, rect: Rect) -> tuple[int, Rect]:
+    """The place of a reference's sheet in the workbook, and its own spelling."""
+    request, wanted = files.request, (rect.sheet or "").casefold()
+    for number, sheet in enumerate(index.store.meta["sheetDetails"]):
+        if sheet["name"].casefold() == wanted:
+            if sheet["status"] == "not_imported" and index.stopped:
+                raise files.incomplete(index)
+            return number, replace(rect, sheet=sheet["name"])
+    raise QueryError(
+        request.op,
+        Code.UNKNOWN_SHEET,
+        f"No sheet is named {rect.sheet!r}.",
+        "request",
+        retry=request.instead("sheets").argv(),
+        snapshot=index.snapshot,
+    )
+
+
+@contextmanager
+def _deadline(files: FileIndexes, index: Index, phase: str) -> Generator[None]:
+    """Interrupt the scans of an index when the time of the command is out."""
+    db = index.store.db
+    db.set_progress_handler(lambda: time.monotonic() >= files.deadline, 10_000)
+    try:
+        yield
+    except sqlite3.OperationalError as exc:
+        if "interrupt" not in str(exc):
+            raise
+        raise files.out_of_time(phase, index.snapshot) from None
+    finally:
+        db.set_progress_handler(None, 0)
 
 
 def _usage(request: Request, message: str, instead: Request | None = None):

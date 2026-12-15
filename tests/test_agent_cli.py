@@ -475,7 +475,7 @@ def test_a_memory_limit_is_named_and_its_retry_works(agent):
     assert agent.retry(error)["ok"]
 
 
-@pytest.mark.parametrize("op", ["index", "sheets", "cell"])
+@pytest.mark.parametrize("op", ["index", "sheets", "cell", "trace", "links", "calc"])
 @pytest.mark.parametrize(
     "stop, capacity, partial, solved",
     [
@@ -495,7 +495,7 @@ def test_a_retry_is_never_a_command_that_just_failed(
     """Following every retry ends: in an answer, or in an error without one.
 
     ``partial``: the stopped build publishes what it read, which is an answer
-    for ``sheets`` alone.
+    for the questions about the whole workbook.
     """
     book = agent.folder / "wide.xlsx"
     save_wide(book)
@@ -503,7 +503,7 @@ def test_a_retry_is_never_a_command_that_just_failed(
         make_heavy(book)
     (agent.folder / "data").mkdir()
     (agent.folder / "data" / "kept").write_bytes(b"0" * 2**20)
-    refs = ["S16!B1"] if op == "cell" else []
+    refs = ["S16!B1"] if op in {"cell", "trace", "calc"} else []
     argv = [op, "wide.xlsx", *refs, *map(str, stop), *agent.data]
     failed = []
     while not (reply := small_disk(capacity, *argv))["ok"]:
@@ -514,7 +514,7 @@ def test_a_retry_is_never_a_command_that_just_failed(
             break
         program, *argv = reply["error"]["retry"]
         assert program == "linexcel" and sorted(argv) not in failed
-    answered = op == "sheets" and partial
+    answered = op in {"sheets", "links"} and partial
     assert failed or answered
     assert reply["ok"] is (solved or answered)
     assert reply["ok"] or "--rebuild" in reply["error"]["message"]

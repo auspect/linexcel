@@ -56,7 +56,8 @@ def main():
                 project / "workbook.xlsx",
                 request["nodeId"],
                 project / "references",
-                index_path=project / INDEX_FILENAME,
+                # The command line keeps one index for all its questions.
+                index_path=Path(request.get("index") or project / INDEX_FILENAME),
             )
         elif request["operation"] == "export_html":
             from linexcel.web_report import write_report
