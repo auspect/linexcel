@@ -644,6 +644,7 @@ Object.assign(UI_EN,{
  'Chargement…':'Loading…','Réponse du serveur illisible (données).':'Unreadable server response (data).',
  'Formule volatile · non comparée':'Volatile formula · not compared','Références de la formule':'Formula references','Retour':'Back',
  'Réessayer':'Retry','La recherche a échoué.':'Search failed.','Service temporairement indisponible':'Service temporarily unavailable',
+ 'L’index a changé ; les résultats ont été rechargés depuis la première page.':'The index changed; results were reloaded from the first page.',
  'Sa formule et sa valeur enregistrée apparaîtront immédiatement. La sélection lance ensuite un recalcul ciblé dans un processus isolé.':'Its formula and saved value appear immediately. Selecting it then starts a targeted recalculation in an isolated process.'
 });
 function uiText(value){if(uiLanguage!=='en')return value;const trimmed=value.trim();if(Object.hasOwn(UI_EN,trimmed))return value.replace(trimmed,UI_EN[trimmed]);let result=value.replace(/^Service configuré · Documentation : /,'Service configured · Documentation: ').replace(/^Service indisponible · Documentation : /,'Service unavailable · Documentation: ').replace(/ · Vision : /g,' · Vision: ');for(const [pattern,replacement] of UI_RULES)result=result.replace(pattern,replacement);for(const [original,translated] of UI_LONG_PHRASES){result=result.split(original).join(translated)}return result.replace(/^Total : /,'Total: ').replace(/^Rendu LibreOffice/,'LibreOffice rendering')}
@@ -995,7 +996,7 @@ async function loadNodePage(offset=0,cursor=null,expectedRequest=null,keepNotice
    if(e.name==='AbortError')return false;
    if(current?.id===id&&request===nodeRequest){
     if(e.status===409&&cursor){
-     reloading=true;nodeCursorStack=[];message(uiText(e.message));
+     reloading=true;nodeCursorStack=[];message('L’index a changé ; les résultats ont été rechargés depuis la première page.');
      return await loadNodePage(0,null,request,true);
     }
     nodeError=e.message;message(uiText(e.message));renderNodes();

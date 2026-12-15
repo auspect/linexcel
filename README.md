@@ -89,9 +89,9 @@ ranking exact typed references and formula cells above literal text labels. A
 cell reference can be typed as it reads: without the quotes its sheet name
 needs, with `$` signs, or only begun (`Cross Refs!$B$15`, `Cross Refs!B`), and
 pressing Enter or clicking waits for the active query rather than selecting a
-stale row. Counts describe the full index (marking partial results when a broad
-label or table expansion reaches its per-query cap), and omitted graph
-neighbors remain explicit.
+stale row. Counts describe the full index (noting when a broad label or table
+expansion reaches its per-query cap and results may be incomplete), and omitted
+graph neighbors remain explicit.
 
 Uploads use resumable 8 MiB chunks, with a 256 MiB combined workbook/reference
 limit by default. No base64 workbook copy is made in the browser. On the local

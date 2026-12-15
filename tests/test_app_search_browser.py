@@ -710,8 +710,11 @@ def test_search_503_shows_failure_and_retry_without_selecting_stale_row(
         page.close()
 
 
-def test_stale_cursor_409_on_next_reloads_page_one_cleanly(browser, live_search_app):
-    """A 409 stale cursor on Next reloads page 1 so the node list stays usable."""
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_stale_cursor_409_on_next_reloads_page_one_cleanly(
+    browser, live_search_app, language
+):
+    """A 409 stale cursor on Next reloads page 1 and reports the reload cleanly."""
     _, url, upload, _ = live_search_app
     wb = Workbook()
     ws = wb.active
@@ -750,7 +753,7 @@ def test_stale_cursor_409_on_next_reloads_page_one_cleanly(browser, live_search_
 
     page.route("**/api/projects/**", intercept)
     try:
-        page.goto(f"{url}/?lang=en&project={project['id']}")
+        page.goto(f"{url}/?lang={language}&project={project['id']}")
         page.locator("#project-title").wait_for()
         page.locator("#connection[data-state='ok']").wait_for(state="attached")
         next_btn = page.locator("#node-next")
@@ -758,9 +761,14 @@ def test_stale_cursor_409_on_next_reloads_page_one_cleanly(browser, live_search_
         playwright.expect(next_btn).to_be_enabled()
 
         next_btn.click()
-        playwright.expect(page.locator("#message")).to_contain_text(
-            "restart the search from the first page"
+        expected_notice = (
+            "reloaded from the first page"
+            if language == "en"
+            else "rechargés depuis la première page"
         )
+        playwright.expect(page.locator("#message")).to_contain_text(expected_notice)
+        msg_text = page.locator("#message").inner_text().lower()
+        assert "restart" not in msg_text and "relancez" not in msg_text, msg_text
         playwright.expect(page.locator("#node-count")).to_contain_text("1–200")
         playwright.expect(page.locator("#node-list [data-node]").first).to_be_enabled()
         assert page_one_reloads, "Expected automatic page-1 reload after 409"
@@ -771,6 +779,10 @@ def test_stale_cursor_409_on_next_reloads_page_one_cleanly(browser, live_search_
         playwright.expect(page.locator("#node-detail h2")).to_contain_text(
             first_id.replace("!", " · ")
         )
+        # Moving to the next page cleanly clears the previous 409 notice.
+        next_btn.click()
+        playwright.expect(page.locator("#node-count")).to_contain_text("201–")
+        playwright.expect(page.locator("#message")).to_have_text("")
         assert not errors
     finally:
         page.close()

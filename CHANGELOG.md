@@ -70,8 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   references first, formula cells above non-text inputs and defined names, and
   literal text labels last. Search rows display the matching label in `--ink-2`
   beside each cell coordinate (and the saved value beside formulas on numeric
-  queries), and disclose partial counts (`at least N` / `au moins N`) in both
-  the Nodes list and Graph search popover whenever a label or table cap is hit.
+  queries), and disclose capped counts (`at least N` / `au moins N` · may be
+  incomplete) in both the Nodes list and Graph search popover whenever a label
+  or table cap is reached.
 
 ### Fixed
 
@@ -123,8 +124,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flushes the active query on IME-safe Enter so rapid typing followed by Enter
   or a click never selects an earlier list entry. On a failed `/nodes` request
   (e.g. HTTP 503), the Nodes view shows the failure message with a Retry action
-  without re-enabling stale rows; on HTTP 409 for a stale pagination cursor, it
-  automatically reloads page 1 while keeping the notice visible.
+  without re-enabling stale rows and clears the error banner once a subsequent
+  load succeeds; on HTTP 409 for a stale pagination cursor, it automatically
+  reloads page 1 and reports that results were reloaded from page one.
 - Removed a duplicate `refreshStatus` race during scoped Library Search file
   attachment and replaced fixed wall-clock waits in the Library Search browser
   tests with state-based checks, fixing the throttled-CPU flake in
