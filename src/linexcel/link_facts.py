@@ -12,6 +12,7 @@ import re
 from linexcel.external import parse_external_refs, read_external_links
 from linexcel.refs import parse_ref
 from linexcel.structured_refs import formula_tokens
+from linexcel.values import SpreadsheetError
 
 _BOOK = re.compile(r"\[([^\]]+)\]")
 _A1 = re.compile(r"\$?[A-Za-z]{1,3}\$?[1-9]\d*(?::\$?[A-Za-z]{1,3}\$?[1-9]\d*)?")
@@ -120,6 +121,8 @@ def reference_facts(formula, books):
         )
         cached = [
             {"row": r, "column": c, "value": _json(value)}
+            # Text can be spelt like an error: only the file tells them apart.
+            | ({"error": True} if isinstance(value, SpreadsheetError) else {})
             for r, c, value in (_cached_cells(book, rect) if book and rect else ())
         ]
         facts.append(

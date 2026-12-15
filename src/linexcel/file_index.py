@@ -69,8 +69,8 @@ _LIMIT_OPTIONS = {
     "memory_limit": "--memory-mb",
     "storage_limit": "--storage-mb",
 }
-#: Raised when the questions need more of an index than its schema says, so
-#: that the indexes built before are built again.
+#: Raised when the questions need more of an index than its schema says. An
+#: index built with another one is built again, and never read.
 _CONTENT = 2
 _BUILD_NOTE = "fileBuild"
 #: Beside a partial index: the limits of a later build that held no more.
@@ -264,8 +264,9 @@ class FileIndexes:
             if index is None:
                 raise self._error(
                     Code.UNKNOWN_SNAPSHOT,
-                    "No index is kept for this snapshot: its workbook changed or "
-                    "was never indexed here. Give the path of the workbook.",
+                    "No index is kept for this snapshot: its workbook changed, was "
+                    "never indexed here, or was by another version of linexcel. Give "
+                    "the path of the workbook.",
                     "index",
                 )
             return index
@@ -333,7 +334,8 @@ class FileIndexes:
         with suppress(sqlite3.DatabaseError, ValueError):
             store = WorkbookIndex(path)
             note = json.loads(store.note(_BUILD_NOTE) or "{}")
-        if store is None or note.get("snapshot") != snapshot:
+        built = note.get("snapshot"), note.get("content")
+        if store is None or built != (snapshot, _CONTENT):
             if store is not None:
                 store.close()
             return None
@@ -459,6 +461,8 @@ class FileIndexes:
         worker. What the worker writes leaves with its folder.
         """
         memory_mb = Limits.of(self.request).memory_mb
+        if time.monotonic() >= self.deadline:
+            raise self.out_of_time("calculation", index.snapshot)
         with tempfile.TemporaryDirectory(
             prefix="linexcel-calc-", ignore_cleanup_errors=True
         ) as folder:
@@ -471,7 +475,7 @@ class FileIndexes:
             run = supervise(
                 "linexcel.web_worker",
                 task,
-                seconds=max(0, self.deadline - time.monotonic()),
+                seconds=self.deadline - time.monotonic(),
                 memory_mb=memory_mb,
                 over_storage=lambda: False,
                 cancelled=threading.Event(),
@@ -507,7 +511,7 @@ class FileIndexes:
     def _publish(self, snapshot: str, built: Path, stops: dict[str, Stop]) -> Index:
         with WorkbookIndex(built, writable=True) as store:
             stop, cells = stops.get(_stopped(store.meta) or ""), _cells(store.meta)
-            note = {"snapshot": snapshot, **_note(stop)}
+            note = {"snapshot": snapshot, "content": _CONTENT, **_note(stop)}
             store.set_note(_BUILD_NOTE, json.dumps(note))
         if stop and (existing := self._open(snapshot)):
             with existing:

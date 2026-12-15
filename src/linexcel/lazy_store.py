@@ -485,6 +485,27 @@ NOT_ANALYZED = (
 )
 
 
+#: What starts the diagnostic of a formula whose sources cannot be read.
+UNPARSED = "Formula tokenization failed"
+#: Why a formula cannot use a sheet that the import did not read, or not whole.
+SHEET_NOT_IMPORTED = (
+    "Source worksheet was not imported within the import's budget; its cells "
+    "are unknown, never blank."
+)
+SHEET_INCOMPLETE = (
+    "Source worksheet is incomplete; missing cells cannot be treated as blank."
+)
+
+
+def only_import_incomplete(diagnostics) -> bool:
+    """Whether a complete import would remove every one of these diagnostics.
+
+    The evaluator puts the node first, as in ``S!A1: …``.
+    """
+    causes = (NOT_ANALYZED, SHEET_NOT_IMPORTED, SHEET_INCOMPLETE)
+    return bool(diagnostics) and all(d.endswith(causes) for d in diagnostics)
+
+
 def _without_not_analyzed(diagnostics):
     return [d for d in diagnostics if d != NOT_ANALYZED]
 
@@ -649,6 +670,10 @@ def _stream_elements(archive, member: str, tag: str):
                     stack[-2].remove(element)
                 element.clear()
             stack.pop()
+
+
+#: SQL: a blank kept because a formula names it; takes where the import ended.
+_REFERENCED_BLANK = "kind='input' AND search_value IS NULL AND seq>?"
 
 
 def _stands_for_cells(column):
@@ -1347,11 +1372,23 @@ class WorkbookIndex(Mapping):
             self.count_cells(sheet, bounds)
             - self.db.execute(
                 "SELECT count(*) FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
-                "AND col BETWEEN ? AND ? AND kind='input' AND search_value IS NULL "
-                "AND seq>?",
+                f"AND col BETWEEN ? AND ? AND {_REFERENCED_BLANK}",
                 (sheet, r1, r2, c1, c2, self._layout_info()[0]),
             ).fetchone()[0]
         )
+
+    def file_members(self, sheet, bounds):
+        """The cells ``count_file_cells`` counts, row by row."""
+        r1, c1, r2, c2 = bounds
+        for row, col, record, _ in self._sheet_merge(
+            sheet,
+            bounds,
+            "SELECT row,col,id FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
+            f"AND col BETWEEN ? AND ? AND {_CELL_KINDS} AND NOT ({_REFERENCED_BLANK}) "
+            "ORDER BY row,col",
+            (sheet, r1, r2, c1, c2, self._layout_info()[0]),
+        ):
+            yield record[2] if record else cell_id(sheet, row, col)
 
     def sheet_cells_after(self, sheet, after, limit):
         """``(position, id, row, col, decode)`` of one sheet's cells.
@@ -1555,15 +1592,17 @@ class WorkbookIndex(Mapping):
             yield node_id, _unpack(data)
 
     def workbook_readers(self):
-        """``(filename, path, formulas, resolved, first)`` of each linked book.
+        """``(filename, path, formulas, unresolved, first)`` of each linked book.
 
-        ``resolved`` counts the formulas whose source a supplied file gives.
+        ``unresolved`` counts the formulas with any source there that no
+        supplied file gives.
         """
         for *found, _ in self.db.execute(
             "SELECT json_extract(f.data,'$.filename') name,"
             "json_extract(f.data,'$.relationshipPath'),count(DISTINCT n.id),"
-            "count(DISTINCT CASE WHEN json_extract(f.data,'$.placeholder') "
-            "LIKE 'external:%' THEN n.id END),n.id,min(n.seq) "
+            "count(DISTINCT CASE WHEN coalesce(json_extract(f.data,"
+            "'$.placeholder'),'') NOT LIKE 'external:%' THEN n.id END),"
+            "n.id,min(n.seq) "
             "FROM external_facts f JOIN nodes n ON n.id=f.node GROUP BY name"
         ):
             yield found
@@ -2964,8 +3003,10 @@ def _reads_unknown(node) -> bool:
         for dep in node["dependencies"]
         if dep.startswith("unresolved:")
     )
-    return bool(node.get("capabilityDiagnostics")) or any(
-        ":" in reference and "!" not in reference for reference in unresolved
+    return (
+        bool(node.get("capabilityDiagnostics"))
+        or any(UNPARSED in diagnostic for diagnostic in node["diagnostics"])
+        or any(":" in reference and "!" not in reference for reference in unresolved)
     )
 
 
@@ -3135,16 +3176,9 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                         "diagnostics": [],
                     }
                 if rect.sheet in not_imported:
-                    node["diagnostics"].append(
-                        "Source worksheet was not imported within the import's "
-                        "budget; its cells are unknown, never blank."
-                    )
+                    node["diagnostics"].append(SHEET_NOT_IMPORTED)
                 elif rect.sheet in partial:
-                    node["diagnostics"].append(
-                        "Source worksheet is incomplete; missing cells "
-                        "cannot be treated as "
-                        "blank."
-                    )
+                    node["diagnostics"].append(SHEET_INCOMPLETE)
                 store.put(node, only_if_absent=True)
                 for member in node["dependencies"]:
                     db.execute(
@@ -3232,11 +3266,15 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                     resolved.get("diagnostics", [])
                                 )
                                 expression = _binding_expression(resolved)
-                                if expression is None or resolved.get("diagnostics"):
-                                    raise ValueError(
+                                problems = resolved.get("diagnostics", [])
+                                if expression is None or problems:
+                                    message = (
                                         "Unresolved dynamic source reference: "
                                         + reference
                                     )
+                                    if only_import_incomplete(problems):
+                                        message += f". {problems[0]}"
+                                    raise ValueError(message)
                                 if member not in node["dependencies"]:
                                     node["dependencies"].append(member)
                                 db.execute(
@@ -3352,9 +3390,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                     (dep, node["id"]),
                                 )
                     except Exception as exc:
-                        node["diagnostics"].append(
-                            f"Formula tokenization failed: {exc}"
-                        )
+                        node["diagnostics"].append(f"{UNPARSED}: {exc}")
                     if node["kind"] == "cell":
                         signature, tokens, reason = _pattern_signature(node, store)
                         identity = ["copied-r1c1-v1", node["sheet"], tokens]

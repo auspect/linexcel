@@ -63,8 +63,10 @@ class LocalTraversal(Traversal):
         return raw
 
     def hop(self, raw, level):
-        # What the start leads to is one cell away, even when it is a range.
-        return 0 if level and raw["kind"] in STRUCTURAL else 1
+        # The cells of a starting range are the start: what they read is one
+        # cell away. What reads the range is too, whatever it reads it by.
+        crossed = level or self.direction == "upstream"
+        return 0 if crossed and raw["kind"] in STRUCTURAL else 1
 
     def ends(self, key, raw):
         if raw.get("external") and raw["kind"] == "unresolved":
@@ -78,9 +80,12 @@ class LocalTraversal(Traversal):
         return False
 
     def members(self, key, index, raw):
+        # Only what the file holds: the caller takes as many as it may visit,
+        # and a blank among them would hide a cell without a word.
         sheet, bounds = raw["sheet"], raw["bounds"]
-        few = index.count_cells(sheet, bounds) <= LISTED_MEMBERS
-        return index.range_members(sheet, bounds, kind=None if few else "calculated")
+        if index.count_file_cells(sheet, bounds) <= LISTED_MEMBERS:
+            return index.file_members(sheet, bounds)
+        return index.range_members(sheet, bounds, kind="calculated")
 
     def follows(self, key, pid, neighbor, kind):
         if neighbor in self.nodes:
@@ -93,7 +98,10 @@ class LocalTraversal(Traversal):
         if self.direction == "downstream" and node.get("arrayOwnershipUnknown"):
             self.boundary(key, "unsupported_reference")
             return False
-        return kind != "range" or not is_blank(node)
+        return True
+
+    def missing(self, parent, pid, nid):
+        self.boundary(parent, "unsupported_reference")
 
     def range_readers(self, key, raw, level):
         if level:
@@ -108,6 +116,9 @@ class LocalTraversal(Traversal):
                 (sheet.lower(), r2, r1, c2, c1, key),
             )
         )
+        # Once each: the caller takes as many as it may link, and one formula can
+        # read more cells than that. It bounds what is remembered too.
+        seen = set()
         for member in self.store.range_members(sheet, raw["bounds"]):
             if self.expired():
                 self.boundary(key, "time_budget")
@@ -115,7 +126,9 @@ class LocalTraversal(Traversal):
             for (target,) in self.store.db.execute(
                 "SELECT target FROM edges WHERE source=? ORDER BY target", (member,)
             ):
-                yield target, "formula"
+                if target not in seen:
+                    seen.add(target)
+                    yield target, "formula"
 
 
 # Links ----------------------------------------------------------------------
@@ -134,9 +147,9 @@ def linked_workbooks(store: WorkbookIndex) -> list[dict[str, Any]]:
         }
         for book in store.meta.get("externalBooks", [])
     }
-    for name, path, formulas, resolved, example in store.workbook_readers():
+    for name, path, formulas, unresolved, example in store.workbook_readers():
         book = books.setdefault(name, {"path": path, "sheets": []})
-        book.update(formulas=formulas, unresolved=formulas - resolved, example=example)
+        book.update(formulas=formulas, unresolved=unresolved, example=example)
     return [
         {"name": name, "supplied": name.casefold() in supplied, **book}
         for name, book in sorted(books.items())
@@ -173,8 +186,8 @@ def external_label(workbook: str, sheet: str, address: str) -> str:
     return f"{quote_sheet(f'[{workbook}]{sheet}')}!{address}"
 
 
-def link_cache(store: WorkbookIndex, nid: str) -> Any:
-    """The value this file keeps of one cell of another workbook, if any."""
+def link_cache(store: WorkbookIndex, nid: str) -> dict[str, Any] | None:
+    """What this file keeps of one cell of another workbook: ``value``, ``error``."""
     readers = store.db.execute("SELECT target FROM edges WHERE source=?", (nid,))
     for (reader,) in islice(readers, 1):
         for (data,) in store.db.execute(
@@ -182,5 +195,5 @@ def link_cache(store: WorkbookIndex, nid: str) -> Any:
         ):
             fact = json.loads(data)
             if fact["placeholder"] == nid and len(fact["cached"]) == 1:
-                return fact["cached"][0]["value"]
+                return fact["cached"][0]
     return None

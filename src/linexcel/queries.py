@@ -48,7 +48,7 @@ from linexcel.file_lineage import (
     linked_workbooks,
     readers_of_workbook,
 )
-from linexcel.lazy_store import NOT_ANALYZED
+from linexcel.lazy_store import NOT_ANALYZED, only_import_incomplete
 from linexcel.refs import Rect, parse_ref, quote_sheet, split_sheet_prefix
 from linexcel.web_limits import (
     MAX_TASK_SECONDS,
@@ -362,7 +362,7 @@ def _calc(request: Request) -> Reply:
         else:
             result = files.calculate(index, node_id)
             if result["status"] != "completed":
-                if index.stopped:
+                if index.stopped and only_import_incomplete(result["diagnostics"]):
                     raise files.incomplete(index)
                 raise _uncalculated(request, index, item, result["diagnostics"])
             item["calculated"] = _calculated(result)
@@ -549,10 +549,12 @@ def _node_item(
             item["kind"] = "range"
         elif node.get("external"):
             item.update(kind="cell", saved={"status": "absent"})
-            value = link_cache(store, node_id)
-            if value is not None:
-                known = {"status": "present", **_typed(value), "source": "link_cache"}
-                item["saved"] = known
+            kept = link_cache(store, node_id)
+            if kept and kept["value"] is not None:
+                typed = _typed(kept["value"])
+                if kept.get("error"):
+                    typed["type"] = "error"
+                item["saved"] = {"status": "present", **typed, "source": "link_cache"}
     else:
         item = _cell_item(label, {} if is_blank(node) else node)
         if "labels" in fields and not node.get("external"):

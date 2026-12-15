@@ -9,6 +9,7 @@ from collections import deque
 from itertools import islice
 
 from linexcel.catalog import IndexPool, _json, cell_handle, parse_handle, revision
+from linexcel.lazy_store import UNPARSED
 from linexcel.limits import validate_limits
 from linexcel.link_facts import FACTS_VERSION
 from linexcel.refs import Rect, a1, parse_ref
@@ -289,7 +290,7 @@ class Traversal:
             self.boundary(key, "unsupported_reference", reference=raw.get("reference"))
             return
         if raw.get("capabilityDiagnostics") or any(
-            "dynamic" in str(d).lower() or "tokenization failed" in str(d).lower()
+            "dynamic" in str(d).lower() or UNPARSED in str(d)
             for d in raw.get("diagnostics", [])
         ):
             self.boundary(

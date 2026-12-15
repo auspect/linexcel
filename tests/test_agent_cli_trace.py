@@ -4,11 +4,18 @@ Expected sources, consumers and results are written by hand from the workbooks
 built here; none comes from linexcel.
 """
 
+import hashlib
 import io
+import itertools
 import json
 import re
+import sqlite3
+import time
 import tracemalloc
 import zipfile
+from contextlib import closing
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from openpyxl import Workbook
@@ -18,7 +25,9 @@ from openpyxl.worksheet.table import Table
 from test_agent_cli import DEFAULT_BYTES, DEFAULT_ITEMS, Agent, ids
 from test_external import _link
 
+from linexcel.contract import Request
 from linexcel.lazy_store import NOT_ANALYZED, WorkbookIndex
+from linexcel.queries import answer
 
 WIDE = 300
 
@@ -230,12 +239,26 @@ def test_a_cycle_is_reported_and_ends(reader, direction, start, members):
         assert reply["coverage"]["complete"] is True
 
 
+def save_plain(path, cells):
+    book = Workbook()
+    book.active.title = "S"
+    for address, value in cells.items():
+        book.active[address] = value
+    book.save(path)
+
+
+def test_the_cells_of_a_starting_range_are_the_start(reader):
+    reply = trace(reader, "Data!B1:B3", "precedents", "--depth", 1)
+    found = distances(reply)
+    assert {found[f"Data!B{row}"] for row in (1, 2, 3)} == {0}
+    assert {found[f"Data!A{row}"] for row in range(1, 6)} == {1}
+    assert reply["coverage"]["complete"] is True
+
+
 def test_a_range_can_be_the_start(reader):
     reply = trace(reader, "Data!A3:A4", "dependents", "--depth", 1)
     assert {"Data!B1", "Data!B3"} <= set(ids(reply))
     assert "Data!B2" not in ids(reply)
-    reply = trace(reader, "Data!B1:B3", "precedents", "--depth", 2)
-    assert {"Data!B1", "Data!B2", "Data!B3", "Data!A3"} <= set(ids(reply))
 
 
 def test_a_cell_the_file_does_not_have_is_still_an_answer(reader):
@@ -293,6 +316,20 @@ def test_a_reference_that_cannot_be_resolved_leaves_both_directions_open(agent):
     assert ids(reply) == ["S!A1", "S!C1"]
     assert reply["coverage"]["complete"] is False
     assert "S!B1" in " ".join(reply["coverage"]["reasons"])
+    # Nor can anything say that it stays inside the workbook and its sheet.
+    for argv in (("links", "open.xlsx"), ("links", "open.xlsx", "--from", "S")):
+        coverage = agent.run(*argv)["coverage"]
+        assert coverage["complete"] is False
+        assert "S!B1" in " ".join(coverage["reasons"])
+
+
+def test_a_formula_that_cannot_be_parsed_may_read_anything(agent):
+    save_plain(agent.folder / "odd.xlsx", {"A1": 1, "B1": "=A1", "B2": "=#ref!"})
+    reply = agent.run("trace", "odd.xlsx", "S!B2")
+    assert reply["items"][0]["boundary"] == ["unsupported_reference"]
+    reply = agent.run("trace", "odd.xlsx", "S!A1", "--direction", "dependents")
+    assert reply["coverage"]["complete"] is False
+    assert "S!B2" in " ".join(reply["coverage"]["reasons"])
 
 
 def test_a_result_of_a_what_if_table_is_not_an_input(agent):
@@ -400,6 +437,73 @@ def test_a_walk_costs_what_its_limit_allows_not_what_the_workbook_holds(
     reply = json.loads(capsysbinary.readouterr().out.splitlines()[-1])
     assert "--nodes 200" in reply["coverage"]["reasons"][0]
     assert peaks[1] < 1.5 * peaks[0]
+
+
+def test_one_reader_of_many_cells_does_not_hide_the_next(agent):
+    cells = {f"A{row}": row for row in range(1, 1206)}
+    cells["B1"] = "=" + "+".join(f"A{row}" for row in range(1, 1101))
+    cells["C1"] = "=A1200*2"
+    save_plain(agent.folder / "wide.xlsx", cells)
+    argv = ("trace", "wide.xlsx", "S!A1:A1205", "--direction", "dependents")
+    reply = agent.run(*argv)
+    assert ids(reply) == ["S!A1:A1205", "S!B1", "S!C1"]
+    assert reply["coverage"]["complete"] is True
+
+
+def test_blanks_that_formulas_name_take_no_place_in_a_range(agent):
+    cells = {"A20": 42, "B1": "=SUM(A1:A25)"}
+    cells["C1"] = "=" + "+".join(f"A{row}" for row in range(1, 16))
+    # 48 cells and 5 such blanks: few enough to be listed one by one.
+    cells |= {f"E{row}": row for row in range(1, 49)}
+    cells |= {"F1": "=SUM(E1:E60)", "G1": "=E50+E51+E52+E53+E54"}
+    save_plain(agent.folder / "blanks.xlsx", cells)
+    reply = agent.run("trace", "blanks.xlsx", "S!B1", "--nodes", 10)
+    assert ids(reply) == ["S!B1", "S!A1:A25", "S!A20"]
+    assert reply["coverage"]["complete"] is True
+    reply = agent.run("trace", "blanks.xlsx", "S!F1", "--limit", 200)
+    assert items(reply)["S!E1:E60"]["cells"] == 48
+    assert len(reply["items"]) == 50
+
+
+def test_a_trace_called_complete_is_the_whole_one(tmp_path):
+    """At every limit: a smaller answer either says so or is the same."""
+    cells = {f"A{row}": row for row in range(1, 41, 3)}
+    cells |= {f"B{row}": f"=SUM(A1:A{row * 4})+A{row}" for row in range(1, 11)}
+    cells |= {f"C{row}": f"=B{row}+A{row + 1}+A{row + 2}" for row in range(1, 11)}
+    cells |= {"D1": "=SUM(B1:C10)", "D2": "=D1+SUM(A1:A60)", "D3": "=D2+E3+A40"}
+    cells |= {"E1": "=E2", "E2": "=E1+C3", "E3": "=E1+A1"}
+    save_plain(tmp_path / "mesh.xlsx", cells)
+    data = str(tmp_path / "data")
+
+    def ask(ref, direction, depth, nodes):
+        request = Request("trace", str(tmp_path / "mesh.xlsx"), (ref,), data_dir=data)
+        request = replace(request, direction=direction, depth=depth, nodes=nodes)
+        reply = answer(replace(request, limit=200))
+        return {item["id"] for item in reply.items}, reply.coverage.complete
+
+    cut = 0
+    for direction in ("precedents", "dependents"):
+        for ref in ("S!D3", "S!A1", "S!A1:A40", "S!B1:C5", "S!E1"):
+            whole, complete = ask(ref, direction, 60, 1_000)
+            assert complete and not any("more" in item for item in whole)
+            for depth, nodes in itertools.product(
+                (1, 2, 3, 60), (*range(1, 20), 40, 90)
+            ):
+                found, complete = ask(ref, direction, depth, nodes)
+                assert found <= whole
+                assert not complete or found == whole, (ref, direction, depth, nodes)
+                cut += not complete
+    assert cut > 200
+
+
+def test_links_between_the_cells_visited_have_room(agent):
+    """11 nodes hold 30 links: an ordinary small model, not a limit."""
+    cells = {f"A{row}": row for row in range(1, 6)}
+    cells |= {f"B{row}": "=A1+A2+A3+A4+A5" for row in range(1, 6)}
+    cells["C1"] = "=B1+B2+B3+B4+B5"
+    save_plain(agent.folder / "dense.xlsx", cells)
+    reply = agent.run("trace", "dense.xlsx", "S!C1", "--nodes", 11)
+    assert len(reply["items"]) == 11 and reply["coverage"]["complete"] is True
 
 
 # ---- pages ---------------------------------------------------------------------
@@ -518,6 +622,36 @@ def test_links_from_one_place_list_each_formula_that_reads_it(reader):
     assert len(pages) == 3
 
 
+def test_a_formula_with_one_source_missing_is_unresolved(agent):
+    book = Workbook()
+    book.active.title = "S"
+    book.active["A1"] = "='[1]Rates'!A1+SUM('[1]Rates'!B:B)"
+    book.active["A2"] = "='[1]Rates'!A1+'[1]Missing'!A1"
+    book.active["A3"] = "='[1]Rates'!A1"
+    book._external_links.append(_link("rates.xlsx", "Rates", {"A1": 7}))
+    book.save(agent.folder / "mixed.xlsx")
+    rates = Workbook()
+    rates.active.title = "Rates"
+    rates.active["A1"] = 9
+    (agent.folder / "refs").mkdir()
+    rates.save(agent.folder / "refs" / "rates.xlsx")
+    (link,) = agent.run("links", "mixed.xlsx", "--refs-dir", "refs")["items"]
+    assert (link["formulas"], link["unresolved"]) == (3, 2)
+
+
+def test_an_error_kept_by_a_link_is_an_error(agent):
+    book = Workbook()
+    book.active.title = "S"
+    book.active["A1"], book.active["A2"] = "='[1]Rates'!A1", "='[1]Rates'!A2"
+    link = _link("rates.xlsx", "Rates", {"A1": "#N/A", "A2": "text"})
+    link.externalBook.sheetDataSet.sheetData[0].row[0].cell[0].t = "e"
+    book._external_links.append(link)
+    book.save(agent.folder / "errors.xlsx")
+    for cell, kind in {"A1": "error", "A2": "text"}.items():
+        saved = agent.run("trace", "errors.xlsx", f"S!{cell}")["items"][1]["saved"]
+        assert saved["type"] == kind and saved["source"] == "link_cache"
+
+
 def test_a_formula_with_many_sources_stays_one_short_item(agent):
     book = Workbook()
     book.active.title = "S"
@@ -629,6 +763,94 @@ def test_a_missing_function_below_the_cell_is_not_a_result_either(agent):
     assert "FILTERXML" in error["message"]
 
 
+def stop_index(agent, name, change):
+    """Make the index of a workbook what a build out of time would leave."""
+    snapshot = agent.run("index", name)["snapshot"]
+    key = hashlib.sha256(snapshot.encode()).hexdigest()[:32]
+    (path,) = (agent.folder / "data" / "cli" / "indexes" / key).glob("index-*.sqlite")
+    with WorkbookIndex(path, writable=True) as store:
+        change(store)
+        store.db.execute(
+            "UPDATE metadata SET value=json_set(value,'$.stopped','--seconds',"
+            "'$.stoppedAt',50) WHERE key='fileBuild'"
+        )
+        store.db.commit()
+
+
+def test_only_what_the_stopped_build_left_out_asks_for_more_time(agent):
+    cells = {"A1": '=FILTERXML("<a/>","//a")', "A2": "=A2+1", "A3": "='[1]R'!A1"}
+    cells |= {"A4": "=NoSheet!A1", "A5": "=A6+1", "A6": "=1+1", "A7": "=A6+A2"}
+    save_plain(agent.folder / "part.xlsx", cells)
+
+    def change(store):
+        node = store["S!A6"]
+        node["diagnostics"] = [NOT_ANALYZED]
+        store.put(node)
+
+    stop_index(agent, "part.xlsx", change)
+    reasons = {"A1": "FILTERXML", "A2": "Circular", "A4": "NoSheet!A1"}
+    # A7 also reads A6, but more time would not break its circle.
+    for cell, said in {**reasons, "A3": "not supplied", "A7": "Circular"}.items():
+        error = agent.error("calc", "part.xlsx", f"S!{cell}", code=3)
+        assert error["code"] == "unsupported" and error["retry"] is None, cell
+        assert said in error["message"]
+    error = agent.error("calc", "part.xlsx", "S!A5", code=3)
+    assert (error["code"], error["limit"]) == ("limit", "--seconds")
+    assert agent.retry(error)["items"][0]["calculated"]["value"] == 3
+
+
+def test_calc_says_when_some_cells_gave_no_value(agent, monkeypatch, capsysbinary):
+    """No formula known here does it with this engine: the worker's answer is set."""
+    from linexcel import file_index
+    from linexcel._process_budget import WorkerRun
+    from linexcel.cli import main
+
+    agent.run("index", "book.xlsx")
+
+    def worker(_, root, **limits):
+        result = {"status": "completed", "value": 30.0, "valueKind": "scalar"}
+        result |= {"comparison": "different", "coverage": {"status": "partial"}}
+        (root / "result.json").write_text(json.dumps({"result": result}), "utf-8")
+        return WorkerRun(None, 0, False, {})
+
+    monkeypatch.setattr(file_index, "supervise", worker)
+    monkeypatch.chdir(agent.folder)
+    assert main(["calc", "book.xlsx", "Data!B2", *agent.data]) == 0
+    reply = json.loads(capsysbinary.readouterr().out)
+    assert reply["items"][0]["calculated"]["value"] == 30
+    assert reply["coverage"]["complete"] is False and reply["coverage"]["reasons"]
+
+
+@pytest.mark.parametrize("spent, workers", [(30, 2), (60, 1)])
+def test_the_index_and_the_calculation_share_the_time_allowed(
+    agent, monkeypatch, capsysbinary, spent, workers
+):
+    """The build is made to last; a worker that cannot finish is not started."""
+    from linexcel import file_index
+    from linexcel.cli import main
+
+    real, allowed, late = file_index.supervise, [], 0
+
+    def slow(*argv, seconds, **limits):
+        nonlocal late
+        allowed.append(seconds)
+        run = real(*argv, seconds=seconds, **limits)
+        late = spent
+        return run
+
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + late, sleep=time.sleep)
+    monkeypatch.setattr(file_index, "time", clock)
+    monkeypatch.setattr(file_index, "supervise", slow)
+    monkeypatch.chdir(agent.folder)
+    status = main(["calc", "book.xlsx", "Data!B2", *agent.data])
+    reply = json.loads(capsysbinary.readouterr().out)
+    assert len(allowed) == workers
+    if workers == 2:
+        assert status == 0 and allowed[1] <= 50 - spent
+    else:
+        assert status == 3 and reply["error"]["limit"] == "--seconds"
+
+
 def test_calc_stops_at_its_time_limit_and_the_retry_works(agent):
     snapshot = agent.run("index", "book.xlsx")["snapshot"]
     for workbook in ("book.xlsx", "@" + snapshot):
@@ -703,6 +925,32 @@ def test_a_request_that_cannot_work_exits_2(reader, argv, code, retried):
     assert bool(error["retry"]) is retried
     if retried:
         assert reader.retry(error)["ok"]
+
+
+def test_an_index_of_an_earlier_version_is_not_read(agent):
+    """It lacks what these questions need, and its workbook may be gone."""
+    snapshot = agent.run("index", "book.xlsx")["snapshot"]
+    (path,) = (agent.folder / "data").rglob("index-*.sqlite")
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(
+            "UPDATE metadata SET value=json_remove(value,'$.unknownReads') "
+            "WHERE key='meta'"
+        )
+        db.execute(
+            "UPDATE metadata SET value=json_remove(value,'$.content') "
+            "WHERE key='fileBuild'"
+        )
+        db.commit()
+    dependents = ("Data!A1", "--direction", "dependents")
+    for op, *rest in (("links",), ("trace", *dependents), ("sheets",)):
+        error = agent.error(op, "@" + snapshot, *rest, code=2)
+        assert error["code"] == "unknown_snapshot"
+    # Nor is it offered when the workbook cannot be indexed again.
+    content = (agent.folder / "book.xlsx").read_bytes()
+    (agent.folder / "book.xlsx").write_bytes(content[:-400])
+    assert agent.run("links", "book.xlsx", code=2)["snapshot"] is None
+    (agent.folder / "book.xlsx").write_bytes(content)
+    assert agent.run("trace", "book.xlsx", *dependents)["ok"]
 
 
 def test_the_workbook_is_never_written(agent):

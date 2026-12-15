@@ -106,7 +106,8 @@ linexcel trace book.xlsx 'Data!A3' --direction dependents --depth 5
 linexcel trace book.xlsx 'Data!A2:A500' --direction dependents --fields formula,distance
 ```
 
-The first item is the cell itself, at distance 0. `distance` counts cells: a
+The first item is the cell itself, at distance 0; for a range, so are its
+cells, and `--depth 1` gives what they read. `distance` counts cells: a
 range or a name between two of them adds nothing, so `--depth 1` gives the
 direct sources whatever the formula calls them. `feeds` names the nearer items
 an item leads to, and `reads`, in the other direction, the nearer items it
@@ -150,7 +151,7 @@ linexcel links book.xlsx --from Data --limit 100
 Without `--from`, there is one item for each workbook the file refers to, then
 one for each pair of sheets where the formulas of one read the other. Each has
 the number of `formulas` and an `example`. `unresolved` counts those that read
-something the files of `--refs-dir` do not give. With `--from`, the formulas
+anything there that the files of `--refs-dir` do not give. With `--from`, the formulas
 that read that workbook or that sheet are listed, with what each reads there. A
 link through a name counts for the sheet behind the name.
 
@@ -175,7 +176,8 @@ the cell cannot be calculated, because of a function the engine does not have,
 a workbook that was not supplied, a circular reference without iteration, or
 more than 20,000 formulas to calculate, the command exits with status 3 and the
 code `unsupported`. The message says what is missing, and `known` gives the
-formula and the saved value.
+formula and the saved value. When only a build that ran out of time is in the
+way, the error is the `limit` of that build, and its `retry` reads the rest.
 
 ### Pages
 
