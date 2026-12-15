@@ -6,6 +6,7 @@ import math
 import formualizer as fz
 import pytest
 from openpyxl import Workbook
+from openpyxl.workbook.defined_name import DefinedName
 
 from linexcel.engine import _open_workbook
 
@@ -143,3 +144,62 @@ def test_spill_reader_and_dependent_recalculate_after_shape_change():
     engine.evaluate_all()
     assert engine.get_value("S", 1, 3) == 3
     assert engine.get_value("S", 1, 4) == 13
+
+
+def dependents_book():
+    book = Workbook()
+    loop = book.active
+    loop.title = "Loop"
+    loop["A1"] = 3
+    loop["E1"] = "=F1+1"
+    loop["F1"] = "=E1+1"
+    loop["G1"] = "=F1*2"
+    loop["H1"] = "=SUM(E1:E5)"
+    loop["I1"] = "=Loopy+1"
+    loop["J1"] = "=SUM(F:F)"
+    loop["K1"] = "=A1*2"
+    book.defined_names["Loopy"] = DefinedName("Loopy", attr_text="Loop!$F$1")
+    book.create_sheet("Next sheet")["A1"] = "=Loop!G1"
+    book.create_sheet("Tab")["A1"] = "=SUM(Loop!E:E)"
+    stream = io.BytesIO()
+    book.save(stream)
+    return fz.Workbook.from_bytes(stream.getvalue())
+
+
+def direct_dependents(engine, address):
+    report = engine.dependents(address, max_results=1000, max_work=100_000)
+    assert not report.truncation.incomplete
+    return [dependent.cell for dependent in report.dependents]
+
+
+def test_dependents_of_a_loaded_workbook_need_its_dependency_graph_built_first():
+    """linexcel's dependent walk calls get_eval_plan first (engine._walk_dependents)."""
+    engine = dependents_book()
+    with pytest.raises(fz.DependencyStateUnavailableError):
+        engine.dependents("Loop!F1")
+    engine.get_eval_plan([])
+    assert direct_dependents(engine, "Loop!F1") == ["Loop!E1", "Loop!G1", "Loop!J1"]
+
+
+def test_dependents_cross_ranges_whole_columns_and_quoted_sheets():
+    """formualizer 0.17.1: what the dependent walk of engine.py relies on."""
+    engine = dependents_book()
+    engine.get_eval_plan([])
+    assert direct_dependents(engine, "Loop!E1") == ["Loop!F1", "Loop!H1", "Tab!A1"]
+    assert direct_dependents(engine, "Loop!E3") == ["Loop!H1", "Tab!A1"]
+    assert direct_dependents(engine, "Loop!G1") == ["'Next sheet'!A1"]
+    assert direct_dependents(engine, "Loop!A1") == ["Loop!K1"]
+    with pytest.raises(fz.SheetNotFoundError):
+        engine.dependents("Gone!A1")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="formualizer 0.17.1 reports no dependent through a defined name; "
+    "precedents() resolves the same name. A cycle read through a name is "
+    "therefore not followed to its readers.",
+)
+def test_dependents_report_a_reader_through_a_defined_name():
+    engine = dependents_book()
+    engine.get_eval_plan([])
+    assert "Loop!I1" in direct_dependents(engine, "Loop!F1")

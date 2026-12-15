@@ -78,6 +78,12 @@ GATES: dict[str, Gate] = {
         "fix the llms.txt or docs errors reported above; run"
         " `uv run python scripts/verify_llms.py`",
     ),
+    # A pass or a fail under a worker memory cap, never a timing.
+    "memory": Gate(
+        ("pytest", "tests/test_memory_gate.py", "-p", "no:cacheprovider"),
+        "memory now grows faster than the workbook: read tests/test_memory_gate.py,"
+        " and measure the analysis with --diagnostics (memoryPeakMiB)",
+    ),
 }
 
 

@@ -134,3 +134,31 @@ def test_failed_evaluation_does_not_recover_a_cycle_as_a_number(targeted):
     assert nodes["A1"]["steps"] is None
     assert nodes["D1"]["value"] == 5
     assert nodes["E1"]["value"] == 7
+
+
+def test_a_cycle_reaches_its_readers_through_ranges_columns_and_sheets():
+    """Every reader of the cycle, direct or not, keeps its file reading."""
+    workbook = Workbook()
+    loop = workbook.active
+    loop.title = "Loop"
+    loop["A1"] = 3
+    loop["E1"] = "=F1+1"
+    loop["F1"] = "=E1+1"
+    loop["G1"] = "=F1*2"
+    loop["H1"] = "=SUM(E1:E5)"
+    loop["J1"] = "=SUM(F:F)"
+    loop["K1"] = "=A1*2"
+    workbook.create_sheet("Next sheet")["A1"] = "=Loop!G1"
+    workbook.create_sheet("Tab")["A1"] = "=SUM(Loop!E:E)+'Next sheet'!A1"
+    stream = io.BytesIO()
+    workbook.save(stream)
+    graph = analyze_workbook(stream.getvalue())["graph"]
+    sources = {
+        (node["sheet"], node["addr"]): node.get("valueSource")
+        for node in graph["nodes"]
+        if node.get("formula")
+    }
+    readers = {("Loop", a) for a in ("E1", "F1", "G1", "H1", "J1")}
+    readers |= {("Next sheet", "A1"), ("Tab", "A1")}
+    assert {cell for cell, source in sources.items() if source != "engine"} == readers
+    assert sources[("Loop", "K1")] == "engine"

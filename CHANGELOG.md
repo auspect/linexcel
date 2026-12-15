@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spills are identified as formula caches. For a single cell, the report
   compares saved and recalculated values when both are available. For a
   range, it shows one value per sampled cell.
+- One circular reference made `linexcel analyze` run out of memory on a
+  workbook of about 45,000 formulas or more: finding the cells the cycle
+  reaches asked the engine for a trace from every formula at once, and its
+  memory grew with the formulas times the cells reached. One walk over each
+  cell's direct dependents replaces it there, and for external links and for
+  formulas the engine cannot compute. One cycle among 100,000 formulas
+  stopped on the 2 GiB worker cap; it now completes with a peak of 153 MiB,
+  and among 300,000 formulas with 332 MiB. The graphs are unchanged.
 
 ### Added
 
@@ -43,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Windows, `linexcel analyze --diagnostics FILE` and the graph's
   `meta.execution` give the analysis worker's peak memory, `memoryPeakMiB`, as
   `linexcel serve` already did.
+- CI job and `scripts/check.py` gate `memory`: one circular reference among
+  40,000 formulas must be analysed under a 512 MiB worker cap, on Linux and
+  Windows.
 
 ### Changed
 
