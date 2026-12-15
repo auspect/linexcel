@@ -501,6 +501,28 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
 .library-occurrences button {
   min-height: var(--tap);
 }
+.library-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.library-lineage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+.library-open-workspace {
+  min-height: var(--tap);
+  font-size: var(--fs-label);
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.library-open-workspace:hover {
+  background: var(--accent-tint);
+}
 .library-section-heading label {
   flex: 0 1 200px;
   font-size: var(--fs-meta);
@@ -792,6 +814,10 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   }
   .library-section-heading label {
     flex-basis: auto;
+  }
+  .library-result-actions .library-open-workspace,
+  .library-lineage-controls .library-open-workspace {
+    width: 100%;
   }
   .library-trace-summary {
     grid-template-columns: minmax(0, 1fr) auto;

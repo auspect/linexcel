@@ -1020,6 +1020,15 @@ body.workspace-active #view-graph.graph-focus-mode {
   .graph-breadcrumb-panel #graph-ancestors { min-height: 44px; }
 }
 #welcome-projects { display: grid; gap: 6px; margin: 16px 0; text-align: left; }
+.node-list .node.is-stale { opacity: 0.55; }
+.node-list .node .node-label,
+.graph-results .related .node-label {
+  display: inline-block;
+  margin-inline-start: 6px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
 
 @media (max-width: 650px) {
   .workspace > aside.workspace-picker:not(.is-open) { display: none !important; }

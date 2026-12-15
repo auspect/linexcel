@@ -83,12 +83,12 @@ aside{min-width:0;overflow-wrap:anywhere}
 <section id="workspace-content" tabindex="-1" hidden><div class="ui-rule-8 row between workspace-heading"><div class="ui-rule-9"><p class="section-label">Classeur actif</p><h2 class="ui-rule-10" id="project-title"></h2><div id="stats" class="stats"></div></div><details class="project-utilities"><summary>Actions</summary><div class="row"><button id="report-open">Rapport d’investigation</button><a id="backup" class="link" download>Sauvegarder l’espace</a><a id="export" class="link" download>Exporter JSON</a><button id="delete" class="danger">Supprimer</button></div></details></div><div id="import-ready" class="notice workspace-ready" hidden><p>Classeur prêt à explorer.</p><div class="ready-actions"><button id="ready-data">Parcourir les feuilles</button><button id="ready-nodes">Comprendre une cellule</button></div></div><div id="data-return-bar" class="cell-actions" hidden><button id="data-return">Retour à la cellule dans la feuille</button></div>
 <div id="calculation-policy" class="notice calculation-policy"><strong id="recalculation-policy-title">Calcul à la sélection</strong><p id="recalculation-policy" class="ui-rule-11 help"></p></div>
 <p id="index-status" class="notice error" hidden>Import partiel : certaines feuilles ou cellules n’ont pas pu être analysées. Les données disponibles restent consultables, mais les usages listés d’une cellule peuvent être incomplets : une formule non importée ou non analysée n’y figure pas. Voir Diagnostics pour les limites.</p><nav class="tabs" role="tablist" aria-label="Vues du classeur"><button role="tab" aria-selected="true" aria-controls="view-nodes" id="tab-nodes" data-tab="nodes">Nœuds</button><button role="tab" aria-selected="false" tabindex="-1" aria-controls="view-graph" id="tab-graph" data-tab="graph">Graphe</button><button role="tab" aria-selected="false" tabindex="-1" aria-controls="view-sheets" id="tab-sheets" data-tab="sheets">Feuilles</button><button role="tab" aria-selected="false" tabindex="-1" aria-controls="view-data" id="tab-data" data-tab="data">Données</button><button role="tab" aria-selected="false" tabindex="-1" aria-controls="view-captures" id="tab-captures" data-tab="captures">Captures</button><button role="tab" aria-selected="false" tabindex="-1" aria-controls="view-tasks" id="tab-tasks" data-tab="tasks">Opérations</button><button role="tab" aria-selected="false" tabindex="-1" aria-controls="view-diagnostics" id="tab-diagnostics" data-tab="diagnostics">Diagnostics</button></nav>
-<section class="card" role="tabpanel" aria-labelledby="tab-nodes" id="view-nodes"><button id="node-back-list" class="node-return" type="button">Retour à la liste</button><div class="explorer"><div><h3>Explorer les nœuds</h3><div class="filters"><select id="sheet-filter" aria-label="Filtrer par feuille"><option value="">Toutes les feuilles</option></select><input id="search" type="search" placeholder="Cellule, formule, nom…" aria-label="Rechercher un nœud"></div><div id="node-list" class="node-list"></div><p id="node-count" class="help" role="status"></p><div id="node-pages" class="row" hidden><button id="node-prev" type="button">Page précédente</button><button id="node-next" type="button">Page suivante</button></div></div><div id="node-detail" class="details"><h3>Choisissez un nœud</h3><p class="muted">Sa formule et sa valeur enregistrée apparaîtront immédiatement. La sélection lance ensuite un recalcul ciblé dans un processus isolé.</p></div></div></section>
+<section class="card" role="tabpanel" aria-labelledby="tab-nodes" id="view-nodes"><button id="node-back-list" class="node-return" type="button">Retour à la liste</button><div class="explorer"><div><h3>Explorer les nœuds</h3><div class="filters"><select id="sheet-filter" aria-label="Filtrer par feuille"><option value="">Toutes les feuilles</option></select><input id="search" type="search" placeholder="Cellule, libellé, valeur, formule…" aria-label="Rechercher un nœud"></div><div id="node-list" class="node-list"></div><p id="node-count" class="help" role="status"></p><div id="node-pages" class="row" hidden><button id="node-prev" type="button">Page précédente</button><button id="node-next" type="button">Page suivante</button></div></div><div id="node-detail" class="details"><h3>Choisissez un nœud</h3><p class="muted">Sa formule et sa valeur enregistrée apparaîtront immédiatement. La sélection lance ensuite un recalcul ciblé dans un processus isolé.</p></div></div></section>
 <section class="card" role="tabpanel" aria-labelledby="tab-graph" id="view-graph" hidden>
 <h3>Suivre un calcul</h3><p id="graph-partial-import" class="notice error" hidden></p><button id="graph-reader-return" class="graph-reader-return" hidden>Retour au graphe</button>
 <div class="graph-investigation"><div class="graph-stage">
 <div class="graph-hud"><div class="graph-docked-controls">
-<div class="graph-toolbar"><button id="graph-back" title="Retour" disabled>← Retour</button><input id="graph-search" type="search" placeholder="Cellule, formule ou nom…" aria-label="Rechercher dans le graphe"><div id="graph-results" class="graph-results"></div></div>
+<div class="graph-toolbar"><button id="graph-back" title="Retour" disabled>← Retour</button><input id="graph-search" type="search" placeholder="Cellule, libellé, valeur ou formule…" aria-label="Rechercher dans le graphe"><div id="graph-results" class="graph-results"></div></div>
 <div class="graph-primary-controls">
 <div class="graph-sheet-control"><label for="graph-sheet">Feuille du classeur</label><select id="graph-sheet" aria-label="Explorer une feuille dans le graphe" aria-describedby="graph-sheet-inventory"><option value="">Choisir une feuille…</option></select></div>
 <div class="graph-depth-control"><label for="graph-depth">Profondeur</label><button id="graph-depth-minus" type="button" aria-label="Réduire la profondeur du voisinage">−</button><input id="graph-depth" type="number" min="1" max="20" step="1" value="1" aria-label="Profondeur du voisinage" aria-describedby="graph-depth-help"><button id="graph-depth-plus" type="button" aria-label="Augmenter la profondeur du voisinage">+</button></div>
@@ -375,6 +375,12 @@ const UI_EN={
   "Filtrer par feuille": "Filter by sheet",
   "Toutes les feuilles": "All sheets",
   "Cellule, formule, nom…": "Cell, formula, name…",
+  "Cellule, libellé, valeur, formule…": "Cell, label, value, formula…",
+  "Cellule, libellé, valeur ou formule…": "Cell, label, value or formula…",
+  "Indiquez soit cursor, soit offset": "Provide either cursor or offset",
+  "Curseur de pagination invalide": "Invalid pagination cursor",
+  "Ce curseur correspond à une autre recherche": "This cursor belongs to another search",
+  "L’index a changé depuis l’émission de ce curseur ; relancez la recherche depuis la première page": "The index changed since this cursor was issued; restart the search from the first page",
   "Rechercher un nœud": "Search nodes",
   "Choisissez un nœud": "Choose a node",
   "Choisissez une cellule pour comprendre son calcul": "Choose a cell to understand its calculation",
@@ -660,7 +666,7 @@ let presentationRequest=0,presentationPayload=null,presentationCell=null,dataRet
 let projectOffset=0,importReadyDismissed='',graphViewMode='focus',mobileReaderScroll=0,reportProject=null,reportNodes=[],reportTaskId=null,sessionRequired=false;
 let dataRequest=0,dataState={key:'',loaded:false,payload:null,error:null},dataPoll=null,dataRetry=false;
 let uploadConfig={chunkBytes:8388608,localImport:false},uploadSession=null,uploadRequest=null,uploadCancelled=false;
-let nodePage=null,neighborhood=null,nodeRequest=0,neighborRequest=0,projectRequest=0,searchTimer=null,graphSearchTimer=null,graphSearchRequest=0;
+let nodePage=null,neighborhood=null,nodeRequest=0,nodeRenderedSeq=0,nodePendingSeq=0,nodePendingPromise=null,nodeController=null,nodeCursorStack=[],neighborRequest=0,projectRequest=0,searchTimer=null,graphSearchTimer=null,graphSearchRequest=0,graphSearchRenderedSeq=0,graphSearchPendingSeq=0,graphSearchPendingPromise=null,graphSearchController=null,graphSearchMatches=[];
 let graphDepth=1,graphDepthError=null;
 let serverCacheVersion=null;let overviewAttempted=false,neighborController=null,autoTimer=null,autoController=null,autoTaskId=null,autoNode=null;
 const taskLoads=new Map(),resultRecent=[];
@@ -822,7 +828,58 @@ function referenceQuery(query){const at=query.lastIndexOf('!');if(at<1)return nu
 // A search of the nodes in memory: the text typed in the fields given, or the reference
 // it names in an id or a formula, as the server searches an indexed workbook. The cell
 // a whole reference names comes first.
-function searchMatcher(query){const typed=query.toLocaleLowerCase(),ref=referenceQuery(query),named=ref?.toLocaleLowerCase(),has=(value,part)=>String(value??'').toLocaleLowerCase().includes(part);return{test:(n,fields)=>fields.some(value=>has(value,typed))||!!named&&[n.id,n.formula].some(value=>has(value,named)),order:list=>ref?list.sort((a,b)=>(b.id===ref)-(a.id===ref)):list}}
+function parseNumericQuery(query){
+ const raw=String(query??'').trim().replace(/^[€$£¥]\s*|\s*[€$£¥]$/g,'').trim();
+ if(!raw)return null;
+ const pct=raw.endsWith('%');
+ const body=(pct?raw.slice(0,-1):raw).replace(/[\s\u00a0\u202f]/g,'');
+ if(!/^[+-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)$/.test(body))return null;
+ const normalized=body.replaceAll(',',''),num=Number(normalized);
+ if(!Number.isFinite(num))return null;
+ const decimals=normalized.includes('.')?normalized.split('.')[1].length:0;
+ const scale=pct?0.01:1,half=0.5*Math.pow(10,-decimals)*scale,target=num*scale;
+ return{target,lo:target-half,hi:target+half};
+}
+function nodeSearchLabels(n){
+ if(!n||(n.kind==='input'&&typeof n.value==='string'&&!n.formula))return[];
+ return[...(Array.isArray(n.cellLabels)?n.cellLabels:[]),...(Array.isArray(n.context?.nearbyLabels)?n.context.nearbyLabels:[])];
+}
+function searchMatcher(query){
+ const trimmed=String(query??'').trim(),typed=trimmed.toLocaleLowerCase(),ref=referenceQuery(trimmed),named=ref?.toLocaleLowerCase(),numQuery=parseNumericQuery(trimmed);
+ const has=(value,part)=>String(value??'').toLocaleLowerCase().includes(part);
+ const numericValue=n=>{const v=Object.hasOwn(n,'cachedValue')?n.cachedValue:n.value;return typeof v==='number'&&Number.isFinite(v)?v:null};
+ const isFormula=n=>['cell','array_result','formula'].includes(n.kind)||!!n.formula;
+ const isTextInput=n=>n.kind==='input'&&typeof n.value==='string'&&!n.formula;
+ const rank=n=>{
+  if(ref&&n.id===ref)return[0,0];
+  if(ref&&n.id.startsWith(ref))return[0,1];
+  const labels=typed?nodeSearchLabels(n).filter(l=>has(l?.text,typed)):[];
+  const exactLabels=labels.filter(l=>String(l?.text??'').trim().toLocaleLowerCase()===typed);
+  const exactRowOrName=exactLabels.some(l=>['row','name'].includes(l?.role)||l?.position==='left');
+  const rowOrName=labels.some(l=>['row','name'].includes(l?.role)||l?.position==='left');
+  const nv=numQuery?numericValue(n):null;
+  const numHit=nv!==null&&nv>=numQuery.lo&&nv<=numQuery.hi;
+  const exactNum=numHit&&Math.abs(nv-numQuery.target)<=Math.max(1e-9,Math.abs(numQuery.target)*1e-12);
+  if(isFormula(n))return[1,exactRowOrName?0:exactLabels.length?1:exactNum?2:rowOrName?3:numHit?4:5];
+  if(isTextInput(n))return[3,String(n.value).trim().toLocaleLowerCase()===typed?0:1];
+  return[2,exactRowOrName||(n.kind==='name'&&String(n.id).split(':').at(-1).toLocaleLowerCase()===typed)?0:exactNum?1:(labels.length||numHit)?2:3];
+ };
+ return{
+  test:(n,fields)=>{
+   if(!typed)return true;
+   if(fields.some(value=>has(value,typed)))return true;
+   const val=Object.hasOwn(n,'cachedValue')?n.cachedValue:n.value;
+   if(val!==undefined&&val!==null&&has(val,typed))return true;
+   if(named&&[n.id,n.formula].some(value=>has(value,named)))return true;
+   if(numQuery){const nv=numericValue(n);if(nv!==null&&nv>=numQuery.lo&&nv<=numQuery.hi)return true}
+   return nodeSearchLabels(n).some(l=>has(l?.text,typed));
+  },
+  order:list=>{
+   if(!typed)return list;
+   return list.map((item,index)=>({item,index,key:rank(item)})).sort((a,b)=>(a.key[0]-b.key[0])||(a.key[1]-b.key[1])||(a.index-b.index)).map(entry=>entry.item);
+  }
+ };
+}
 function excelNodeAddress(sheet,address){return (/^[A-Za-z_][A-Za-z_0-9.]*$/.test(sheet)?sheet:"'"+sheet.replaceAll("'","''")+"'")+'!'+address}
 function presentationNodeId(){const sheet=presentationPayload?.sheet;return sheet&&presentationCell?.address?excelNodeAddress(sheet,presentationCell.address):null}
 $('excel-understand').onclick=async()=>{const id=presentationNodeId();if(!id)return;dataReturn={projectId:current.id,key:dataKey(),sheet:$('data-sheet').value,row:$('excel-row').value,column:$('excel-column').value,cell:presentationCell.address,top:$('excel-window').scrollTop,left:$('excel-window').scrollLeft,page:window.scrollY};await selectNode(id);if(current?.id!==dataReturn?.projectId||selected!==id)return;switchTab('graph');$('data-return-bar').hidden=false;openMobileReader()};
@@ -911,10 +968,36 @@ function resetLimits(){const advised=limitDefaults();for(const [key,f] of Object
 function setLimit(key,value){const f=LIMIT_FIELDS[key];$(f.id).value=limitKept[key]=fieldText(value/f.scale);showLimitError(key,'');renderLimits()}
 function nodes(){return Array.isArray(graph?.nodes)?graph.nodes:[]}
 function nodeTotal(){return graph?.meta?.nodeCount??graph?.pagination?.total??nodes().length}
-function setProjectGraph(value){cancelAutoCalculation();neighborController?.abort();overviewAttempted=false;neighborhoodCache.clear();nodeAccessErrors.clear();graphRestore=null;graphCanvasKey='';if(graphFlow)graphFlow.destroy();graphFlow=null;graphDepthError=null;graphSheetRequest++;selectionRequest++;$('graph-sheet-status').textContent='';setGraphReaderVisible(true);cancelStructure();fullStructure=null;fullGraph=false;$('graph-build-status').textContent='';graph=value;nodePage=value?.lazy?{nodes:value.nodes||[],formulaPatterns:value.formulaPatterns||[],pagination:value.pagination||{offset:0,limit:200,total:value.nodes?.length||0}}:null;neighborhood=null;nodeRequest++;neighborRequest++;graphSearchRequest++}
+function setProjectGraph(value){cancelAutoCalculation();clearTimeout(searchTimer);searchTimer=null;clearTimeout(graphSearchTimer);graphSearchTimer=null;nodeController?.abort();nodeController=null;graphSearchController?.abort();graphSearchController=null;neighborController?.abort();overviewAttempted=false;neighborhoodCache.clear();nodeAccessErrors.clear();graphRestore=null;graphCanvasKey='';if(graphFlow)graphFlow.destroy();graphFlow=null;graphDepthError=null;graphSheetRequest++;selectionRequest++;$('graph-sheet-status').textContent='';setGraphReaderVisible(true);cancelStructure();fullStructure=null;fullGraph=false;$('graph-build-status').textContent='';graph=value;nodeCursorStack=[];nodePendingSeq=0;nodePendingPromise=null;graphSearchPendingSeq=0;graphSearchPendingPromise=null;graphSearchRenderedSeq=0;graphSearchMatches=[];nodePage=value?.lazy?{nodes:value.nodes||[],formulaPatterns:value.formulaPatterns||[],pagination:value.pagination||{offset:0,limit:200,total:value.nodes?.length||0,cursor:null},_cursor:null}:null;neighborhood=null;nodeRequest++;nodeRenderedSeq=nodeRequest;neighborRequest++;graphSearchRequest++}
 function mergeLazyNodes(extra=[]){if(!graph?.lazy)return;graph.nodes=[...new Map([...(nodePage?.nodes||[]),...nodes().filter(n=>n.id===selected),...(neighborhood?.nodes||[]),...extra].map(n=>[n.id,n])).values()];graph.edges=neighborhood?.edges||[];graph.formulaPatterns=[...new Map([...(nodePage?.formulaPatterns||[]),...(neighborhood?.formulaPatterns||[])].map(p=>[p.id,p])).values()];}
-async function loadNodePage(offset=0){if(!graph?.lazy)return renderNodes();const id=current.id,request=++nodeRequest,params=new URLSearchParams({offset:String(offset),limit:'200',q:$('search').value.trim(),sheet:$('sheet-filter').value});$('node-count').textContent='Chargement des nœuds…';$('node-prev').disabled=true;$('node-next').disabled=true;try{const data=await api('projects/'+encodeURIComponent(id)+'/nodes?'+params);if(current?.id!==id||request!==nodeRequest)return;nodePage={nodes:data.nodes||[],formulaPatterns:data.formulaPatterns||[],pagination:data.pagination||{offset,limit:200,total:0}};mergeLazyNodes();renderNodes()}catch(e){if(current?.id===id&&request===nodeRequest){message(e.message);renderNodes()}}}
-function filterNodes(){if(graph?.lazy)return loadNodePage(0);renderNodes()}
+async function loadNodePage(offset=0,cursor=null,expectedRequest=null){
+ if(!graph?.lazy){nodeRequest++;nodeRenderedSeq=nodeRequest;renderNodes();return true}
+ if(!current)return false;
+ const id=current.id,request=expectedRequest??++nodeRequest;
+ if(request!==nodeRequest)return false;
+ nodeController?.abort();const controller=new AbortController();nodeController=controller;
+ const q=$('search').value.trim(),sheet=$('sheet-filter').value;
+ const params=cursor?new URLSearchParams({cursor,limit:'200',q,sheet}):new URLSearchParams({offset:String(offset),limit:'200',q,sheet});
+ $('node-list').setAttribute('aria-busy','true');$('node-count').textContent=uiText('Chargement des nœuds…');$('node-prev').disabled=true;$('node-next').disabled=true;
+ const run=(async()=>{
+  try{
+   const data=await api('projects/'+encodeURIComponent(id)+'/nodes?'+params,{signal:controller.signal});
+   if(current?.id!==id||request!==nodeRequest)return false;
+   nodePage={nodes:data.nodes||[],formulaPatterns:data.formulaPatterns||[],pagination:data.pagination||{offset,limit:200,total:0,cursor:null},_cursor:cursor};
+   nodeRenderedSeq=request;mergeLazyNodes();renderNodes();return true;
+  }catch(e){
+   if(e.name==='AbortError')return false;
+   if(current?.id===id&&request===nodeRequest){message(uiText(e.message));renderNodes()}
+   return false;
+  }finally{
+   if(nodeController===controller)nodeController=null;
+   if(nodePendingSeq===request)nodePendingPromise=null;
+   if(request===nodeRequest)$('node-list').setAttribute('aria-busy','false');
+  }
+ })();
+ nodePendingSeq=request;nodePendingPromise=run;return run;
+}
+function filterNodes(){nodeCursorStack=[];if(graph?.lazy)return loadNodePage(0,null);nodeRequest++;nodeRenderedSeq=nodeRequest;renderNodes()}
 function neighborhoodKey(id,depth){return JSON.stringify([current.id,current.revision,graph?.meta?.generation,id,Number(depth)])}
 async function loadNeighborhood(id,commit=true){
  if(!graph?.lazy)return;
@@ -929,7 +1012,7 @@ async function refreshNeighborhood(){const center=graphCenter();if(!graph?.lazy|
 
 function updateRecalculationPolicy(){scopeTabNotices();
  $('calculation-policy').hidden=!['nodes','graph'].includes(tab);
- const macro=!!graph?.meta?.macroOnly;$('graph-search').placeholder=uiText(macro?'Procédure, module ou appel…':'Cellule, formule ou nom…');document.querySelector('#view-graph > h3').textContent=uiText(macro?'Lecture statique du VBA':'Suivre un calcul');document.querySelector('.graph-sheet-control').hidden=macro;$('recalculation-policy-title').textContent=uiText(macro?'Lecture statique du VBA':'Calcul à la sélection');$('recalculation-policy').textContent=uiText(macro?'Explorez les procédures et leurs relations. Aucune macro exécutée, aucune cellule recalculée.':'La sélection décompose la formule et réutilise le résultat enregistré. Recalculer lance un nouveau calcul ciblé.');
+ const macro=!!graph?.meta?.macroOnly;$('graph-search').placeholder=uiText(macro?'Procédure, module ou appel…':'Cellule, libellé, valeur ou formule…');document.querySelector('#view-graph > h3').textContent=uiText(macro?'Lecture statique du VBA':'Suivre un calcul');document.querySelector('.graph-sheet-control').hidden=macro;$('recalculation-policy-title').textContent=uiText(macro?'Lecture statique du VBA':'Calcul à la sélection');$('recalculation-policy').textContent=uiText(macro?'Explorez les procédures et leurs relations. Aucune macro exécutée, aucune cellule recalculée.':'La sélection décompose la formule et réutilise le résultat enregistré. Recalculer lance un nouveau calcul ciblé.');
 }
 updateRecalculationPolicy();
 function nodeAccessKey(id){return current?.id+':'+id}
@@ -1086,8 +1169,23 @@ function dateLabel(value){if(value===undefined||value===null)return uiText('horo
 function taskTime(t){const value=t.finishedAt??t.createdAt;if(typeof value==='number')return value*1000;return Date.parse(value)||0}
 function orderedTasks(list){return [...list].sort((a,b)=>taskTime(a)-taskTime(b))}
 function activeTasks(){return tasks.filter(active)}
-function renderNodes(){const sheet=$('sheet-filter').value,match=graph?.lazy?null:searchMatcher($('search').value.trim()),filtered=graph?.lazy?(nodePage?.nodes||[]):match.order(nodes().filter(n=>(!sheet||n.sheet===sheet)&&match.test(n,[n.id,n.cell,n.formula,n.kind])));$('node-list').innerHTML=filtered.slice(0,250).map(n=>`<button class="node ${n.id===selected?'selected':''}" data-node="${esc(n.id)}"><strong>${esc(n.sheet?n.sheet+' · '+(n.cell||n.id):n.id)}</strong> <span class="badge">${esc(kindLabel(n.kind))}</span>${n.patternMemberCount>1?'<span class="badge">Formule étirée · '+esc(n.patternMemberCount)+'</span>':''}<small>${esc(n.kind==='data'?n.cells+' valeurs enregistrées':n.formula||show(n.value))}</small></button>`).join('')||'<p class="ui-rule-18 muted">'+(graph?'Aucun nœud correspondant.':importStopped()?NO_INDEX:outdatedIndex?OUTDATED_INDEX:'Import en cours ou indisponible : consultez les opérations.')+'</p>';const p=nodePage?.pagination,total=graph?.lazy?(p?.total||0):filtered.length,offset=p?.offset||0;$('node-count').textContent=`${Math.min(filtered.length,250)} sur ${total} nœuds affichés`+(graph?.lazy&&total?' · '+(offset+1)+'–'+(offset+filtered.length):filtered.length>250?' · Affinez la recherche pour voir les suivants.':'')+(indexPartial()?' · Import partiel ; voir Diagnostics':'');$('node-pages').hidden=!graph?.lazy||total<=Number(p?.limit||200);$('node-prev').disabled=offset<=0;$('node-next').disabled=offset+filtered.length>=total;document.querySelectorAll('[data-node]').forEach(b=>b.onclick=()=>selectNode(b.dataset.node).catch(e=>message(e.message)));}
-$('node-prev').onclick=()=>loadNodePage(Math.max(0,(nodePage?.pagination?.offset||0)-200));$('node-next').onclick=()=>loadNodePage((nodePage?.pagination?.offset||0)+(nodePage?.nodes?.length||200));
+function filteredMemoryNodes(){const sheet=$('sheet-filter').value,match=searchMatcher($('search').value.trim());return match.order(nodes().filter(n=>(!sheet||n.sheet===sheet)&&match.test(n,[n.id,n.cell,n.formula,n.kind])))}
+function renderNodes(){
+ const seq=graph?.lazy?nodeRenderedSeq:nodeRequest,stale=!!(graph?.lazy&&nodeRenderedSeq!==nodeRequest);
+ const filtered=graph?.lazy?(nodePage?.nodes||[]):filteredMemoryNodes();
+ $('node-list').innerHTML=filtered.slice(0,250).map(n=>{
+  const label=nodeHumanLabel(n);
+  return `<button class="node ${n.id===selected?'selected':''}${stale?' is-stale':''}" data-node="${esc(n.id)}" data-search-seq="${seq}"${stale?' disabled':''}><strong>${esc(n.sheet?n.sheet+' · '+(n.cell||n.id):n.id)}</strong>${label?' <span class="node-label" data-no-i18n>'+esc(label)+'</span>':''} <span class="badge">${esc(kindLabel(n.kind))}</span>${n.patternMemberCount>1?'<span class="badge">Formule étirée · '+esc(n.patternMemberCount)+'</span>':''}<small>${esc(n.kind==='data'?n.cells+' valeurs enregistrées':n.formula||show(n.value))}</small></button>`;
+ }).join('')||'<p class="ui-rule-18 muted">'+(graph?'Aucun nœud correspondant.':importStopped()?NO_INDEX:outdatedIndex?OUTDATED_INDEX:'Import en cours ou indisponible : consultez les opérations.')+'</p>';
+ const p=nodePage?.pagination,total=graph?.lazy?(p?.total||0):filtered.length,offset=p?.offset||0;
+ if(!stale)$('node-count').textContent=`${Math.min(filtered.length,250)} sur ${total} nœuds affichés`+(graph?.lazy&&total?' · '+(offset+1)+'–'+(offset+filtered.length):filtered.length>250?' · Affinez la recherche pour voir les suivants.':'')+(indexPartial()?' · Import partiel ; voir Diagnostics':'');
+ $('node-pages').hidden=!graph?.lazy||total<=Number(p?.limit||200);
+ $('node-prev').disabled=stale||offset<=0;
+ $('node-next').disabled=stale||offset+filtered.length>=total;
+ document.querySelectorAll('#node-list [data-node]').forEach(b=>b.onclick=()=>{if(Number(b.dataset.searchSeq)!==nodeRequest)return;selectNode(b.dataset.node).catch(e=>message(e.message))});
+}
+$('node-prev').onclick=()=>{const prev=nodeCursorStack.pop();if(prev)loadNodePage(prev.offset,prev.cursor);else loadNodePage(Math.max(0,(nodePage?.pagination?.offset||0)-200),null)};
+$('node-next').onclick=()=>{const p=nodePage?.pagination;if(!p)return;nodeCursorStack.push({offset:p.offset||0,cursor:nodePage._cursor||null});const nextOffset=(p.offset||0)+(nodePage?.nodes?.length||p.limit||200);loadNodePage(nextOffset,p.cursor||null)};
 function contextHTML(n){const c=n.context;if(!c||typeof c!=='object')return '';const labels=(c.nearbyLabels||[]).map(x=>'<li><strong>'+esc(x.cell)+'</strong> · <span data-no-i18n>'+esc(x.text)+'</span>'+(x.truncated?'…':'')+' <small>('+esc(x.position==='left'?'à gauche':'au-dessus')+')</small></li>').join('');return (labels?'<details class="detail-section"><summary>Repères dans la feuille</summary><p class="help">Textes voisins du fichier, sans interprétation automatique.</p><ul>'+labels+'</ul></details>':'')+((c.sheetState&&c.sheetState!=='visible')||c.rowHidden||c.columnHidden?'<p class="notice">'+uiText('Emplacement masqué dans Excel : ')+[c.sheetState&&c.sheetState!=='visible'?(uiLanguage==='en'?'sheet':'feuille'):'',c.rowHidden?(uiLanguage==='en'?'row':'ligne'):'',c.columnHidden?(uiLanguage==='en'?'column':'colonne'):''].filter(Boolean).join(', ')+'.</p>':'')}
 function rangeSize(n){const m=/\$?([A-Za-z]{1,3})\$?(\d+):\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(String(n.reference||n.cell||n.id||''));if(!m)return null;const column=text=>[...text.toUpperCase()].reduce((total,letter)=>total*26+letter.charCodeAt(0)-64,0);return (Math.abs(Number(m[4])-Number(m[2]))+1)*(Math.abs(column(m[3])-column(m[1]))+1)}
 function rangeSubtitle(n){const size=rangeSize(n);return size===null?(uiLanguage==='en'?'Source range':'Plage source'):size.toLocaleString(uiLocale())+(uiLanguage==='en'?(size===1?' cell':' cells'):(size<=1?' cellule':' cellules'))+(uiLanguage==='en'?' · no value of its own':' · sans valeur propre')}
@@ -1515,13 +1613,61 @@ for(const event of ['pointerdown','wheel'])$('graph-canvas').addEventListener(ev
 $('graph-canvas').onkeydown=e=>{if(!graphFlow||e.target.closest('input,select,textarea,button,summary'))return;const delta={ArrowLeft:{x:40,y:0},ArrowRight:{x:-40,y:0},ArrowUp:{x:0,y:40},ArrowDown:{x:0,y:-40}}[e.key];if(delta&&e.target.closest('.react-flow__node.selected.draggable,.react-flow__nodesselection'))return;graphCameraTouched=true;graphFramePending=false;if(delta){e.preventDefault();graphFlow.panBy(delta)}else if(['+','=','-','0'].includes(e.key)){e.preventDefault();if(e.key==='0')fitGraph();else zoomGraph(e.key==='-'?.8:1.25)}};
 $('graph-back').onclick=()=>{const entry=graphHistory.at(-1);if(entry)selectNode(entry.id,false,false,true)};
 $('graph-selected').onclick=async()=>{const n=graphCenter();if(n){if(selected!==n.id||nodeAccessErrors.has(nodeAccessKey(n.id)))await selectNode(n.id);switchTab('nodes');$('node-detail').scrollIntoView({block:'start'})}};
-function dismissGraphSearch(){clearTimeout(graphSearchTimer);graphSearchRequest++;const box=$('graph-results');box.hidePopover?.();box.innerHTML=''}
+function dismissGraphSearch(){clearTimeout(graphSearchTimer);graphSearchTimer=null;graphSearchController?.abort();graphSearchController=null;graphSearchRequest++;graphSearchPendingSeq=0;graphSearchPendingPromise=null;graphSearchMatches=[];const box=$('graph-results');box.hidePopover?.();box.innerHTML=''}
 $('graph-results').setAttribute('popover','manual');
-function positionGraphSearch(){const box=$('graph-results'),anchor=$('graph-search').getBoundingClientRect(),width=Math.min(480,innerWidth-24,$('graph-canvas').clientWidth-24),left=Math.max(12,Math.min(anchor.left,innerWidth-width-12));box.style.setProperty('--search-left',left+'px');box.style.setProperty('--search-top',(anchor.bottom+8)+'px');box.style.setProperty('--search-width',width+'px');box.style.setProperty('--search-height',Math.max(120,Math.min(280,innerHeight-anchor.bottom-20))+'px');if(box.textContent&&!box.matches(':popover-open'))box.showPopover?.()}
+function positionGraphSearch(){const box=$('graph-results'),anchor=$('graph-search').getBoundingClientRect(),canvasW=$('graph-canvas').clientWidth,width=Math.min(480,innerWidth-24,canvasW>100?canvasW-24:innerWidth-24),left=Math.max(12,Math.min(anchor.left,innerWidth-width-12));box.style.setProperty('--search-left',left+'px');box.style.setProperty('--search-top',(anchor.bottom+8)+'px');box.style.setProperty('--search-width',width+'px');box.style.setProperty('--search-height',Math.max(120,Math.min(280,innerHeight-anchor.bottom-20))+'px');if(box.textContent&&!box.matches(':popover-open'))box.showPopover?.()}
 document.addEventListener('pointerdown',event=>{if(!event.target.closest('.graph-toolbar'))dismissGraphSearch()});
-$('graph-search').addEventListener('keydown',event=>{if(event.key==='Escape'){dismissGraphSearch();event.stopPropagation()}});
+function selectGraphSearchNode(id){if(!id)return;if(fullGraph){fullGraph=false;graphSignature='';$('graph-build-status').textContent=''}selectNode(id);$('graph-search').value='';dismissGraphSearch()}
+async function runGraphSearch(request,q){
+ if(!current||!q||request!==graphSearchRequest)return false;
+ const projectId=current.id;
+ graphSearchController?.abort();const controller=new AbortController();graphSearchController=controller;
+ const run=(async()=>{
+  try{
+   let matches,total;
+   if(graph?.lazy){
+    const data=await api('projects/'+encodeURIComponent(projectId)+'/nodes?'+new URLSearchParams({q,offset:'0',limit:'20'}),{signal:controller.signal});
+    if(current?.id!==projectId||request!==graphSearchRequest)return false;
+    matches=data.nodes||[];total=data.pagination?.total??matches.length;mergeLazyNodes(matches);
+   }else{
+    const match=searchMatcher(q);
+    matches=match.order(nodes().filter(n=>match.test(n,[n.id,n.formula,n.label])));
+    total=matches.length;
+   }
+   if(current?.id!==projectId||request!==graphSearchRequest)return false;
+   graphSearchRenderedSeq=request;graphSearchMatches=matches;
+   const shown=matches.slice(0,20);
+   const listHTML=shown.length?shown.map(n=>{const label=nodeHumanLabel(n);return '<button class="related" data-related="'+esc(n.id)+'" data-search-seq="'+request+'">'+esc(nodeTitle(n))+(label?' <span class="node-label" data-no-i18n>'+esc(label)+'</span>':'')+'<small>'+esc(n.formula||show(n.cachedValue??n.value))+'</small></button>'}).join(''):'<p class="help">'+uiText('Aucun nœud correspondant.')+'</p>';
+   $('graph-results').innerHTML=listHTML+'<p class="help">'+shown.length+' / '+total+' résultats. Affinez pour trouver un autre nœud.</p>';
+   positionGraphSearch();
+   $('graph-results').querySelectorAll('[data-related]').forEach(b=>b.onclick=()=>{if(Number(b.dataset.searchSeq)!==graphSearchRequest)return;selectGraphSearchNode(b.dataset.related)});
+   return true;
+  }catch(e){
+   if(e.name==='AbortError')return false;
+   if(current?.id===projectId&&request===graphSearchRequest)message(uiText(e.message));
+   return false;
+  }finally{
+   if(graphSearchController===controller)graphSearchController=null;
+   if(graphSearchPendingSeq===request)graphSearchPendingPromise=null;
+  }
+ })();
+ graphSearchPendingSeq=request;graphSearchPendingPromise=run;return run;
+}
+$('graph-search').addEventListener('keydown',async event=>{
+ if(event.key==='Escape'){dismissGraphSearch();event.stopPropagation();return}
+ if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+ event.preventDefault();
+ const q=$('graph-search').value.trim();if(!q||!current)return;
+ const seq=graphSearchRequest;
+ if(graphSearchRenderedSeq!==seq){
+  if(graphSearchPendingSeq===seq&&graphSearchPendingPromise)await graphSearchPendingPromise;
+  else{clearTimeout(graphSearchTimer);graphSearchTimer=null;await runGraphSearch(seq,q)}
+ }
+ if(seq!==graphSearchRequest||!graphSearchMatches.length)return;
+ selectGraphSearchNode(graphSearchMatches[0].id);
+});
 $('graph-search').addEventListener('focus',()=>{if($('graph-search').value&&!$('graph-results').textContent)$('graph-search').oninput()});
-$('graph-search').oninput=()=>{clearTimeout(graphSearchTimer);const request=++graphSearchRequest,q=$('graph-search').value.trim();$('graph-results').innerHTML='';if(!q)return;const search=async()=>{try{const projectId=current.id;let matches,total;if(graph?.lazy){const data=await api('projects/'+encodeURIComponent(projectId)+'/nodes?'+new URLSearchParams({q,offset:'0',limit:'20'}));if(current?.id!==projectId||request!==graphSearchRequest)return;matches=data.nodes||[];total=data.pagination?.total??matches.length;mergeLazyNodes(matches)}else{const match=searchMatcher(q);matches=match.order(nodes().filter(n=>match.test(n,[n.id,n.formula,n.label])));total=matches.length}$('graph-results').innerHTML=relationHTML(matches.slice(0,20).map(n=>n.id))+'<p class="help">'+Math.min(matches.length,20)+' / '+total+' résultats. Affinez pour trouver un autre nœud.</p>';positionGraphSearch();$('graph-results').querySelectorAll('[data-related]').forEach(b=>b.onclick=()=>{if(fullGraph){fullGraph=false;graphSignature='';$('graph-build-status').textContent=''}selectNode(b.dataset.related);$('graph-search').value='';dismissGraphSearch()})}catch(e){if(request===graphSearchRequest)message(e.message)}};if(graph?.lazy)graphSearchTimer=setTimeout(search,180);else search()};
+$('graph-search').oninput=()=>{clearTimeout(graphSearchTimer);graphSearchTimer=null;graphSearchController?.abort();graphSearchController=null;const request=++graphSearchRequest,q=$('graph-search').value.trim();graphSearchMatches=[];$('graph-results').innerHTML='';if(!q){$('graph-results').hidePopover?.();return}if(graph?.lazy)graphSearchTimer=setTimeout(()=>runGraphSearch(request,q),180);else runGraphSearch(request,q)};
 function captureShots(task){return Array.isArray(task?.result?.screenshots)?task.result.screenshots:[]}
 function captureShot(task,index){const shot=captureShots(task)[index];return shot&&typeof shot==='object'&&!Array.isArray(shot)?shot:{}}
 function captureSource(){return [...tasks].reverse().find(t=>t.operation==='capture'&&t.status==='succeeded'&&captureShots(t).length)}
@@ -1699,7 +1845,37 @@ function placeMobileControls(){const mobile=matchMedia('(max-width:650px)').matc
 const graphDepthControl=document.querySelector('.graph-primary-controls .graph-depth-control');function placeGraphDepth(){const primary=document.querySelector('.graph-primary-controls'),options=$('graph-options');for(const control of [graphDepthControl,document.querySelector('.graph-sheet-control'),$('graph-reader-toggle')]){if(matchMedia('(max-width:650px)').matches)options.append(control);else (control.id==='graph-reader-toggle'?document.querySelector('.graph-actions'):primary).append(control)}}placeGraphDepth();
 window.addEventListener('resize',()=>{placeMobileControls();placeGraphDepth();graphFramePending=true;setWorkspaceMenu(false,false);if(!matchMedia('(max-width:650px)').matches)closeMobileReader();if(graph)renderGraph();scheduleGraphGeometry()});
 $('node-back-list').onclick=()=>{cancelAutoCalculation();selected=null;renderNodes();renderInspector('detail')};
-$('search').oninput=()=>{clearTimeout(searchTimer);if(graph?.lazy){nodeRequest++;searchTimer=setTimeout(filterNodes,180)}else renderNodes()};$('sheet-filter').onchange=()=>{clearTimeout(searchTimer);filterNodes()};
+$('search').oninput=()=>{
+ clearTimeout(searchTimer);searchTimer=null;nodeCursorStack=[];
+ if(graph?.lazy){
+  const seq=++nodeRequest;
+  nodeController?.abort();nodeController=null;
+  $('node-list').setAttribute('aria-busy','true');
+  $('node-list').querySelectorAll('[data-node]').forEach(b=>{b.disabled=true;b.classList.add('is-stale')});
+  $('node-count').textContent=uiText('Chargement des nœuds…');
+  $('node-prev').disabled=true;$('node-next').disabled=true;
+  searchTimer=setTimeout(()=>loadNodePage(0,null,seq),180);
+ }else{nodeRequest++;nodeRenderedSeq=nodeRequest;renderNodes()}
+};
+$('search').addEventListener('keydown',async event=>{
+ if(event.key!=='Enter'||event.isComposing||event.keyCode===229)return;
+ event.preventDefault();
+ if(!current||!graph)return;
+ const seq=nodeRequest,projectId=current.id;
+ if(graph.lazy){
+  if(nodeRenderedSeq!==seq){
+   if(nodePendingSeq===seq&&nodePendingPromise)await nodePendingPromise;
+   else{clearTimeout(searchTimer);searchTimer=null;await loadNodePage(0,null,seq)}
+  }
+  if(current?.id!==projectId||seq!==nodeRequest||nodeRenderedSeq!==seq)return;
+  const first=nodePage?.nodes?.[0];
+  if(first)selectNode(first.id).catch(e=>message(e.message));
+ }else{
+  const first=filteredMemoryNodes()[0];
+  if(first)selectNode(first.id).catch(e=>message(e.message));
+ }
+});
+$('sheet-filter').onchange=()=>{clearTimeout(searchTimer);searchTimer=null;filterNodes()};
 // With a workspace open and no operation running, the configuration request
 // only checks the connection. The server answers it without measuring storage.
 async function poll(){if(polling||sessionRequired)return;polling=true;try{if(current){const id=current.id,pending=activeTasks();if(pending.length){const updates=await Promise.all(pending.map(t=>api('tasks/'+encodeURIComponent(t.id)).then(data=>data.task)));if(updates.some(t=>!active(t)))await refreshStorage();if(current?.id===id){if(updates.some(t=>t.operation==='import'&&!active(t))){const data=await api('projects/'+encodeURIComponent(id));if(current?.id===id){current=data.project;resetDataView();outdatedIndex=!!data.outdatedIndex;setProjectGraph(data.graph);tasks=orderedTasks(data.tasks||[]);render();if(tab==='graph'&&!selected)ensureWorkbookOverview();await loadVisibleResults()}}else{const byId=new Map(updates.map(t=>[t.id,t]));tasks=orderedTasks(tasks.map(t=>byId.get(t.id)||t));render();const built=updates.find(t=>t.operation==='build_graph'&&!active(t));if(built){if(built.status==='succeeded'&&structureWanted)await loadStructureView();else if(built.status==='succeeded')$('graph-build-status').textContent='';else{structureWanted=false;$('graph-build-status').textContent=built.error?.message||stateLabel(built.status)}}}}}else await api('config')}else await refreshProjects();setConnection('Serveur connecté','ok')}catch(e){setConnection('Connexion interrompue · nouvelle tentative automatique','warn')}finally{polling=false}}
@@ -1726,6 +1902,17 @@ async function initializeApplication(){
   setConnection(sessionRequired?'Accès local requis':'Serveur connecté',sessionRequired?'warn':'ok');
  }catch(error){message(error.message);setConnection('Serveur indisponible','down');if(error.status===401){sessionRequired=true;$('session-required').hidden=false}}
 }
+window.linexcelOpenWorkspace=async({projectId,nodeId,sheet}={})=>{
+ if(!projectId)return;
+ try{
+  if(current?.id!==projectId)await openProject(projectId);
+  if(current?.id!==projectId)return;
+  overviewAttempted=true;cancelStructure();fullGraph=false;graphSignature='';
+  if(nodeId){await selectNode(nodeId);if(current?.id!==projectId)return;switchTab('graph')}
+  else if(sheet){$('sheet-filter').value=sheet;await filterNodes();switchTab('nodes')}
+  else switchTab('graph');
+ }catch(e){message(uiText(e.message))}
+};
 initializeApplication().then(async()=>{const params=new URLSearchParams(location.search);if(params.get('project'))await openProject(params.get('project'));if(current&&params.get('node')){await selectNode(params.get('node'));switchTab(params.get('tab')==='graph'?'graph':'nodes')}});window.addEventListener('hashchange',()=>{if(new URLSearchParams(location.hash.slice(1)).has('session'))initializeApplication()});setInterval(poll,2000);
 })();
 </script><script>
@@ -1755,7 +1942,7 @@ initializeApplication().then(async()=>{const params=new URLSearchParams(location
   view.append(root);
   main.insertBefore(view, main.firstChild);
   let search = null;
-  const toggle = (active) => {
+  const toggle = (active, restoreFocus = true) => {
     if (!active && document.body.classList.contains("library-search-active")) {
       document.dispatchEvent(new Event("linexcel:close-workspace-menu"));
     }
@@ -1771,6 +1958,10 @@ initializeApplication().then(async()=>{const params=new URLSearchParams(location
         apiBase: "api/",
         language: document.getElementById("ui-language").value,
         onClose: () => toggle(false),
+        onOpenInWorkspace: async (target) => {
+          toggle(false, false);
+          if (window.linexcelOpenWorkspace) await window.linexcelOpenWorkspace(target);
+        },
         // Server messages are French; translate them like the rest of the app.
         translate: (message) => (window.linexcelUiText ? window.linexcelUiText(message) : message),
       });
@@ -1779,7 +1970,7 @@ initializeApplication().then(async()=>{const params=new URLSearchParams(location
       const field = view.querySelector("#library-search-query, #library-ask-question");
       (field || view).focus({ preventScroll: true });
     });
-    else open.focus({ preventScroll: true });
+    else if (restoreFocus) open.focus({ preventScroll: true });
   };
   open.onclick = () => toggle(open.getAttribute("aria-current") !== "page");
   // Escape leaves search from anywhere in the view, including after a click on

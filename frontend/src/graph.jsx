@@ -780,7 +780,21 @@ function provenanceLabel(value, english) {
   return searchText(labels[value] || ["origine enregistrée", "saved provenance"], english);
 }
 
-function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate = (message) => message }) {
+function workspaceNodeId(hit) {
+  if (!hit) return null;
+  if (hit.sheet && hit.address) {
+    const quoted = /^[A-Za-z_][A-Za-z_0-9.]*$/.test(hit.sheet)
+      ? hit.sheet
+      : `'${hit.sheet.replaceAll("'", "''")}'`;
+    return `${quoted}!${hit.address}`;
+  }
+  if (typeof hit.objectId === "string" && hit.objectId && !hit.objectId.startsWith("catalog:")) {
+    return hit.objectId;
+  }
+  return null;
+}
+
+function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWorkspace, translate = (message) => message }) {
   const english = language === "en";
   const text = (fr, en) => (english ? en : fr);
   const [query, setQuery] = useState("");
@@ -1383,6 +1397,15 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate =
       setError(cause.message);
     }
   };
+  const openWorkspaceTarget = (hit) => {
+    const targetProjectId = hit?.revision?.projectId;
+    if (!onOpenInWorkspace || !targetProjectId) return;
+    onOpenInWorkspace({
+      projectId: targetProjectId,
+      nodeId: workspaceNodeId(hit),
+      sheet: hit.sheet || null,
+    });
+  };
   const results = search?.results || [];
   const revisions = status?.revisions || [];
   const complete = search?.coverage?.complete;
@@ -1577,6 +1600,14 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate =
                 {shownOccurrences.map((occurrence) => <button key={occurrence.handle || occurrence.address} type="button" onClick={() => selectResult({ ...hit, handle: occurrence.handle, sheet: occurrence.sheet || hit.sheet, address: occurrence.address })}>{occurrence.sheet || hit.sheet}!{occurrence.address}{occurrenceValue(occurrence, hit, english)}</button>)}
                 {hit.occurrenceGroup && !occurrenceState?.done && (hit.occurrencesOmitted > 0 || !hit.occurrenceCountComplete) && <button type="button" onClick={() => addOccurrences(hit)}>{text("Afficher la page suivante", "Show next page")}</button>}
               </div>}
+              {onOpenInWorkspace && hit.revision?.projectId && (workspaceNodeId(hit) || hit.sheet) && <div className="library-result-actions">
+                <button
+                  type="button"
+                  className="library-open-workspace"
+                  onClick={() => openWorkspaceTarget(hit)}
+                  aria-label={`${text("Ouvrir dans l’espace de travail", "Open in workspace")} — ${[hit.filename, hit.sheet && hit.address ? `${hit.sheet}!${hit.address}` : hit.sheet || hit.name].filter(Boolean).join(" ")}`}
+                >{text("Ouvrir dans l’espace de travail", "Open in workspace")}</button>
+              </div>}
             </article>;
           })}
           {results.length > visibleResultCount && <button type="button" onClick={() => setVisibleResultCount((count) => count + 10)}>{text("Afficher 10 résultats supplémentaires", "Show 10 more results")}</button>}
@@ -1584,7 +1615,10 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate =
         </section>
         <section className="library-lineage" hidden={intent === "ask" && !lineage} aria-labelledby="library-lineage-heading">
           <div className="library-section-heading"><h3 id="library-lineage-heading">{text("Piste de lignage", "Lineage trail")}</h3>
-            {intent === "search" && <label>{text("Sens", "Direction")}<select value={direction} onChange={(event) => { const nextDirection = event.target.value; setDirection(nextDirection); if (selected) selectResult(selected, nextDirection); }}><option value="upstream">{text("En amont", "Upstream")}</option><option value="downstream">{text("En aval", "Downstream")}</option></select></label>}
+            <div className="library-lineage-controls">
+              {onOpenInWorkspace && selected?.revision?.projectId && (workspaceNodeId(selected) || selected.sheet) && <button type="button" className="library-open-workspace" onClick={() => openWorkspaceTarget(selected)}>{text("Ouvrir dans l’espace de travail", "Open in workspace")}</button>}
+              {intent === "search" && <label>{text("Sens", "Direction")}<select value={direction} onChange={(event) => { const nextDirection = event.target.value; setDirection(nextDirection); if (selected) selectResult(selected, nextDirection); }}><option value="upstream">{text("En amont", "Upstream")}</option><option value="downstream">{text("En aval", "Downstream")}</option></select></label>}
+            </div>
           </div>
           {selected && lineageCoverage && <p className={`library-verdict ${lineageCoverage.complete ? "is-complete" : "is-incomplete"}`} role="status">
             {lineageCoverage.exhaustive ? text("Parcours exhaustif dans le périmètre chargé.", "Traversal exhaustive within the loaded scope.") : text("Parcours non exhaustif.", "Traversal is not exhaustive.")}
@@ -1705,7 +1739,7 @@ export function mountLibrarySearch(element, options = {}) {
   function SearchRoot() {
     const [language, setLanguage] = useState(options.language || "fr");
     update = setLanguage;
-    return <LibrarySearch apiBase={options.apiBase} language={language} onClose={options.onClose} translate={options.translate} />;
+    return <LibrarySearch apiBase={options.apiBase} language={language} onClose={options.onClose} onOpenInWorkspace={options.onOpenInWorkspace} translate={options.translate} />;
   }
   flushSync(() => root.render(<SearchRoot />));
   return {
