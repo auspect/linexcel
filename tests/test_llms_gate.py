@@ -263,6 +263,72 @@ def test_gate_fails_on_nav_section_drift(verify_llms, tmp_path):
     assert any("guide/cli.md" in err for err in errors)
 
 
+def test_gate_fails_on_truncated_llms_txt(verify_llms, tmp_path):
+    """Truncating llms.txt below the configured mkdocs.yml sections must fail."""
+    site = _write_synthetic_site(tmp_path)
+    (site / "history").mkdir()
+    (site / "history" / "index.md").write_text("# History\n", encoding="utf-8")
+    helper = tmp_path / "preprocess.py"
+    helper.write_text("def preprocess(soup, output): pass\n", encoding="utf-8")
+    cfg = tmp_path / "mkdocs.yml"
+    cfg.write_text(
+        yaml.safe_dump(
+            {
+                "site_name": "linexcel",
+                "site_url": SITE_URL,
+                "plugins": [
+                    "search",
+                    {
+                        "llmstxt": {
+                            "preprocess": "preprocess.py",
+                            "sections": {
+                                "Core Guides": [
+                                    {"index.md": "Overview."},
+                                    {"guide/cli.md": "CLI reference."},
+                                ],
+                                "API Reference": [{"api/result.md": "Result object."}],
+                                "Optional": [{"history/index.md": "Archive index."}],
+                            },
+                        }
+                    },
+                ],
+                "nav": [
+                    {"Home": "index.md"},
+                    {"CLI": "guide/cli.md"},
+                    {"result": "api/result.md"},
+                    {"History": "history/index.md"},
+                ],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+    # Complete llms.txt (including nested history/index.md) passes against mkdocs.yml.
+    full_llms = (
+        "# linexcel\n\n"
+        "> Data lineage analysis for Excel workbooks\n\n"
+        "## Core Guides\n\n"
+        f"- [Home]({SITE_URL}/index.md): Overview.\n"
+        f"- [Command line]({SITE_URL}/guide/cli/index.md): CLI reference.\n\n"
+        "## API Reference\n\n"
+        f"- [result]({SITE_URL}/api/result/index.md): Result object.\n\n"
+        "## Optional\n\n"
+        f"- [History]({SITE_URL}/history/index.md): Archive index.\n"
+    )
+    (site / "llms.txt").write_text(full_llms, encoding="utf-8")
+    assert verify_llms.main(["--site-dir", str(site), "--config", str(cfg)]) == 0
+
+    # Truncating llms.txt (dropping API Reference and Optional) must fail.
+    truncated = full_llms.split("## API Reference")[0]
+    (site / "llms.txt").write_text(truncated, encoding="utf-8")
+    report = verify_llms.verify_site(site, site_url=SITE_URL, config_path=cfg)
+    assert not report.ok
+    assert any("api/result/index.md" in err for err in report.spec_errors)
+    assert any("history/index.md" in err for err in report.spec_errors)
+    assert verify_llms.main(["--site-dir", str(site), "--config", str(cfg)]) == 1
+
+
 def test_llms_preprocess_strips_only_mkdocstrings_source_folds():
     bs4 = pytest.importorskip("bs4")
     preprocess_path = ROOT / "scripts" / "llms_preprocess.py"

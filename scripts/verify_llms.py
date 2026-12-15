@@ -167,6 +167,35 @@ def _collect_section_pages(sections: Any) -> tuple[list[str], list[str]]:
     return pages, duplicates
 
 
+def _expected_page_md_url(
+    page_uri: str, base_url: str, *, use_directory_urls: bool = True
+) -> str:
+    posix = Path(page_uri).as_posix().lstrip("/")
+    if not use_directory_urls or posix == "index.md" or posix.endswith("/index.md"):
+        return f"{base_url}{posix}"
+    stem = posix[:-3] if posix.endswith(".md") else posix
+    return f"{base_url}{stem}/index.md"
+
+
+def _expected_section_urls(config_path: Path, base_url: str) -> set[str] | None:
+    if not config_path.is_file() or not base_url:
+        return None
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    llmstxt_cfg = _extract_llmstxt_config(raw)
+    if not llmstxt_cfg:
+        return None
+    sections = llmstxt_cfg.get("sections")
+    if not isinstance(sections, dict) or not sections:
+        return None
+    use_directory_urls = bool(raw.get("use_directory_urls", True))
+    section_pages, _ = _collect_section_pages(sections)
+    return {
+        _expected_page_md_url(uri, base_url, use_directory_urls=use_directory_urls)
+        for uri in section_pages
+        if "*" not in uri
+    }
+
+
 def verify_config(config_path: Path) -> tuple[str, list[str]]:
     """Validate mkdocs.yml llmstxt settings and 1-to-1 nav parity."""
     errors: list[str] = []
@@ -619,6 +648,21 @@ def verify_site(
     report.llms_txt_links = len(all_links)
     if not all_links:
         report.spec_errors.append("No Markdown file-list links found in llms.txt")
+
+    if config_path is not None and base_url and not report.config_errors:
+        expected_urls = _expected_section_urls(config_path, base_url)
+        if expected_urls is not None:
+            actual_urls = {url for _, url in all_links}
+            missing_urls = sorted(expected_urls - actual_urls)
+            extra_urls = sorted(actual_urls - expected_urls)
+            if missing_urls:
+                report.spec_errors.append(
+                    f"llms.txt is missing {len(missing_urls)} configured section link(s): {missing_urls}"
+                )
+            if extra_urls:
+                report.spec_errors.append(
+                    f"llms.txt contains {len(extra_urls)} link(s) not in mkdocs.yml sections: {extra_urls}"
+                )
 
     # 2. Resolve every link in llms.txt and check rendered .md content
     resolved_files: list[Path] = []
