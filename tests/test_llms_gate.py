@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import tomllib
 from pathlib import Path
 
@@ -20,6 +21,7 @@ def verify_llms():
     spec = importlib.util.spec_from_file_location("verify_llms", VERIFY_SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -336,6 +338,7 @@ def test_llms_preprocess_strips_only_mkdocstrings_source_folds():
     spec = importlib.util.spec_from_file_location("llms_preprocess", preprocess_path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
 
     html = (
