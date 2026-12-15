@@ -1025,9 +1025,33 @@ body.workspace-active #view-graph.graph-focus-mode {
 .graph-results .related .node-label {
   display: inline-block;
   margin-inline-start: 6px;
-  color: var(--accent);
+  color: var(--ink-2);
   font-size: 12px;
   font-weight: 600;
+}
+.node-error-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm, 6px);
+  background: var(--danger-tint, #fcecea);
+  color: var(--danger, #a3302a);
+  font-size: 12px;
+}
+.node-error-bar > span {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.node-error-bar > button {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 
 @media (max-width: 650px) {
@@ -1062,6 +1086,7 @@ body.workspace-active #view-graph.graph-focus-mode {
   .graph-reader-body .inspector-decomposition > .help { display: none; }
   .graph-reader-body .step-columns { min-height: 22px; padding: 2px 0; }
   .formula-chip { min-height: 44px; min-width: 44px; padding: 6px 10px; }
+  .node-error-bar > button { min-height: 44px; }
 }
 
 @media (min-width: 1101px) {

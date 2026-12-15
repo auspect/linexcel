@@ -40,13 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   40,000 formulas must be analysed under a 512 MiB worker cap, on Linux and
   Windows.
 - Workspace node search supports bounded cursor pagination on
-  `GET /api/projects/<id>/nodes` (`pagination.cursor`, HTTP 400 on malformed,
-  mismatched or `cursor`+`offset` requests, and HTTP 409 when the on-disk index
-  changes after a cursor is issued).
+  `GET /api/projects/<id>/nodes` (`pagination.cursor`, `pagination.partial`
+  when a broad label or table expansion reaches its cap, HTTP 400 on malformed,
+  oversized, mismatched or `cursor`+`offset` requests, and HTTP 409 when the
+  on-disk index changes after a cursor is issued).
 - Library Search result cards and the selected lineage header offer **Open in
-  workspace** / **Ouvrir dans l’espace de travail** to close Library Search,
-  open the workbook and jump straight to the matching cell (desktop and 390 px
-  mobile, EN and FR).
+  workspace** / **Ouvrir dans l’espace de travail** (aligned side-by-side with
+  the direction selector on desktop) to close Library Search, open the workbook
+  and jump straight to the matching cell (desktop and 390 px mobile, EN and FR).
 
 ### Changed
 
@@ -65,9 +66,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Workspace search (`graph_page` and the in-memory fallback) indexes
   `nearbyLabels` (row labels, column headers, merged headings, table headers
   and single-cell defined names) and formatted or rounded numeric values,
-  ranking exact typed references first, formula cells above non-text inputs and
-  defined names, and literal text labels last. Search rows display each cell's
-  nearby label beside its coordinate.
+  expanding exact-text labels ahead of substring caps, ranking exact typed
+  references first, formula cells above non-text inputs and defined names, and
+  literal text labels last. Search rows display the matching label in `--ink-2`
+  beside each cell coordinate (and the saved value beside formulas on numeric
+  queries), and disclose partial counts (`at least N` / `au moins N`) in both
+  the Nodes list and Graph search popover whenever a label or table cap is hit.
 
 ### Fixed
 
@@ -117,7 +121,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Workspace search in the Nodes and Graph views now disables stale result rows,
   guards clicks by request sequence, aborts superseded `/nodes` requests, and
   flushes the active query on IME-safe Enter so rapid typing followed by Enter
-  or a click never selects an earlier list entry.
+  or a click never selects an earlier list entry. On a failed `/nodes` request
+  (e.g. HTTP 503), the Nodes view shows the failure message with a Retry action
+  without re-enabling stale rows; on HTTP 409 for a stale pagination cursor, it
+  automatically reloads page 1 while keeping the notice visible.
 - Removed a duplicate `refreshStatus` race during scoped Library Search file
   attachment and replaced fixed wall-clock waits in the Library Search browser
   tests with state-based checks, fixing the throttled-CPU flake in

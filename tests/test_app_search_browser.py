@@ -321,12 +321,19 @@ def test_ebitda_search_returns_exec_summary_b6_first_and_numeric_values_find_cel
         assert ids[0] == "Exec_Summary!B6", ids
         assert "Exec_Summary!A6" in ids, ids
         assert ids.index("Exec_Summary!B6") < ids.index("Exec_Summary!A6"), ids
+        label_color = first_node.locator(".node-label").evaluate(
+            "el => getComputedStyle(el).color"
+        )
+        assert label_color == "rgb(56, 74, 68)", label_color
 
-        # 2. Numeric value search finds its cell (cached formula value and input).
+        # 2. Numeric value search finds its cell and surfaces the saved value.
         search.fill("23,053,536.99")
         playwright.expect(
             page.locator("#node-list [data-node]").first
         ).to_have_attribute("data-node", "Exec_Summary!B6")
+        playwright.expect(
+            page.locator("#node-list [data-node]").first.locator("small")
+        ).to_contain_text("23053536.99")
         search.fill("4,850,000")
         playwright.expect(
             page.locator("#node-list [data-node='Assumptions!C3']")
@@ -522,6 +529,28 @@ def test_library_search_hit_opens_in_workspace_at_right_cell(
         )
         open_btn = card.get_by_role("button", name=button_label, exact=False)
         playwright.expect(open_btn).to_be_visible()
+        if viewport[0] == 1440:
+            card.locator(".library-result-select").click()
+            header_btn = page.locator(
+                ".library-lineage-controls .library-open-workspace"
+            )
+            header_select = page.locator(".library-lineage-controls select")
+            playwright.expect(header_btn).to_be_visible()
+            playwright.expect(header_select).to_be_visible()
+            btn_box = header_btn.bounding_box()
+            sel_box = header_select.bounding_box()
+            assert btn_box and sel_box, (btn_box, sel_box)
+            assert btn_box["x"] + btn_box["width"] <= sel_box["x"] + 2, (
+                btn_box,
+                sel_box,
+            )
+            assert (
+                abs(
+                    (btn_box["y"] + btn_box["height"])
+                    - (sel_box["y"] + sel_box["height"])
+                )
+                <= 4
+            ), (btn_box, sel_box)
         if viewport[0] == 390:
             box = open_btn.bounding_box()
             assert box and box["height"] >= 44, box
@@ -593,6 +622,229 @@ def test_workspace_search_usable_at_390px_en_and_fr(browser, live_search_app, la
         playwright.expect(
             page.locator("#graph-preview .graph-reader-heading h3")
         ).to_contain_text("Exec_Summary · B6")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not errors
+    finally:
+        page.close()
+
+
+def test_search_503_shows_failure_and_retry_without_selecting_stale_row(
+    browser, live_search_app
+):
+    """A failed /nodes search shows failure + Retry, never leaving the list stuck."""
+    _, url, upload, _ = live_search_app
+    project = upload(
+        "fy26_consolidated_model.xlsx", build_consolidated_search_workbook()
+    )
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.set_default_timeout(15000)
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    fail_nodes = {"active": False}
+    neighborhood_calls: list[str] = []
+
+    def intercept(route):
+        req_url = route.request.url
+        if "/neighborhood" in req_url:
+            neighborhood_calls.append(req_url)
+        if fail_nodes["active"] and "/nodes?" in req_url and "q=EBITDA" in req_url:
+            route.fulfill(
+                status=503,
+                content_type="application/json",
+                body='{"error":{"message":"Service temporairement indisponible"}}',
+            )
+            return
+        route.continue_()
+
+    page.route("**/api/projects/**", intercept)
+    try:
+        page.goto(f"{url}/?lang=en&project={project['id']}")
+        page.locator("#project-title").wait_for()
+        page.locator("#connection[data-state='ok']").wait_for(state="attached")
+        first = page.locator("#node-list [data-node]").first
+        first.wait_for()
+        assert "TaxRate" in first.inner_text()
+
+        fail_nodes["active"] = True
+        search = page.locator("#search")
+        search.fill("EBITDA")
+
+        retry = page.locator("#node-retry")
+        playwright.expect(retry).to_be_visible()
+        playwright.expect(page.locator("#node-count")).not_to_contain_text(
+            "Loading nodes"
+        )
+        # Stale rows remain disabled, and Enter while 503 fails must not select one.
+        playwright.expect(page.locator("#node-list [data-node]").first).to_be_disabled()
+        neighborhood_calls.clear()
+        search.press("Enter")
+        playwright.expect(retry).to_be_visible()
+        assert page.locator("#node-detail h2").count() == 0
+        assert not neighborhood_calls
+
+        # Switching tabs and returning preserves the error + Retry state.
+        page.locator("#tab-sheets").click()
+        page.locator("#tab-nodes").click()
+        playwright.expect(retry).to_be_visible()
+
+        # Once the server recovers, clicking Retry loads page 1 and enables results.
+        fail_nodes["active"] = False
+        retry.click()
+        playwright.expect(
+            page.locator("#node-list [data-node]").first
+        ).to_have_attribute("data-node", "Exec_Summary!B6")
+        playwright.expect(page.locator("#node-list [data-node]").first).to_be_enabled()
+        playwright.expect(retry).to_be_hidden()
+        page.locator("#node-list [data-node='Exec_Summary!B6']").click()
+        playwright.expect(page.locator("#node-detail h2")).to_contain_text(
+            "Exec_Summary · B6"
+        )
+        assert not errors
+    finally:
+        page.close()
+
+
+def test_stale_cursor_409_on_next_reloads_page_one_cleanly(browser, live_search_app):
+    """A 409 stale cursor on Next reloads page 1 so the node list stays usable."""
+    _, url, upload, _ = live_search_app
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Items"
+    for row in range(1, 240):
+        ws.cell(row=row, column=1, value=f"Row {row}")
+        ws.cell(row=row, column=2, value=row * 10)
+    stream = io.BytesIO()
+    wb.save(stream)
+    project = upload("paged_items.xlsx", stream.getvalue())
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.set_default_timeout(15000)
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    injected_409 = {"done": False}
+    page_one_reloads: list[str] = []
+
+    def intercept(route):
+        req_url = route.request.url
+        if "/nodes?" in req_url and "cursor=" in req_url and not injected_409["done"]:
+            injected_409["done"] = True
+            route.fulfill(
+                status=409,
+                content_type="application/json",
+                body=(
+                    '{"error":{"message":"L\u2019index a chang\u00e9 depuis '
+                    "l\u2019\u00e9mission de ce curseur ; relancez la recherche "
+                    'depuis la premi\u00e8re page"}}'
+                ),
+            )
+            return
+        if injected_409["done"] and "/nodes?" in req_url and "offset=0" in req_url:
+            page_one_reloads.append(req_url)
+        route.continue_()
+
+    page.route("**/api/projects/**", intercept)
+    try:
+        page.goto(f"{url}/?lang=en&project={project['id']}")
+        page.locator("#project-title").wait_for()
+        page.locator("#connection[data-state='ok']").wait_for(state="attached")
+        next_btn = page.locator("#node-next")
+        playwright.expect(next_btn).to_be_visible()
+        playwright.expect(next_btn).to_be_enabled()
+
+        next_btn.click()
+        playwright.expect(page.locator("#message")).to_contain_text(
+            "restart the search from the first page"
+        )
+        playwright.expect(page.locator("#node-count")).to_contain_text("1–200")
+        playwright.expect(page.locator("#node-list [data-node]").first).to_be_enabled()
+        assert page_one_reloads, "Expected automatic page-1 reload after 409"
+
+        first = page.locator("#node-list [data-node]").first
+        first_id = first.get_attribute("data-node")
+        first.click()
+        playwright.expect(page.locator("#node-detail h2")).to_contain_text(
+            first_id.replace("!", " · ")
+        )
+        assert not errors
+    finally:
+        page.close()
+
+
+def test_capped_search_shows_partial_count_in_nodes_and_graph(browser, live_search_app):
+    """When the server sets pagination.partial=True, Nodes and Graph show it."""
+    _, url, upload, _ = live_search_app
+    project = upload(
+        "fy26_consolidated_model.xlsx", build_consolidated_search_workbook()
+    )
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.set_default_timeout(15000)
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+
+    def mark_partial(route):
+        req_url = route.request.url
+        if "/nodes?" in req_url and "q=EBITDA" in req_url:
+            resp = route.fetch()
+            data = resp.json()
+            data["pagination"]["partial"] = True
+            route.fulfill(
+                status=resp.status,
+                content_type="application/json",
+                body=json.dumps(data),
+            )
+            return
+        route.continue_()
+
+    page.route("**/api/projects/**", mark_partial)
+    try:
+        page.goto(f"{url}/?lang=en&project={project['id']}")
+        page.locator("#project-title").wait_for()
+        page.locator("#connection[data-state='ok']").wait_for(state="attached")
+
+        page.locator("#search").fill("EBITDA")
+        playwright.expect(page.locator("#node-count")).to_contain_text("at least")
+        playwright.expect(page.locator("#node-count")).to_contain_text("partial")
+
+        page.locator("#tab-graph").click()
+        page.locator("#graph-search").fill("EBITDA")
+        playwright.expect(page.locator("#graph-results")).to_contain_text("at least")
+        playwright.expect(page.locator("#graph-results")).to_contain_text("partial")
+        assert not errors
+    finally:
+        page.close()
+
+
+def test_matched_column_label_displays_in_ink2_at_390px(browser, live_search_app):
+    """A column-header search displays the matched column label in --ink-2 at 390 px."""
+    _, url, upload, _ = live_search_app
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Sales"
+    ws["A1"] = "SKU"
+    ws["B1"] = "Net Revenue"
+    ws["A2"] = "NS-CORE-500"
+    ws["B2"] = "=100*5"
+    stream = io.BytesIO()
+    wb.save(stream)
+    project = upload("column_label.xlsx", stream.getvalue())
+
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.set_default_timeout(15000)
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        page.goto(f"{url}/?lang=en&project={project['id']}")
+        page.locator("#project-title").wait_for()
+        page.locator("#connection[data-state='ok']").wait_for(state="attached")
+
+        page.locator("#search").fill("Net revenue")
+        first = page.locator("#node-list [data-node]").first
+        playwright.expect(first).to_have_attribute("data-node", "Sales!B2")
+        label = first.locator(".node-label")
+        playwright.expect(label).to_have_text("Net Revenue")
+        assert label.evaluate("el => getComputedStyle(el).color") == "rgb(56, 74, 68)"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
     finally:
