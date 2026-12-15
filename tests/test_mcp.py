@@ -209,3 +209,27 @@ async def test_cancel_stops_a_build_while_other_calls_finish(client, book, tmp_p
             await asyncio.sleep(0.01)
     assert not (await call(client, "inspect", book))["items"][0]["indexed"]
     assert (await call(client, **error["retry"]))["items"][0]["id"] == "Data"
+
+
+@pytest.mark.slow
+async def test_calls_that_wait_for_a_build_do_not_hold_up_the_others(
+    client, book, tmp_path
+):
+    """More of them than a server has threads by default, on any machine."""
+    save(tmp_path / "prix été.xlsx", rows=40_000)
+    save(tmp_path / "second.xlsx")
+    small = {**book, "workbook": str(tmp_path / "second.xlsx")}
+    calls = [asyncio.create_task(client.call_tool("index", book))]
+    async with asyncio.timeout(60):
+        while not list((tmp_path / "cache").rglob("*.building")):
+            assert not calls[0].done()
+            await asyncio.sleep(0.01)
+        calls += [
+            asyncio.create_task(client.call_tool("sheets", small)) for _ in range(40)
+        ]
+        await asyncio.sleep(0)  # They are sent before the next call.
+        assert (await call(client, "inspect", small))["ok"]
+        assert not any(task.done() for task in calls)
+        for task in calls:
+            task.cancel()
+        assert (await call(client, "sheets", small))["items"][0]["id"] == "Data"

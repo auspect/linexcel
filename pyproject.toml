@@ -38,7 +38,7 @@ all = ["openai>=1.55.3", "httpx>=0.28,<1", "rich>=13.0"]
 # Progress while a large workbook is analysed. Optional on purpose: the
 # same phases and timings are printed without it, only unadorned.
 progress = ["rich>=13.0"]
-mcp = ["mcp>=2.3,<3", "pydantic>=2.12,<3"]
+mcp = ["mcp>=2.3,<3", "anyio>=4.9,<5", "pydantic>=2.12,<3"]
 # README image capture and the optional browser regression suite.
 screenshots = ["playwright>=1.40", "pillow>=10"]
 tracing = ["opentelemetry-sdk>=1.39,<2", "opentelemetry-exporter-otlp-proto-http>=1.39,<2"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from dataclasses import MISSING, fields
 from typing import Any, get_type_hints
 
@@ -53,8 +54,12 @@ async def serve() -> None:
         raise RuntimeError(
             "Install the MCP extra with pip install 'linexcel[mcp]'."
         ) from None
+    from anyio import CapacityLimiter, to_thread
     from pydantic import ValidationError
 
+    # A thread for each call. Builds take turns, and a call can wait for its
+    # own for minutes: in a pool, enough of them would leave none to a read.
+    threads = CapacityLimiter(math.inf)
     models = {n: _arguments(n, op) for n, op in queries.OPERATIONS.items()}
 
     async def list_tools(ctx, params):
@@ -90,7 +95,9 @@ async def serve() -> None:
             args = models[name].model_validate_json(json.dumps(params.arguments or {}))
             request = Request(op=name, **args.model_dump())
             try:
-                reply = await asyncio.to_thread(queries.answer, request)
+                reply = await to_thread.run_sync(
+                    queries.answer, request, abandon_on_cancel=True, limiter=threads
+                )
             except asyncio.CancelledError:
                 request.cancelled.set()
                 raise
