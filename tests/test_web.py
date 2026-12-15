@@ -84,7 +84,7 @@ def test_worker_arena_default_preserves_parent_settings(
         seen.append(env.get("MALLOC_ARENA_MAX"))
         raise RuntimeError("worker launch intercepted")
 
-    monkeypatch.setattr("linexcel.web.subprocess.Popen", capture_worker)
+    monkeypatch.setattr("linexcel._process_budget.subprocess.Popen", capture_worker)
     task = {
         "operation": "import",
         "nodeId": None,

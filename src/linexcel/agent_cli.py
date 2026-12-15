@@ -1,0 +1,201 @@
+"""Command line of the agent-facing questions: arguments in, one JSON line out.
+
+Everything a question means is in ``linexcel.queries``; the shape of its reply
+is in ``linexcel.contract``. Nothing is written to stderr: an error is an
+envelope too, on stdout, with a status that says what kind it is.
+"""
+
+from __future__ import annotations
+
+import argparse
+import signal
+import sys
+from typing import Any, NoReturn
+
+from linexcel.contract import (
+    DEFAULT_BYTES,
+    DEFAULT_ITEMS,
+    DEFAULT_SECONDS,
+    MAX_BYTES,
+    MAX_ITEMS,
+    Code,
+    QueryError,
+    Reply,
+    Request,
+    encode,
+)
+from linexcel.web_limits import MAX_TASK_SECONDS
+
+COMMANDS = {
+    "inspect": "Read what a workbook declares, without indexing it.",
+    "index": "Index a workbook now, rather than at its first question.",
+    "sheets": "List the sheets, with what the index holds of each.",
+    "cell": "Read the formulas and saved values of cells and ranges.",
+}
+
+
+def add_commands(commands: Any) -> None:
+    """Add the questions to a parser's commands."""
+    from linexcel.queries import FIELDS
+
+    for op, summary in COMMANDS.items():
+        parser = commands.add_parser(
+            op,
+            help=summary,
+            description=f"{summary} Prints one JSON line. Reads saved facts only: "
+            "nothing is calculated, no macro runs, no link is followed and the "
+            "workbook is never modified.",
+        )
+        path = "Path of the workbook"
+        parser.add_argument(
+            "workbook",
+            help=f"{path}."
+            if op == "inspect"
+            else f"{path}, or @SNAPSHOT for an index already built.",
+        )
+        if op == "cell":
+            parser.add_argument(
+                "refs",
+                nargs="+",
+                metavar="SHEET!A1",
+                help="A cell or a range with its sheet: Sheet1!B2, "
+                "\"'My sheet'!A1:C9\", Sheet1!A:A.",
+            )
+        shown, others = FIELDS[op]
+        listed = ", ".join(shown) + ("; also " + ", ".join(others) if others else "")
+        parser.add_argument(
+            "--fields",
+            type=lambda text: tuple(name.strip() for name in text.split(",")),
+            metavar="NAMES",
+            help=f"Comma-separated facts to show for each item ({listed}). "
+            "Identifiers, warnings, coverage and paging always stay.",
+        )
+        if op != "index":
+            parser.add_argument(
+                "--limit",
+                type=int,
+                default=DEFAULT_ITEMS,
+                help=f"Most items in a reply (default {DEFAULT_ITEMS}, "
+                f"at most {MAX_ITEMS}).",
+            )
+            parser.add_argument(
+                "--cursor", help="Continue after a reply, with its page.cursor."
+            )
+        parser.add_argument(
+            "--bytes",
+            dest="max_bytes",
+            type=int,
+            default=DEFAULT_BYTES,
+            help=f"Most bytes in a reply (default {DEFAULT_BYTES}, "
+            f"at most {MAX_BYTES}).",
+        )
+        if op == "index":
+            parser.add_argument(
+                "--rebuild",
+                action="store_true",
+                help="Build the index again even when the workbook has not changed.",
+            )
+        parser.add_argument(
+            "--refs-dir",
+            help="Folder of the workbooks and add-ins this one refers to. It is "
+            "part of what is indexed: give it to every command that needs it.",
+        )
+        parser.add_argument(
+            "--data-dir", help="Where the indexes are kept (default ~/.linexcel)."
+        )
+        parser.add_argument(
+            "--seconds",
+            type=float,
+            help=f"Time allowed to build an index (default {DEFAULT_SECONDS}, "
+            f"at most {MAX_TASK_SECONDS}). A build that runs out of it keeps the "
+            "sheets it has read.",
+        )
+        parser.add_argument(
+            "--memory-mb",
+            type=int,
+            help="Memory allowed to build an index, in MiB (default: a quarter of "
+            "this machine's, at least 1024).",
+        )
+        parser.add_argument(
+            "--storage-mb",
+            type=int,
+            help="Most the data directory may hold, in MiB (default: what it holds "
+            "and the free space of its disk, less a reserve).",
+        )
+
+
+class _Parser(argparse.ArgumentParser):
+    """Reports a usage error as an envelope instead of text on stderr."""
+
+    def error(self, message: str) -> NoReturn:
+        op = self.prog.split()[-1]
+        message = f"{message}. See: {self.prog} --help"
+        raise QueryError(op, Code.USAGE, message, "request")
+
+
+def main(argv: list[str]) -> int:
+    """Answer one question; ``argv`` starts with its name."""
+    parser = _Parser(prog="linexcel")
+    add_commands(parser.add_subparsers(dest="op", required=True))
+    previous = _stop_on_termination()
+    outcome: Reply | QueryError
+    try:
+        # A subparser reports unknown options through the main parser.
+        arguments, unknown = parser.parse_known_args(argv)
+        if unknown:
+            raise QueryError(
+                argv[0],
+                Code.USAGE,
+                f"Unknown arguments: {' '.join(unknown)}. "
+                f"See: linexcel {argv[0]} --help",
+                "request",
+            )
+        from linexcel.queries import answer
+
+        values = {k: v for k, v in vars(arguments).items() if v is not None}
+        values["refs"] = tuple(values.get("refs", ()))
+        outcome = answer(Request(**values))
+    except QueryError as error:
+        outcome = error
+    except KeyboardInterrupt:
+        outcome = QueryError(
+            argv[0],
+            Code.CANCELLED,
+            "Interrupted. An index published before is intact.",
+            "command",
+        )
+    except Exception as exc:
+        outcome = QueryError(
+            argv[0], Code.INTERNAL, f"{type(exc).__name__}: {exc}", "command"
+        )
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    _write(encode(outcome.to_dict()))
+    return int(outcome.exit)
+
+
+def _write(line: bytes) -> None:
+    binary = getattr(sys.stdout, "buffer", None)
+    if binary is None:  # Captured as text, in the same process.
+        sys.stdout.write(line.decode("utf-8"))
+    else:
+        binary.write(line)
+        binary.flush()
+
+
+def _stop_on_termination() -> dict[int, Any]:
+    """Make a polite kill an interruption, so that a build cleans up after itself."""
+
+    def interrupt(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    previous = {}
+    for name in ("SIGTERM", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        try:
+            if number is not None:
+                previous[number] = signal.signal(number, interrupt)
+        except ValueError:
+            pass  # Not the main thread: whoever called owns the signals.
+    return previous

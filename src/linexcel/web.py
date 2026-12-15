@@ -16,13 +16,11 @@ import os
 import re
 import secrets
 import shutil
-import signal
-import subprocess
 import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -31,10 +29,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from linexcel._files import delete_released, long_path, try_lock
 from linexcel.ask import AskLimits
 from linexcel.catalog import CatalogLimits
 from linexcel.lazy_store import INDEX_FILENAME, LEGACY_INDEX_FILENAMES
 from linexcel.web_limits import (
+    DEFAULT_WORKERS,
     LIMIT_KINDS,
     MAX_TASK_SECONDS,
     STORAGE_REFUSED,
@@ -112,7 +112,7 @@ def inside(base: Path, name: str) -> Path:
 class WebConfig:
     data_dir: Path
     mount_path: str = ""
-    max_workers: int = 2
+    max_workers: int = DEFAULT_WORKERS
     total_memory_mb: int = 2048
     max_upload_mb: int = 256
     max_storage_mb: int = 2048
@@ -251,30 +251,6 @@ def _disk_usage(root: Path) -> int:
     return size
 
 
-def _delete_released(paths: Iterable[Path], seconds: float = 2.0) -> None:
-    """Delete the scratch of a task that something may hold a moment longer.
-
-    Windows reports a job as empty before the handles of its processes are
-    closed, and a scanner can open a file that was just written. Deleting
-    then fails with a sharing violation or a denied access that clears by
-    itself. Any other failure, and one that lasts, is raised.
-    """
-    deadline = time.monotonic() + seconds
-    for path in paths:
-        while True:
-            try:
-                if path.is_dir():
-                    shutil.rmtree(path)
-                else:
-                    path.unlink(missing_ok=True)
-                break
-            except PermissionError as exc:
-                held = getattr(exc, "winerror", None) in {5, 32}
-                if not held or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.02)
-
-
 def outdated_index(path: Path) -> bool:
     """An earlier schema's index is on disk and the current one is not.
 
@@ -305,34 +281,14 @@ class TaskStore:
 
     def __init__(self, config: WebConfig):
         self.config = config
-        self.root = Path(config.data_dir).resolve()
-        if os.name == "nt" and not str(self.root).startswith("\\\\?\\"):
-            # User/project/task IDs can exceed legacy MAX_PATH in a nested host
-            # data directory. The explicit prefix works without registry edits.
-            raw = str(self.root)
-            self.root = Path(
-                "\\\\?\\UNC\\" + raw[2:] if raw.startswith("\\\\") else "\\\\?\\" + raw
-            )
+        # User/project/task IDs can exceed legacy MAX_PATH in a nested host
+        # data directory.
+        self.root = long_path(Path(config.data_dir))
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock_file = (self.root / "coordinator.lock").open("a+b")
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                self._lock_file.seek(0)
-                self._lock_file.write(b"0")
-                self._lock_file.flush()
-                self._lock_file.seek(0)
-                msvcrt.locking(self._lock_file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        if not try_lock(self._lock_file):
             self._lock_file.close()
-            raise RuntimeError(
-                "This data directory already has a coordinator"
-            ) from None
+            raise RuntimeError("This data directory already has a coordinator")
         self.lock = threading.RLock()
         self.capacity = threading.Condition(self.lock)
         self.used_memory = 0
@@ -1470,7 +1426,7 @@ class TaskStore:
                     # Server-generated task paths, never uploaded filenames.
                     root.resolve().relative_to(self.root)
                     # A stopped worker's files can stay held for a moment.
-                    _delete_released(
+                    delete_released(
                         [
                             *(
                                 root / name
@@ -1548,11 +1504,7 @@ class TaskStore:
                 startedAt=wall_clock(),
             )
         _write(root / "request.json", request)
-        child_env = os.environ.copy()
-        if sys.platform == "linux":
-            # Reduce CPU-scaled glibc arena reservations under RLIMIT_AS.
-            child_env.setdefault("MALLOC_ARENA_MAX", "2")
-        child_env.pop("LINEXCEL_WEB_AI_CONFIG", None)
+        child_env = {}
         if task["operation"] in AI_OPERATIONS:
             child_env["LINEXCEL_WEB_AI_CONFIG"] = json.dumps(
                 {
@@ -1569,87 +1521,20 @@ class TaskStore:
                 }
             )
             child_env["LINEXCEL_AI_TIMEOUT_SECONDS"] = str(task["budget"]["seconds"])
-        from linexcel._process_budget import MemoryMonitor, worker_command
+        from linexcel._process_budget import supervise
 
-        memory = MemoryMonitor(request["memoryMb"])
-        command = worker_command("linexcel.web_worker", root, request["memoryMb"])
-        started = time.monotonic()
-        job = None
-        reason = None
-        quota = self.config.max_storage_mb * MiB
-        # A scan walks the whole data directory: seconds once it holds
-        # thousands of files. Space it out; the exact check below still runs.
-        next_scan = started
-        with (root / "stderr.txt").open("wb") as log:
-            process = subprocess.Popen(
-                command,
-                env=child_env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=log,
-                start_new_session=os.name != "nt",
-                creationflags=(subprocess.CREATE_NO_WINDOW | 0x4)
-                if os.name == "nt"
-                else 0,
-            )
-            try:
-                if os.name == "nt":
-                    from linexcel._windows_job import WorkerJob
-
-                    job = WorkerJob(process, request["memoryMb"])
-                    job.resume(process)
-                while process.poll() is None:
-                    # Stop an expired/cancelled job before sampling its process.
-                    # Native RSS reads can fail during startup; they must not
-                    # replace a termination reason that is already established.
-                    if event.is_set():
-                        reason = "cancelled"
-                        break
-                    remaining = task["budget"]["seconds"] - (time.monotonic() - started)
-                    if remaining <= 0:
-                        reason = "timeout"
-                        break
-                    if memory.exceeded(process.pid):
-                        reason = "memory_limit"
-                        break
-                    scanned = time.monotonic()
-                    if scanned >= next_scan:
-                        if self._storage_bytes() > quota:
-                            reason = "storage_limit"
-                            break
-                        took = time.monotonic() - scanned
-                        next_scan = scanned + max(1.0, 20 * took)
-                    if event.wait(min(0.05, remaining)):
-                        reason = "cancelled"
-                        break
-                # The child can exit during sampling or the final wait, so
-                # poll() alone cannot establish that completion was on time.
-                if reason is None:
-                    if event.is_set():
-                        reason = "cancelled"
-                    elif time.monotonic() - started >= task["budget"]["seconds"]:
-                        reason = "timeout"
-            finally:
-                if job is not None:
-                    job.close()
-                elif os.name != "nt":
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                elif process.poll() is None:
-                    process.kill()
-                process.wait(timeout=5)
-        # A fast child can finish between polls: enforce limits before publishing.
         # Disk-backed indexes may be much larger than the compressed source.
         # Enforce the explicit storage quota, never a multiple of upload size.
-        used = self._storage_bytes()
-        if used > quota:
-            reason = "storage_limit"
-        evidence = memory.evidence(job)
-        # Windows reports a job cap hit exactly. A descendant such as the
-        # renderer then dies with an unrelated code, like a stack overflow.
-        memory_cap_hit = job is not None and job.memory_limit_hit
+        quota = self.config.max_storage_mb * MiB
+        run = supervise(
+            "linexcel.web_worker",
+            root,
+            seconds=task["budget"]["seconds"],
+            memory_mb=request["memoryMb"],
+            over_storage=lambda: self._storage_bytes() > quota,
+            cancelled=event,
+            environment=child_env,
+        )
 
         def named(error: dict) -> dict:
             if error["kind"] not in LIMIT_KINDS:
@@ -1663,24 +1548,12 @@ class TaskStore:
             )
             return {**error, "message": message}
 
-        if reason or process.returncode or not (root / "result.json").exists():
-            with (root / "stderr.txt").open("rb") as errors:
-                diagnostic = errors.read(16384).decode("utf-8", "replace")
-            from linexcel.execution import _failure_details
-
-            failure = _failure_details("crashed", process.returncode, diagnostic)
-            kind = reason or ("memory_limit" if memory_cap_hit else failure["kind"])
-            error = named(
-                {
-                    "kind": kind,
-                    "message": reason or failure["summary"],
-                    "diagnostic": ""
-                    if task["operation"] in AI_OPERATIONS
-                    else diagnostic,
-                    "exitCode": process.returncode,
-                    **evidence,
-                }
-            )
+        failure = run.failure(root)
+        if failure is not None:
+            if task["operation"] in AI_OPERATIONS:
+                failure["diagnostic"] = ""
+            kind = failure["kind"]
+            error = named(failure)
             if kind == "timeout" and task["operation"] == "import":
                 # An import stopped here publishes nothing: say what remains.
                 previous = (root.parent.parent / INDEX_FILENAME).is_file()
@@ -1699,14 +1572,7 @@ class TaskStore:
         error = output.get("error")
         if not isinstance(error, dict):
             return output
-        if memory_cap_hit or error.get("kind") in {"memory_limit", "MemoryError"}:
-            # Linux reports RLIMIT_AS exhaustion as a bare MemoryError.
-            error = {
-                **error,
-                "kind": "memory_limit",
-                "diagnostic": error.get("message", ""),
-            }
-        return {"error": named({**error, **evidence})}
+        return {"error": named(run.classified(error))}
 
 
 class WebApp:
