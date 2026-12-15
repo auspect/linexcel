@@ -33,6 +33,10 @@ from linexcel.queries import OPERATIONS, answer
 from linexcel.web_limits import MAX_TASK_SECONDS
 
 
+def _names(text: str) -> tuple[str, ...]:
+    return tuple(name.strip() for name in text.split(","))
+
+
 def add_commands(commands: Any) -> None:
     """Add the questions to a parser's commands."""
     for op, operation in OPERATIONS.items():
@@ -100,11 +104,19 @@ def add_commands(commands: Any) -> None:
                 metavar="NAME",
                 help=MEANINGS["source"],
             )
+        if operation.kinds:
+            listed = "; ".join(f"{k}, {text}" for k, text in operation.kinds.items())
+            parser.add_argument(
+                "--kind",
+                type=_names,
+                metavar="KINDS",
+                help=f"Comma-separated kinds to look for (default all). {listed}.",
+            )
         shown, others = operation.shown, operation.others
         listed = ", ".join(shown) + ("; also " + ", ".join(others) if others else "")
         parser.add_argument(
             "--fields",
-            type=lambda text: tuple(name.strip() for name in text.split(",")),
+            type=_names,
             metavar="NAMES",
             help=f"Comma-separated facts to show for each item ({listed}). "
             "Identifiers, warnings, coverage and paging always stay.",

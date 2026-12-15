@@ -52,6 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `linexcel risks book.xlsx` lists what deserves a second look in a workbook:
+  numbers typed inside formulas, typed numbers no formula reads, cells that
+  break a copied formula, saved errors and lost references, links to other
+  workbooks, `OFFSET` and `INDIRECT`, and volatile functions. `--kind` keeps
+  some of them. A finding repeated by a copied formula is given once, with the
+  number of its cells. On a workbook of one million copied formulas already
+  indexed, the whole answer is 510 bytes and takes a peak of 42 MiB. Coding
+  agents have the same tool over MCP. See
+  [What deserves a second look](docs/guide/cli.md#what-deserves-a-second-look).
 - Install `linexcel[mcp]` to use `linexcel mcp` over standard input and output.
   Coding agents can ask the same seven bounded questions as the CLI, from
   `inspect` to `trace`, `links` and `calc`, follow a cursor and retry a failed

@@ -54,7 +54,7 @@ cancellation exits 130 without starting optional stages.
 
 ## Ask one question at a time
 
-Seven commands answer one question about a workbook with one bounded line of
+Eight commands answer one question about a workbook with one bounded line of
 JSON. They are made for a script or a coding agent: no reply exceeds 16 KiB
 unless you ask for more, and a longer answer comes in pages.
 Coding agents can also call these operations through the [MCP server](mcp.md).
@@ -67,6 +67,7 @@ Coding agents can also call these operations through the [MCP server](mcp.md).
 | `linexcel trace book.xlsx 'Sheet1!B2'` | The cells, ranges and names it reads, nearest first; with `--direction dependents`, what reads it. |
 | `linexcel links book.xlsx` | The other workbooks it refers to, and which sheets read which. |
 | `linexcel calc book.xlsx 'Sheet1!B2'` | The result of one cell calculated now, beside the saved one. |
+| `linexcel risks book.xlsx` | What deserves a second look: numbers typed inside formulas, breaks in copied formulas, errors, inputs nothing reads, links. |
 | `linexcel index book.xlsx` | Builds the index now, rather than at the first question. |
 
 ```bash
@@ -80,6 +81,34 @@ All but `calc` read facts saved in the file. No macro runs, no other workbook
 is opened but those of `--refs-dir`, and the workbook is never modified. A range gives the cells
 the file holds; a cell named by its own address is always answered, with the
 saved status `absent` when the file has no value there.
+
+### What deserves a second look
+
+`linexcel risks book.xlsx` lists findings by sheet, row and column, after those
+of the defined names. `--kind` keeps some of them: `--kind error,external`.
+
+| Kind | A finding is | It also gives |
+|---|---|---|
+| `constant` | A number typed inside a formula. Not 0 or 1, nor a number that is alone where a function counts columns, digits or places, as in `ROUND(A1,2)`. | `numbers` |
+| `unread` | A typed number, date or boolean that no formula reads, directly, in a range or through a name. A text is not reported: most are labels. | |
+| `inconsistent` | A cell that breaks a formula copied down a column or across a row: up to three cells between two copies of it, which hold another formula or a typed value. | `expected`, the copied formula at that cell |
+| `error` | A saved error, or a formula or a name that holds `#REF!`, even when `IFERROR` hides it. | |
+| `external` | A formula or a name that reads another workbook. | `workbooks` |
+| `dynamic` | A formula that builds a reference with `OFFSET` or `INDIRECT`. | `functions` |
+| `volatile` | A formula that calls `NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `RANDARRAY`, `CELL` or `INFO`. | `functions` |
+
+A finding is a fact to check, not a mistake. One that a copied formula repeats
+is given once, at its first cell, with the number of `cells` and the `last`
+one. Unread inputs that follow each other down a column are one range, cut at
+every 50,000 rows.
+
+`coverage.scope` names the kinds looked for. When the import stopped early,
+`unread` is left out and `coverage` says so, for any formula that was not read
+could be the reader. Charts, pivot tables, validation rules and macros can
+read a cell too, and are not looked at.
+
+A search that reaches `--seconds` returns what it found, perhaps nothing, with
+a warning and a cursor to go on from.
 
 ### The reply
 

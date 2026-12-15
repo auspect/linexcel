@@ -542,7 +542,9 @@ def test_a_memory_limit_is_named_and_its_retry_works(agent):
     assert agent.retry(error)["ok"]
 
 
-@pytest.mark.parametrize("op", ["index", "sheets", "cell", "trace", "links", "calc"])
+@pytest.mark.parametrize(
+    "op", ["index", "sheets", "cell", "trace", "links", "calc", "risks"]
+)
 @pytest.mark.parametrize(
     "stop, capacity, partial, solved",
     [
@@ -583,7 +585,7 @@ def test_a_retry_is_never_a_command_that_just_failed(
             break
         program, *argv = reply["error"]["retry"]
         assert program == "linexcel" and sorted(argv) not in failed
-    answered = op in {"sheets", "links"} and partial
+    answered = op in {"sheets", "links", "risks"} and partial
     assert failed or answered
     assert reply["ok"] is (solved or answered)
     assert reply["ok"] or "--rebuild" in reply["error"]["message"]

@@ -117,9 +117,10 @@ values without calculating anything.
 - While `page.more` is true, repeat the call with `page.cursor` as the
   `cursor` argument. Only `limit` and `max_bytes` may change: keep the
   workbook, the references and the fields, the `direction`, `depth` and
-  `nodes` of a trace, and the `source` of `links`. Check `coverage.complete`
-  separately. Reading every page can still leave gaps if the import stopped
-  early.
+  `nodes` of a trace, the `source` of `links`, the `kind` of `risks` and
+  `diff`, and the `new_workbook` and `renamed` of `diff`. Check
+  `coverage.complete` separately. Reading every page can still leave gaps if
+  the import stopped early.
 - `coverage.reasons` says what an answer leaves out and which argument
   changes it, such as `depth`, `nodes` or `refs_dir` for a trace.
 - The default time is 50 seconds, most of it to build an index. Use

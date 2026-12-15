@@ -13,14 +13,15 @@ from __future__ import annotations
 import heapq
 import sqlite3
 import time
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import groupby, islice
 from typing import Any
 
 from openpyxl.utils.cell import coordinate_to_tuple
 
+from linexcel import file_risks
 from linexcel.catalog_lineage import Traversal
 from linexcel.contract import (
     DIRECTIONS,
@@ -39,6 +40,7 @@ from linexcel.contract import (
     Row,
     encode,
 )
+from linexcel.facts import MAX_NOTES, cell_facts, short, with_notes
 from linexcel.file_index import FileIndexes, Index, Limits
 from linexcel.file_lineage import (
     STRUCTURAL,
@@ -58,8 +60,6 @@ from linexcel.web_limits import (
 )
 
 MIN_MEMORY_MB = 128
-#: Notes are the import's remarks on an item: the first ones, shortened.
-MAX_NOTES, MAX_NOTE_CHARS = 3, 300
 MAX_LISTED_BOOKS = 20
 #: Nodes an item names as its readers or its sources; their number follows.
 MAX_NEIGHBORS = 10
@@ -79,6 +79,8 @@ class Operation:
     one_ref: bool = False
     #: Runs the calculation engine: the others read saved facts only.
     calculates: bool = False
+    #: What ``kind`` can ask for, with what each is.
+    kinds: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def inputs(self) -> tuple[str, ...]:
@@ -206,7 +208,7 @@ def _sheets(request: Request) -> Reply:
             if sheet["status"] == "not_imported":
                 # Zero would say the sheet is empty; nothing was read.
                 item.update(formulas=None, inputs=None)
-            items.append(_with_notes(item, sheet["diagnostics"]))
+            items.append(with_notes(item, sheet["diagnostics"]))
         cursors = Cursors(request, (request.fields,), index.revision)
         return _draft(cursors, index, "workbook").page(
             _after(cursors.position(), items, request)
@@ -324,7 +326,7 @@ def _calc(request: Request) -> Reply:
         node_id = cell.to_a1()
         stored = index.store.get(node_id)
         node = stored or index.store.implicit_array_member(node_id) or {}
-        item = _cell_item(node_id, {} if is_blank(node) else node)
+        item = cell_facts(node_id, {} if is_blank(node) else node)
         complete, reasons = True, []
         # A remark on a cell without a formula is a reason not to trust its value.
         if not any(node.get(k) for k in ("formula", "arrayAnchor", "diagnostics")):
@@ -358,6 +360,44 @@ def _calc(request: Request) -> Reply:
         coverage = Coverage(complete, "target_closure", tuple(reasons))
         rows = _after(cursors.position(), [item], request)
         return replace(draft, coverage=coverage).page(rows)
+
+
+def _risks(request: Request) -> Reply:
+    """What deserves a second look, by sheet, row and column."""
+    kinds = request.kind or tuple(file_risks.KINDS)
+    files = FileIndexes(request)
+    with files.open() as index:
+        cursors = Cursors(request, (kinds, request.fields), index.revision)
+        draft = _draft(cursors, index, ",".join(kinds))
+        sheets = index.store.meta["sheetDetails"]
+        if "unread" in kinds and any(s["status"] != "complete" for s in sheets):
+            # Any formula that was not read can be the one that reads an input.
+            kinds = tuple(kind for kind in kinds if kind != "unread")
+            reason = "unread was not looked for: it needs every formula."
+            reasons = (*draft.coverage.reasons, reason)
+            draft = replace(draft, coverage=replace(draft.coverage, reasons=reasons))
+        elif "unread" in kinds and (unknown := _unknown_reads(index)):
+            reason = (
+                "An input called unread may be read by a reference that could not be "
+                f"resolved: {unknown}."
+            )
+            draft = replace(
+                draft, coverage=Coverage(False, draft.coverage.scope, (reason,))
+            )
+        rows = file_risks.rows(
+            index.store,
+            kinds,
+            cursors.position(),
+            files.deadline,
+            request.check_cancelled,
+        )
+        return draft.page(_chosen(rows, request))
+
+
+def _chosen(rows: Iterator[Row], request: Request) -> Iterator[Row]:
+    fields = _shown(request)
+    for key, item in rows:
+        yield key, item and _projected(item, fields)
 
 
 OPERATIONS = {
@@ -440,6 +480,24 @@ OPERATIONS = {
         one_ref=True,
         calculates=True,
     ),
+    "risks": Operation(
+        _risks,
+        "List what deserves a second look: typed constants, breaks, errors, links.",
+        (
+            "formula",
+            "saved",
+            "cells",
+            "last",
+            "numbers",
+            "expected",
+            "functions",
+            "workbooks",
+            "notes",
+        ),
+        ("array", "numberFormat"),
+        parameters=("kind", "limit", "cursor"),
+        kinds=file_risks.KINDS,
+    ),
 }
 
 
@@ -466,7 +524,7 @@ def _cell_rows(
                 node = None
             if node is None and not any(named for *_, named in group):
                 continue
-            item = _cell_item(node_id, node or {})
+            item = cell_facts(node_id, node or {})
             if "labels" in fields:
                 item["labels"] = _labels(store, rect.sheet, row, column)
             yield (number, row, column), _projected(item, fields)
@@ -498,49 +556,6 @@ def _labels(
         {"cell": label["cell"], "text": label["text"]}
         for label in store.cell_labels(sheet, row, column)
     ]
-
-
-def _cell_item(node_id: str, node: dict[str, Any]) -> dict[str, Any]:
-    item = {
-        "kind": "cell",
-        "id": node_id,
-        "formula": node.get("formula"),
-        "saved": _saved(node),
-        "numberFormat": node.get("numberFormat"),
-    }
-    if anchor := node.get("arrayAnchor"):
-        item["array"] = {"anchor": anchor}
-    elif bounds := node.get("arrayBounds"):
-        r1, c1, r2, c2 = bounds
-        item["array"] = {"anchor": node_id, "range": Rect(None, r1, c1, r2, c2).to_a1()}
-    return _with_notes(item, node.get("diagnostics", []))
-
-
-def _saved(node: dict[str, Any]) -> dict[str, Any]:
-    """The value stored in the file, told apart from none and from unreadable."""
-    origin = node.get("sourceValueProvenance", {})
-    value = node.get("value")
-    if value is None:
-        unreadable = origin.get("status") == "unreadable"
-        return {"status": "unreadable" if unreadable else "absent"}
-    storage = origin.get("storageType")
-    saved = {"status": "present", "type": "text", "value": value}
-    if storage == "b":
-        saved["type"] = "boolean"
-    elif storage == "e":
-        saved["type"] = "error"
-    elif storage in {"n", "d"}:
-        if isinstance(value, str):
-            # A date as ISO 8601; a time or a duration as hours:minutes:seconds.
-            saved["type"] = "date" if value[4:5] == "-" else "time"
-            serial = node.get("cached_comparison_value")
-            if isinstance(serial, (int, float)):
-                saved["serial"] = serial
-        else:
-            saved["type"] = "number"
-    formula = node.get("provenance") in {"saved_cache", "external_formula_cache"}
-    saved["source"] = "formula_cache" if formula else "input"
-    return saved
 
 
 # Traces ---------------------------------------------------------------------
@@ -594,7 +609,7 @@ def _node_item(
             item["formula"] = node.get("formula")
         elif kind == "range":
             item["cells"] = store.count_file_cells(node["sheet"], node["bounds"])
-        _with_notes(item, node.get("diagnostics", []))
+        with_notes(item, node.get("diagnostics", []))
     elif kind == "unresolved":
         item = {"kind": "unresolved", "id": label}
         if node.get("external") and ":" in label.rpartition("!")[2]:
@@ -608,14 +623,14 @@ def _node_item(
                     typed["type"] = "error"
                 item["saved"] = {"status": "present", **typed, "source": "link_cache"}
     else:
-        item = _cell_item(label, {} if is_blank(node) else node)
+        item = cell_facts(label, {} if is_blank(node) else node)
         if "labels" in fields and not node.get("external"):
             place = node["sheet"], node["row"], node["column"]
             item["labels"] = _labels(store, *place)
         if dynamic := node.get("dynamicReferences"):
             item["resolved"] = [
                 {
-                    "expression": _short(found["sourceExpression"]),
+                    "expression": short(found["sourceExpression"]),
                     "reference": found["resolvedReference"],
                 }
                 for found in dynamic[:MAX_NEIGHBORS]
@@ -802,7 +817,7 @@ def _uncalculated(
         node = next((n for n in _prefixes(note) if n in index.store), None)
         if node:
             note = _label(index, node) + note[len(node) :]
-        unique.append(_short(note))
+        unique.append(short(note))
     error = QueryError(
         request.op,
         Code.UNSUPPORTED,
@@ -855,8 +870,20 @@ def _checked(request: Request) -> Request:
             unit=unit,
             retry=replace(request, **{name: bound}) if bound else None,
         )
+    operation = OPERATIONS[request.op]
+    if request.kind is not None:
+        unknown = [name for name in request.kind if name not in operation.kinds]
+        if unknown or not request.kind:
+            raise _usage(
+                request,
+                f"Unknown kind {', '.join(unknown)!r}. "
+                f"{request.op} has: {', '.join(operation.kinds)}.",
+                replace(request, kind=None, cursor=None),
+            )
+        request = replace(
+            request, kind=tuple(n for n in operation.kinds if n in request.kind)
+        )
     if request.fields is not None:
-        operation = OPERATIONS[request.op]
         known = operation.shown + operation.others
         unknown = [name for name in request.fields if name not in known]
         if unknown or not request.fields:
@@ -956,9 +983,12 @@ def _shown(request: Request) -> frozenset[str]:
     return frozenset(chosen)
 
 
+_IDENTITY = frozenset({"kind", "id", "risk", "change"})
+
+
 def _projected(item: dict[str, Any], fields: Iterable[str]) -> dict[str, Any]:
     """What was asked for, and always what the item is."""
-    return {k: v for k, v in item.items() if k in {"kind", "id"} or k in fields}
+    return {k: v for k, v in item.items() if k in _IDENTITY or k in fields}
 
 
 def _after(
@@ -968,18 +998,6 @@ def _after(
     first = after[0] + 1 if after else 0
     for number, item in enumerate(items[first:], first):
         yield (number,), _projected(item, fields)
-
-
-def _short(text: str) -> str:
-    return text if len(text) <= MAX_NOTE_CHARS else text[: MAX_NOTE_CHARS - 1] + "…"
-
-
-def _with_notes(item: dict[str, Any], notes: list[str]) -> dict[str, Any]:
-    if notes:
-        item["notes"] = [_short(note) for note in notes[:MAX_NOTES]]
-        if len(notes) > MAX_NOTES:
-            item["notes"].append(f"{len(notes) - MAX_NOTES} more")
-    return item
 
 
 def _draft(
@@ -999,7 +1017,7 @@ def _draft(
         more = f" and {len(partial) - MAX_NOTES} more" if partial[MAX_NOTES:] else ""
         reasons.append(f"Not read completely: {names}{more}.")
     elif whole and meta["diagnostics"]:
-        first = _short(str(meta["diagnostics"][0].get("message", "")))
+        first = short(str(meta["diagnostics"][0].get("message", "")))
         reasons.append(f"{len(meta['diagnostics'])} remarks of the import: {first}")
     warnings = ()
     if index.stopped:

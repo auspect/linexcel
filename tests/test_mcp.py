@@ -7,6 +7,7 @@ import re
 import pytest
 from openpyxl import Workbook
 from test_agent_cli import make_heavy, save_wide
+from test_agent_cli_risks import save_book
 from test_agent_cli_trace import save_model
 
 from linexcel.queries import OPERATIONS
@@ -192,6 +193,35 @@ async def test_a_cell_is_calculated_or_the_error_says_what_is_known(client, mode
     error = (await call(client, "calc", args))["error"]
     assert error["code"] == "unsupported" and error["retry"] is None
     assert error["known"]["formula"] == '=FILTERXML(A8,"//a")'
+
+
+async def drain(client, name, arguments):
+    items = []
+    while True:
+        reply = await call(client, name, arguments)
+        items += reply["items"]
+        if not reply["page"]["more"]:
+            return items
+        arguments = {**arguments, "cursor": reply["page"]["cursor"]}
+
+
+async def test_risks_are_chosen_by_kind_paged_and_bounded(client, book, tmp_path):
+    cells = {f"A{row}": f"=B{row}*{row + 1}" for row in range(1, 31)}
+    cells |= {"C1": "€" * 400, "D1": "=A1&NOW()"}
+    save_book(tmp_path / "prix été.xlsx", {"Été": cells})
+    args = {**book, "kind": ["volatile", "constant"], "max_bytes": 900}
+    found = await drain(client, "risks", args)
+    assert {item["id"]: item["risk"] for item in found} == {"'Été'!D1": "volatile"} | {
+        f"'Été'!A{row}": "constant" for row in range(1, 31)
+    }
+    again = await retry(client, "risks", {**args, "kind": ["colour"]}, "usage")
+    assert again["coverage"]["scope"].startswith("constant,unread")
+    page = await call(client, "risks", {**args, "limit": 1})
+    save(tmp_path / "prix été.xlsx")
+    stale = {**args, "limit": 1, "cursor": page["page"]["cursor"]}
+    new = await retry(client, "risks", stale, "stale_cursor")
+    assert new["items"][0]["id"] == "Data!B1"
+    await retry(client, "risks", {**args, "max_bytes": 10}, "limit")
 
 
 async def retry(client, name, arguments, code):
