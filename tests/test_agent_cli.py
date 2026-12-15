@@ -969,7 +969,7 @@ def test_distinct_workbooks_share_one_build_budget_across_processes(agent, monke
     )
     (error,) = waiting
     assert error["phase"] == "waiting for another build"
-    assert "Another build holds the data directory" in error["message"]
+    assert "Another build or calculation holds the data directory" in error["message"]
     assert error["code"] == "limit" and error["limit"] == "--seconds"
     assert float(error["retry"][error["retry"].index("--seconds") + 1]) > 0.1
     assert agent.retry(error)["items"][0]["id"] == "Data"

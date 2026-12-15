@@ -255,8 +255,10 @@ def _trace(request: Request) -> Reply:
             # Enough for every node of an ordinary workbook; one limit to raise.
             edges=5 * request.nodes,
             deadline=files.deadline,
+            cancelled=request.cancelled,
         )
         walk.walk(start)
+        request.check_cancelled()
         if "time_budget" in walk.caps:
             raise files.out_of_time("trace", index.snapshot)
         if index.stopped and walk.direction == "upstream":
@@ -921,12 +923,16 @@ def _located(files: FileIndexes, index: Index, rect: Rect) -> tuple[int, Rect]:
 def _deadline(files: FileIndexes, index: Index, phase: str) -> Generator[None]:
     """Interrupt the scans of an index when the time of the command is out."""
     db = index.store.db
-    db.set_progress_handler(lambda: time.monotonic() >= files.deadline, 10_000)
+    cancelled = files.request.cancelled
+    db.set_progress_handler(
+        lambda: cancelled.is_set() or time.monotonic() >= files.deadline, 10_000
+    )
     try:
         yield
     except sqlite3.OperationalError as exc:
         if "interrupt" not in str(exc):
             raise
+        files.request.check_cancelled()
         raise files.out_of_time(phase, index.snapshot) from None
     finally:
         db.set_progress_handler(None, 0)

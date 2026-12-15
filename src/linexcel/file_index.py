@@ -9,7 +9,7 @@ Under the data directory, beside the workspaces of ``serve``::
 
     cli/indexes/<key>/                  one index for each snapshot
     cli/paths/<key>.json                the snapshot last read for each path
-    cli/builds/any.lock                 one import at a time in this directory
+    cli/builds/any.lock                 one worker at a time in this directory
     cli/builds/<key>.lock, <key>.*/     the build running for a path
 
 An index lives as long as one path still names its snapshot.
@@ -74,6 +74,8 @@ _CONTENT = 2
 _BUILD_NOTE = "fileBuild"
 #: The phase of a command that another one keeps waiting.
 _WAITING = "waiting for another build"
+#: The lock of whoever runs a worker: its memory is then the memory of all.
+_ONE_WORKER = "any.lock"
 #: Beside a partial index: the limits of a later build that held no more.
 _ATTEMPT = "attempt.json"
 
@@ -241,6 +243,8 @@ class FileIndexes:
         # One for the whole command, whatever it has to build first.
         seconds = DEFAULT_SECONDS if request.seconds is None else request.seconds
         self.seconds, self.deadline = seconds, time.monotonic() + seconds
+        # What it may wait for others, all told, besides that time.
+        self.patience = seconds
         self.data_dir = long_path(data_dir(request))
         self.root = self.data_dir / "cli"
 
@@ -371,10 +375,9 @@ class FileIndexes:
         # The path lock protects staging from cleanup and coalesces rebuilds.
         # The directory lock keeps the worker memory budget shared across
         # workbooks, even across CLI processes and MCP sessions.
-        deadline = time.monotonic() + limits.seconds
         with (
-            self._locked(builds / f"{key}.lock", limits, deadline) as waited,
-            self._locked(builds / "any.lock", limits, deadline) as queued,
+            self._locked(f"{key}.lock") as waited,
+            self._locked(_ONE_WORKER) as queued,
         ):
             if waited or not self.request.rebuild:
                 if index := self._sufficient(source.snapshot):
@@ -403,20 +406,33 @@ class FileIndexes:
                 delete_released([staging], 10)
 
     @contextmanager
-    def _locked(self, path: Path, limits: Limits, deadline: float) -> Generator[bool]:
-        """Hold a build lock and say whether another held it first.
+    def _locked(self, name: str, index: Index | None = None) -> Generator[bool]:
+        """Hold a lock of the data directory; say whether another held it first.
 
-        Waiting may last as long as a build, and takes nothing from the next.
+        Waiting may last as long as a build, and takes nothing from the time
+        of what follows. An ``index`` open here is closed meanwhile, for the
+        one awaited may have to replace it, and opened again.
         """
-        waited = False
-        with path.open("a+b") as stream:
+        with (self.root / "builds" / name).open("a+b") as stream:
+            asked, waited = time.monotonic(), False
             while not try_lock(stream):
+                if index and not waited:
+                    index.store.close()
                 waited = True
-                self.request.cancelled.wait(min(0.05, deadline - time.monotonic()))
+                left = asked + self.patience - time.monotonic()
+                if left <= 0:
+                    snapshot = index.snapshot if index else None
+                    raise self.out_of_time(_WAITING, snapshot)
+                self.request.cancelled.wait(min(0.05, left))
                 self.request.check_cancelled()
-                if time.monotonic() >= deadline:
-                    stop = Stop("--seconds", limits.seconds)
-                    raise self.limit(stop, _WAITING)
+            spent = time.monotonic() - asked
+            self.patience -= spent
+            self.deadline += spent
+            if index and waited:
+                again = self._open(index.snapshot)
+                if again is None:
+                    raise self._replaced("calculation")
+                index.store, index.stopped = again.store, again.stopped
             yield waited
 
     def _import(
@@ -467,10 +483,13 @@ class FileIndexes:
         return self._publish(source.snapshot, task / INDEX_FILENAME, stops)
 
     def calculate(self, index: Index, node_id: str) -> dict[str, Any]:
-        """One cell, calculated in the isolated worker of ``linexcel serve``.
+        """One cell, calculated in the isolated worker of ``linexcel serve``."""
+        with self._locked(_ONE_WORKER, index):
+            return self._calculate(index, node_id)
 
-        The index stays open here meanwhile: nothing replaces it under the
-        worker. What the worker writes leaves with its folder.
+    def _calculate(self, index: Index, node_id: str) -> dict[str, Any]:
+        """The calculation, with the index open here: nothing replaces it under
+        the worker. What the worker writes leaves with its folder.
         """
         memory_mb = Limits.of(self.request).memory_mb
         if time.monotonic() >= self.deadline:
@@ -552,12 +571,7 @@ class FileIndexes:
         self._prune()
         index = self._open(snapshot)
         if index is None:
-            raise self._error(
-                Code.BUSY,
-                "Another command replaced the index as soon as it was built. Run "
-                "this one again.",
-                "publish",
-            )
+            raise self._replaced("publish")
         return replace(index, reused=False)
 
     # Which path holds which snapshot ----------------------------------------
@@ -636,6 +650,13 @@ class FileIndexes:
     def _error(self, code: Code, message: str, phase: str, **details) -> QueryError:
         return QueryError(self.request.op, code, message, phase, **details)
 
+    def _replaced(self, phase: str) -> QueryError:
+        return self._error(
+            Code.BUSY,
+            "Another command has just replaced the index. Run this one again.",
+            phase,
+        )
+
     def _unreadable(self, path: object, exc: OSError) -> QueryError:
         reason = exc.strerror or type(exc).__name__
         return self._error(
@@ -653,8 +674,8 @@ class FileIndexes:
             message += "\n" + diagnostic[-1_000:]
         return self._error(Code.INTERNAL, message, phase)
 
-    def out_of_time(self, phase: str, snapshot: str) -> QueryError:
-        """The question itself met the deadline, the index being there."""
+    def out_of_time(self, phase: str, snapshot: str | None) -> QueryError:
+        """The command ran out of time, other than in a build."""
         return self.limit(Stop("--seconds", self.seconds), phase, snapshot)
 
     def incomplete(self, index: Index) -> QueryError:
@@ -693,8 +714,8 @@ class FileIndexes:
             otherwise = "This is the longest allowed."
             if phase == _WAITING:
                 message = (
-                    "Another build holds the data directory, and the time allowed to "
-                    "wait for it ran out"
+                    "Another build or calculation holds the data directory, and the "
+                    "time allowed to wait for it ran out"
                 )
                 otherwise += " Run this one again once the other has ended."
         elif stop.option == "--memory-mb":

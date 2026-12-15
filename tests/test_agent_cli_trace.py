@@ -10,9 +10,11 @@ import itertools
 import json
 import re
 import sqlite3
+import threading
 import time
 import tracemalloc
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from types import SimpleNamespace
@@ -25,7 +27,7 @@ from openpyxl.worksheet.table import Table
 from test_agent_cli import DEFAULT_BYTES, DEFAULT_ITEMS, Agent, ids
 from test_external import _link
 
-from linexcel.contract import Request
+from linexcel.contract import Code, QueryError, Request
 from linexcel.lazy_store import NOT_ANALYZED, WorkbookIndex
 from linexcel.queries import answer
 
@@ -889,6 +891,111 @@ def test_calc_out_of_memory_asks_for_more_until_there_is_no_more(
         assert len(asked) > 1
 
 
+class Waits(threading.Event):
+    """What stops a request, which tells when the request waits for its turn."""
+
+    def __init__(self):
+        super().__init__()
+        self.waiting = threading.Event()
+
+    def wait(self, timeout=None):
+        self.waiting.set()
+        return super().wait(timeout)
+
+
+@pytest.fixture
+def meanwhile(monkeypatch):
+    """Asks ``first``, then ``second`` while the worker of the first runs."""
+    from linexcel import file_index
+
+    real, workers, running = file_index.supervise, [], threading.Lock()
+
+    def ask(first, second, once_waiting=lambda: None):
+        second, replies = replace(second, cancelled=Waits()), []
+
+        def supervise(*argv, **limits):
+            workers.append(limits)
+            assert running.acquire(blocking=False), "Two workers at once."
+            try:
+                if len(workers) == 1:
+                    replies.append(pool.submit(answer, second))
+                    assert second.cancelled.waiting.wait(60)
+                    assert not replies[0].done()
+                    once_waiting()
+                return real(*argv, **limits)
+            finally:
+                running.release()
+
+        monkeypatch.setattr(file_index, "supervise", supervise)
+        with ThreadPoolExecutor(1) as pool:
+            before = answer(first)
+            return before, replies[0].result(), workers
+
+    return ask
+
+
+@pytest.mark.parametrize("first", ["calc", "index"])
+def test_a_calculation_and_a_build_take_turns(agent, meanwhile, first):
+    """They share one allowance of memory. The build replaces the very index
+    that the calculation would read."""
+    agent.run("index", "book.xlsx")
+    book, data = str(agent.folder / "book.xlsx"), str(agent.folder / "data")
+    calc = Request("calc", book, ("Data!B2",), data_dir=data)
+    build = Request("index", book, data_dir=data, rebuild=True)
+    if first == "calc":
+        calculated, built, workers = meanwhile(calc, build)
+    else:
+        built, calculated, workers = meanwhile(build, calc)
+    assert len(workers) == 2
+    assert built.items[0]["reused"] is False
+    assert calculated.items[0]["calculated"]["value"] == 30
+
+
+def test_waiting_takes_nothing_from_the_time_of_a_calculation(
+    agent, meanwhile, monkeypatch
+):
+    from linexcel import file_index
+
+    agent.run("index", "book.xlsx")
+    late = 0
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + late, sleep=time.sleep)
+    monkeypatch.setattr(file_index, "time", clock)
+
+    def long_after():
+        nonlocal late
+        late = 2_000
+
+    book, data = str(agent.folder / "book.xlsx"), str(agent.folder / "data")
+    build = Request("index", book, data_dir=data, rebuild=True)
+    calc = Request("calc", book, ("Data!B2",), data_dir=data, seconds=3_600)
+    _, reply, workers = meanwhile(build, calc, long_after)
+    assert reply.items[0]["calculated"]["value"] == 30
+    assert workers[1]["seconds"] > 3_000
+
+
+def test_a_calculation_that_waited_too_long_says_for_what(agent, monkeypatch):
+    from linexcel import file_index
+
+    snapshot = agent.run("index", "book.xlsx")["snapshot"]
+    real, errors = file_index.supervise, []
+
+    def during(*argv, **limits):
+        for workbook in ("book.xlsx", "@" + snapshot):
+            argument = ("calc", workbook, "Data!B2", "--seconds", 0.1)
+            errors.append(agent.error(*argument, code=3))
+            # What is indexed is still read.
+            assert agent.run("trace", workbook, "Data!B2")["ok"]
+        return real(*argv, **limits)
+
+    monkeypatch.setattr(file_index, "supervise", during)
+    book, data = str(agent.folder / "book.xlsx"), str(agent.folder / "data")
+    answer(Request("index", book, data_dir=data, rebuild=True))
+    for error in errors:
+        assert (error["code"], error["limit"]) == ("limit", "--seconds")
+        assert "holds the data directory" in error["message"]
+        assert agent.retry(error)["items"][0]["calculated"]["value"] == 30
+
+
 def test_an_error_stays_within_the_byte_limit(agent):
     book = Workbook()
     book.active.title = "S"
@@ -897,6 +1004,39 @@ def test_an_error_stays_within_the_byte_limit(agent):
     done = agent.raw("calc", "long.xlsx", "S!A1", "--bytes", 600, *agent.data)
     assert done.returncode == 3 and len(done.stdout) <= 600
     assert json.loads(done.stdout)["error"]["known"]["id"] == "S!A1"
+
+
+@pytest.mark.parametrize(
+    "op, options",
+    [
+        ("trace", {"refs": ("S!A:A",), "direction": "dependents", "nodes": 5_000}),
+        ("links", {}),
+    ],
+)
+def test_a_question_cancelled_under_way_stops_there(agent, op, options):
+    """Its thread would otherwise go on, and keep a server that was closed."""
+
+    class Later(threading.Event):
+        """Set once asked ten times: enough to open the index and write a page."""
+
+        asked = 0
+
+        def is_set(self):
+            self.asked += 1
+            return self.asked > 10
+
+    book = Workbook(write_only=True)
+    source, reader = book.create_sheet("S"), book.create_sheet("T")
+    for row in range(1, 4_001):
+        source.append([row])
+        reader.append([f"=S!A{row}*2"])
+    book.save(agent.folder / "wide.xlsx")
+    path, data = str(agent.folder / "wide.xlsx"), str(agent.folder / "data")
+    request = Request(op, path, data_dir=data, limit=1, **options)
+    assert answer(request).items
+    with pytest.raises(QueryError) as stopped:
+        answer(replace(request, cancelled=Later()))
+    assert stopped.value.code == Code.CANCELLED
 
 
 # ---- requests ------------------------------------------------------------------

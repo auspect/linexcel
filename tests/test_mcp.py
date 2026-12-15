@@ -214,7 +214,7 @@ async def test_cancel_stops_a_build_while_other_calls_finish(client, book, tmp_p
         args = {**book, "workbook": str(second), "seconds": 0.05}
         error = (await call(client, "sheets", args))["error"]
         assert error["phase"] == "waiting for another build"
-        assert "Another build holds the data directory" in error["message"]
+        assert "holds the data directory" in error["message"]
         assert error["code"] == "limit" and error["limit"] == "seconds"
         assert error["retry"]["arguments"]["seconds"] > args["seconds"]
         building.cancel()
