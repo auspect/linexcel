@@ -475,24 +475,28 @@ def test_a_memory_limit_is_named_and_its_retry_works(agent):
     assert agent.retry(error)["ok"]
 
 
-@pytest.mark.parametrize("op", ["index", "cell"])
+@pytest.mark.parametrize("op", ["index", "sheets", "cell"])
 @pytest.mark.parametrize(
-    "stop, capacity, solved",
+    "stop, capacity, partial, solved",
     [
-        (("--storage-mb", 12), 500, True),  # A partial index was published.
-        (("--storage-mb", 12), 13, False),  # The disk holds hardly more.
-        (("--storage-mb", 1), 500, True),  # Refused before any build.
-        ((), 12, False),  # The disk itself is the limit.
-        (("--seconds", 4.9), 500, True),
-        (("--seconds", 0.01), 500, True),  # Killed, with nothing published.
-        (("--storage-mb", 12, "--seconds", 4.9), 500, True),
-        (("--memory-mb", 128), 500, True),
+        (("--storage-mb", 12), 500, True, True),
+        (("--storage-mb", 12), 13, True, False),  # The disk holds hardly more.
+        (("--storage-mb", 1), 500, False, True),  # Refused before any build.
+        ((), 12, True, False),  # The disk itself is the limit.
+        (("--seconds", 4.9), 500, True, True),
+        (("--seconds", 0.01), 500, False, True),  # Killed.
+        (("--storage-mb", 12, "--seconds", 4.9), 500, True, True),
+        (("--memory-mb", 128), 500, False, True),
     ],
 )
 def test_a_retry_is_never_a_command_that_just_failed(
-    agent, small_disk, op, stop, capacity, solved
+    agent, small_disk, op, stop, capacity, partial, solved
 ):
-    """Following every retry ends: in an answer, or in an error without one."""
+    """Following every retry ends: in an answer, or in an error without one.
+
+    ``partial``: the stopped build publishes what it read, which is an answer
+    for ``sheets`` alone.
+    """
     book = agent.folder / "wide.xlsx"
     save_wide(book)
     if "--memory-mb" in stop:
@@ -510,8 +514,10 @@ def test_a_retry_is_never_a_command_that_just_failed(
             break
         program, *argv = reply["error"]["retry"]
         assert program == "linexcel" and sorted(argv) not in failed
-    assert failed and reply["ok"] is solved
-    assert solved or "--rebuild" in reply["error"]["message"]
+    answered = op == "sheets" and partial
+    assert failed or answered
+    assert reply["ok"] is (solved or answered)
+    assert reply["ok"] or "--rebuild" in reply["error"]["message"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="POSIX replaces a file being read")
