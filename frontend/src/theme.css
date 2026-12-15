@@ -1054,7 +1054,7 @@ pre {
 }
 .formula-chip {
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-sm);
   background: var(--surface-2);
   color: var(--accent);
   font-family: var(--font-mono);

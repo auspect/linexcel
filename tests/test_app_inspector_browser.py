@@ -450,3 +450,53 @@ def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_cavea
         assert not errors
     finally:
         page.close()
+
+
+def test_formula_chips_use_design_radius_and_group_role(browser, tmp_path):
+    """Formula reference chips stay within DESIGN.md's 4-10 px radius scale
+    and sit inside an accessible group container."""
+    from linexcel.lazy_store import build_index
+
+    xlsx = tmp_path / "fy26_commercial_review.xlsx"
+    index = tmp_path / "index.sqlite"
+    xlsx.write_bytes(_build_sales_workbook())
+    build_index(xlsx, index)
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_indexed_workbook(page, xlsx, index, "FY26 Chip Geometry")
+
+    try:
+        page.goto("http://localhost/mounted/?lang=en")
+        open_workspace_menu(page)
+        page.locator("[data-project='p1']").click()
+        page.locator("#search").fill("Summary!C10")
+        page.locator("[data-node='Summary!C10']").click()
+
+        for tab_id, root_selector in [
+            (None, "#node-detail"),
+            ("#tab-graph", "#graph-preview"),
+        ]:
+            if tab_id:
+                page.locator(tab_id).click()
+            group = page.locator(f"{root_selector} .formula-chips").first
+            playwright.expect(group).to_be_visible()
+            chip = group.locator(".formula-chip").first
+            playwright.expect(chip).to_be_visible()
+            radii = chip.evaluate(
+                """el => {
+                  const s = getComputedStyle(el);
+                  return [
+                    parseFloat(s.borderTopLeftRadius),
+                    parseFloat(s.borderTopRightRadius),
+                    parseFloat(s.borderBottomRightRadius),
+                    parseFloat(s.borderBottomLeftRadius),
+                  ];
+                }"""
+            )
+            assert all(4.0 <= r <= 10.0 for r in radii), radii
+            assert group.get_attribute("role") == "group"
+        assert not errors
+    finally:
+        page.close()

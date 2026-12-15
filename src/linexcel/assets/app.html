@@ -1175,7 +1175,7 @@ function formulaChipsHTML(n,r){
   return '<button type="button" class="formula-chip" data-related="'+esc(targetId)+'" data-no-i18n title="'+esc(tip)+'"'+(disabled?' disabled':'')+'>'+esc(token)+'</button>';
  }).join('');
  const extra=refs.length>24?'<span class="formula-chip-more" data-no-i18n>+'+(refs.length-24)+'</span>':'';
- return '<div class="formula-chips" aria-label="'+esc(uiText('Références de la formule'))+'">'+chips+extra+'</div>';
+ return '<div class="formula-chips" role="group" aria-label="'+esc(uiText('Références de la formule'))+'">'+chips+extra+'</div>';
 }
 function inspectorState(n){
  const related=tasks.filter(t=>t.nodeId===n.id&&t.operation==='evaluate'),last=related.at(-1),running=related.find(active);
