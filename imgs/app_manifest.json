@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-12-15T15:59:02.735430+00:00",
+  "capturedAt": "2026-12-15T16:06:43.346318+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -15,7 +15,7 @@
     "scale": 2
   },
   "sources": {
-    "src/linexcel/assets/app.html": "d224ca9f67f352544d946cc65ff8cf62fd4a4f7871dd2e2cf17acb0663b49f8a",
+    "src/linexcel/assets/app.html": "81270152fc0e5b7dfbb32ea9fd76679964debc5f23020418abadbdac2e7fd8c9",
     "src/linexcel/assets/app-graph.js": "b4cf528cb3bf03980d19cd345d66e7d85628c14f67c31f939788cc2837228c6b",
     "src/linexcel/assets/app-graph.css": "c4340f06adb5f46d61a3d6cab667ef59f496cf5ad8d860c500a1a6e92fa047df",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
@@ -31,7 +31,7 @@
   "images": {
     "app_graph.png": {
       "caption": "Interactive dependency graph with deterministic calculation and saved-value comparison",
-      "sha256": "5ba3815a1c671d8ddf375672df3606f0bae17405b2348efe37fcd737d282882a",
+      "sha256": "f1993cd3e1a46194520035767523c2f509658427860bd3aa429686000f575dbb",
       "pixels": [
         2880,
         1800
@@ -39,7 +39,7 @@
     },
     "app_graph_documented.png": {
       "caption": "Wide graph reader with deterministic dependency values; AI documentation skipped",
-      "sha256": "e65a0440c38352ef0aac2a2064df6f7e58554fe70116b6d62ef6dca7b9fa1f0f",
+      "sha256": "a8176caaaca6b704d5bb120b9052dbb6ed5362e85b12d4d39d90961ba1f17b5b",
       "pixels": [
         2880,
         1800
@@ -47,7 +47,7 @@
     },
     "app_node_documented.png": {
       "caption": "Full cell detail with source formula, saved value and targeted calculation; AI documentation skipped",
-      "sha256": "305ea9f03fcdc17cd7d1841409924919731b6f3a3fd1284457d8f477fcdf5c88",
+      "sha256": "288cbbe756a0372966e45ed5a8744750e2b195d7bcbb76f9af21cb5a46af9f63",
       "pixels": [
         2880,
         1800
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "af86493efcec2c003484a3e547799c46e61f9641c7e6e4c017ad806fcbfa7d3d",
+      "sha256": "4698ddd58556f4c0fa8ef1a1395250194d0d3d109de896150e3accfed6fcc098",
       "pixels": [
         2880,
         1800
@@ -63,7 +63,7 @@
     },
     "app_import.png": {
       "caption": "Accessible main-workbook and reference-file selection",
-      "sha256": "c0c5a44e60ba4b7cf7df0d24c4282eabfc4154f9ec5158c7e72fcac613e4321f",
+      "sha256": "4648b1131a9155cbec88759dbd7d8029764503ec9b93c198846439ce3dd7340d",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "a8e4e40177434a37855df41b0c5d480e",
+    "taskId": "a87262d45ca842af99c63446875ffe6f",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0

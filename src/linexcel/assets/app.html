@@ -1898,7 +1898,7 @@ async function initializeApplication(){
   $('import-source-control').hidden=!uploadConfig.localImport;renderAIService();
   $('ai-seconds').value=aiConfig.defaultSeconds||600;$('ai-tokens').value=aiConfig.tokenBudget||16000;if(aiConfig.languages?.length)$('ai-language').innerHTML=aiConfig.languages.map(l=>'<option value="'+esc(l)+'">'+esc(LANGUAGE_NAMES[l]||l)+'</option>').join('');if(aiConfig.languages?.includes('fr'))$('ai-language').value='fr';
   resetLimits();renderStorage();renderSettingsState();renderRetention(true);
-  if(!sessionRequired){showSavedUpload();await refreshProjects();let saved;try{saved=localStorage.getItem('linexcel-project')}catch{}if(projects.some(p=>p.id===saved))await openProject(saved)}
+  if(!sessionRequired){showSavedUpload();await refreshProjects();const requested=new URLSearchParams(location.search).get('project');let saved;try{saved=localStorage.getItem('linexcel-project')}catch{}const initial=requested&&projects.some(p=>p.id===requested)?requested:projects.some(p=>p.id===saved)?saved:null;if(initial)await openProject(initial)}
   setConnection(sessionRequired?'Accès local requis':'Serveur connecté',sessionRequired?'warn':'ok');
  }catch(error){message(error.message);setConnection('Serveur indisponible','down');if(error.status===401){sessionRequired=true;$('session-required').hidden=false}}
 }
@@ -1913,7 +1913,7 @@ window.linexcelOpenWorkspace=async({projectId,nodeId,sheet}={})=>{
   else switchTab('graph');
  }catch(e){message(uiText(e.message))}
 };
-initializeApplication().then(async()=>{const params=new URLSearchParams(location.search);if(params.get('project'))await openProject(params.get('project'));if(current&&params.get('node')){await selectNode(params.get('node'));switchTab(params.get('tab')==='graph'?'graph':'nodes')}});window.addEventListener('hashchange',()=>{if(new URLSearchParams(location.hash.slice(1)).has('session'))initializeApplication()});setInterval(poll,2000);
+initializeApplication().then(async()=>{const params=new URLSearchParams(location.search);if(params.get('project')&&current?.id!==params.get('project'))await openProject(params.get('project'));if(current&&params.get('node')){await selectNode(params.get('node'));switchTab(params.get('tab')==='graph'?'graph':'nodes')}});window.addEventListener('hashchange',()=>{if(new URLSearchParams(location.hash.slice(1)).has('session'))initializeApplication()});setInterval(poll,2000);
 })();
 </script><script>
 (() => {
