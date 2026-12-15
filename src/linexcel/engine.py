@@ -817,10 +817,11 @@ def _cycle_unavailable(
         if not affected and not capped and not telemetry.live_cycles_witnessed:
             return set()
         # Static dependents cannot prove a dynamic address independent of a cycle.
-        for label, cell in labels.items():
+        # The walk numbers its roots first, in order: root i is cell i.
+        for root, cell in enumerate(labels.values()):
             formula = re.sub(r'"(?:[^"]|"")*"', '""', cells[cell])
             if re.search(r"\b(?:INDIRECT|OFFSET)\s*\(", formula, re.IGNORECASE):
-                affected.add(reached.number[label])
+                affected.add(root)
         pending = deque(affected)
         while pending:
             for target in reached.dependents_of(pending.popleft()):
@@ -1052,7 +1053,8 @@ def _uncached_dependents(
 
 @dataclass(frozen=True)
 class _Dependents:
-    """Cells numbered in the order the walk reached them, roots first.
+    """Cells numbered in the order the walk reached them: distinct roots first,
+    in their order, so root ``i`` is cell ``i``.
 
     The direct dependents of cell ``i`` are ``links[starts[i]:starts[i + 1]]``,
     by number: integer arrays, because the links of 100,000 cells held as sets
@@ -1060,7 +1062,6 @@ class _Dependents:
     """
 
     cells: list[str]
-    number: dict[str, int]
     starts: array
     links: array
 
@@ -1092,8 +1093,11 @@ def _walk_dependents(engine, roots: list[str]) -> _Dependents:
             cells.append(address)
         return number[address]
 
+    # Dependents come back in the engine's spelling of a sheet name, which is
+    # not quote_sheet's ('Data.1' quoted, 'Données' not, in formualizer
+    # 0.17.1): ask the engine to spell each root too, so a cell has one name.
     for root in roots:
-        reach(root)
+        reach(engine.dependents(root, max_results=0, max_work=0).cell)
     # The list grows while it is read: it is the breadth-first queue.
     for address in cells:
         report = engine.dependents(
@@ -1105,7 +1109,7 @@ def _walk_dependents(engine, roots: list[str]) -> _Dependents:
         if len(links) > TRACE_MAX_LINKS or len(cells) > TRACE_MAX_NODES:
             raise ValueError("dependent walk budget exhausted")
         starts.append(len(links))
-    return _Dependents(cells, number, starts, links)
+    return _Dependents(cells, starts, links)
 
 
 def _dependent_cells(engine, roots):

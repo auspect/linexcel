@@ -162,3 +162,30 @@ def test_a_cycle_reaches_its_readers_through_ranges_columns_and_sheets():
     readers |= {("Next sheet", "A1"), ("Tab", "A1")}
     assert {cell for cell, source in sources.items() if source != "engine"} == readers
     assert sources[("Loop", "K1")] == "engine"
+
+
+@pytest.mark.parametrize("title", ["Données", "Data.1", "TRUE"])
+def test_a_cycle_stays_located_on_a_sheet_the_engine_spells_its_own_way(title):
+    """Only the cycle and its readers lose their reading, whatever the sheet name."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = title
+    sheet["A1"] = 3
+    sheet["E1"] = "=F1+1"
+    sheet["F1"] = "=E1+1"
+    sheet["G1"] = '=INDIRECT("A1")*2'
+    sheet["K1"] = "=A1*2"
+    stream = io.BytesIO()
+    workbook.save(stream)
+    graph = analyze_workbook(stream.getvalue())["graph"]
+    sources = {
+        node["addr"]: node.get("valueSource")
+        for node in graph["nodes"]
+        if node.get("formula")
+    }
+    assert sources["K1"] == "engine"
+    assert {cell for cell, source in sources.items() if source != "engine"} == {
+        "E1",
+        "F1",
+        "G1",
+    }

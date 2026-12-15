@@ -203,3 +203,33 @@ def test_dependents_report_a_reader_through_a_defined_name():
     engine = dependents_book()
     engine.get_eval_plan([])
     assert "Loop!I1" in direct_dependents(engine, "Loop!F1")
+
+
+def test_the_dependent_walk_counts_each_cell_once_whatever_its_sheet_name():
+    """Roots are written by quote_sheet, dependents by the engine: one cell each.
+
+    formualizer 0.17.1 leaves 'Données' and 'Résumé' unquoted and quotes
+    'Data.1' and 'TRUE', the reverse of quote_sheet.
+    """
+    from linexcel.engine import _walk_dependents
+    from linexcel.refs import parse_ref, quote_sheet
+
+    names = ["Données", "Résumé", "Data.1", "TRUE", "Plain"]
+    book = Workbook()
+    book.active.title = names[0]
+    for name in names[1:]:
+        book.create_sheet(name)
+    for name, following in zip(names, names[1:] + names[:1], strict=True):
+        book[name]["A1"] = 1
+        book[name]["B1"] = "=A1+1"
+        book[name]["C1"] = f"={quote_sheet(following)}!B1+1"
+    stream = io.BytesIO()
+    book.save(stream)
+    engine = fz.Workbook.from_bytes(stream.getvalue())
+    roots = [f"{quote_sheet(name)}!{cell}" for name in names for cell in ("B1", "C1")]
+    reached = _walk_dependents(engine, roots)
+    cells = [parse_ref(address) for address in reached.cells]
+    positions = [(cell.sheet, cell.r1, cell.c1) for cell in cells]
+    assert sorted(positions) == sorted(
+        (name, 1, column) for name in names for column in (2, 3)
+    )
