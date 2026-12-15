@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -459,6 +460,60 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
         assert hud_metrics["hud"]["bottom"] <= hud_metrics["canvas"]["top"] + 1
         for ctrl in hud_metrics["controls"]:
             assert ctrl["box"]["height"] >= 44, ctrl
+        assert not errors
+    finally:
+        page.close()
+
+
+def _build_sales_fixture(tmp_path: Path):
+    from linexcel.graph_store import build_graph
+    from linexcel.lazy_store import build_index
+
+    spec = importlib.util.spec_from_file_location(
+        "linexcel_validation_workbooks",
+        Path(__file__).resolve().parents[1] / "validation_workbooks.py",
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    xlsx = tmp_path / "fy26_commercial_review.xlsx"
+    index = tmp_path / "index.sqlite"
+    hierarchy = tmp_path / "hierarchy.sqlite"
+    xlsx.write_bytes(module.build_sales_workbook())
+    build_index(xlsx, index)
+    build_graph(index, hierarchy)
+    return xlsx, index, hierarchy
+
+
+def test_search_isolated_cell_from_overview_clears_loading_overlay(browser, tmp_path):
+    """Searching a cell with 0 relationships from overview must remove the overlay."""
+    xlsx, index, hierarchy = _build_sales_fixture(tmp_path)
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "FY26 Commercial")
+
+    try:
+        page.goto("http://localhost/mounted/?lang=en")
+        open_workspace_menu(page)
+        page.locator("[data-project='p1']").click()
+        page.locator("#tab-graph").click()
+
+        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible()
+        page.locator("#graph-search").fill("Summary!G15")
+        page.locator('#graph-results [data-related="Summary!G15"]').click()
+
+        playwright.expect(page.locator("#graph-neighborhood")).to_be_hidden()
+        playwright.expect(page.locator("#graph-notice")).to_contain_text(
+            "0 source(s), 0 dependent(s)"
+        )
+        playwright.expect(
+            page.locator("#graph-canvas .graph-pending-overlay")
+        ).to_have_count(0)
+        card = page.locator("#graph-canvas .react-flow__node").first
+        playwright.expect(card).to_be_visible()
+        playwright.expect(card).to_contain_text("475000")
         assert not errors
     finally:
         page.close()

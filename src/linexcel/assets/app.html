@@ -1471,7 +1471,7 @@ const edges=[],seen=new Set();
  if(!flow)return;
  $('graph-neutral-key').hidden=!ids.some(id=>id!==center.id&&!sourceSet.has(id)&&!useSet.has(id));
 
- const signature=JSON.stringify([scope,cards,bounded.edges,uiLanguage,$('graph-canvas').clientWidth<550]);if(graphSignature===signature)return;const fit=!graphRestore;graphCanvasKey=scope;graphSignature=signature;graphResetLayout=false;
+ const signature=JSON.stringify([scope,cards,bounded.edges,uiLanguage,$('graph-canvas').clientWidth<550]);if(graphSignature===signature){graphPendingOverlay(center);return}const fit=!graphRestore;graphCanvasKey=scope;graphSignature=signature;graphResetLayout=false;
  flow.render(cards,bounded.edges,{language:uiLanguage,selected:center.id,fit});graphPendingOverlay(center);restoreNavigation();
 }
 
