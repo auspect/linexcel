@@ -48,6 +48,7 @@ from linexcel.file_lineage import (
     linked_workbooks,
     readers_of_workbook,
 )
+from linexcel.lazy_store import NOT_ANALYZED
 from linexcel.refs import Rect, parse_ref, quote_sheet, split_sheet_prefix
 from linexcel.web_limits import (
     MAX_TASK_SECONDS,
@@ -280,6 +281,10 @@ def _trace(request: Request) -> Reply:
         walk.walk(start)
         if "time_budget" in walk.caps:
             raise files.out_of_time("trace", index.snapshot)
+        if index.stopped and walk.direction == "upstream":
+            root = walk.nodes[start.to_a1()]
+            if NOT_ANALYZED in root.get("diagnostics", []):
+                raise files.incomplete(index)
         query = (start.to_a1(), request.direction, request.depth, request.nodes)
         cursors = Cursors(request, (*query, request.fields), index.revision)
         draft = _draft(cursors, index, request.direction, _read_sheets(walk, index))

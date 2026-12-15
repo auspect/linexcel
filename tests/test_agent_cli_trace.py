@@ -18,6 +18,8 @@ from openpyxl.worksheet.table import Table
 from test_agent_cli import DEFAULT_BYTES, DEFAULT_ITEMS, Agent, ids
 from test_external import _link
 
+from linexcel.lazy_store import NOT_ANALYZED, WorkbookIndex
+
 WIDE = 300
 
 
@@ -330,6 +332,32 @@ def test_a_large_fan_stops_at_its_limit_and_says_which(reader):
     expected |= {f"Fan!B1:B{WIDE}", "Fan!E1:E900"}
     assert len(ids(*pages)) == len(expected) and set(ids(*pages)) == expected
     assert pages[0]["coverage"]["complete"] is True
+
+
+def test_a_formula_a_stopped_build_did_not_analyze_is_not_called_sourceless(agent):
+    agent.run("index", "book.xlsx")
+    (path,) = (agent.folder / "data").rglob("index-*.sqlite")
+    # What a build out of time leaves: the sheet read, B2 not analyzed.
+    with WorkbookIndex(path, writable=True) as store:
+        node = store["Data!B2"]
+        node.update(dependencies=[], diagnostics=[NOT_ANALYZED])
+        store.put(node)
+        store.db.execute("DELETE FROM edges WHERE target='Data!B2'")
+        store.db.execute(
+            "UPDATE metadata SET value=json_set(value,'$.sheetDetails[0].status',"
+            "'partial') WHERE key='meta'"
+        )
+        store.db.execute(
+            "UPDATE metadata SET value=json_set(value,'$.stopped','--seconds',"
+            "'$.stoppedAt',50) WHERE key='fileBuild'"
+        )
+        store.db.commit()
+    error = agent.error("trace", "book.xlsx", "Data!B2", code=3)
+    assert (error["code"], error["limit"]) == ("limit", "--seconds")
+    # What was analyzed is still answered, and said to be incomplete.
+    reply = agent.run("trace", "book.xlsx", "Data!B1")
+    assert "Data!A3" in ids(reply) and reply["coverage"]["complete"] is False
+    assert "Data!B1" in ids(agent.retry(error))
 
 
 def test_a_large_range_is_one_item_and_its_formulas_are_followed(reader):
