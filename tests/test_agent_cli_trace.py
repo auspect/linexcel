@@ -7,6 +7,7 @@ built here; none comes from linexcel.
 import io
 import json
 import re
+import tracemalloc
 import zipfile
 
 import pytest
@@ -341,6 +342,36 @@ def test_a_large_range_is_one_item_and_its_formulas_are_followed(reader):
     }
     assert items(reply)["Fan!E1:E900"]["cells"] == 900
     assert reply["coverage"]["complete"] is True
+
+
+def test_a_walk_costs_what_its_limit_allows_not_what_the_workbook_holds(
+    tmp_path, monkeypatch, capsysbinary
+):
+    """Counted in bytes allocated, so a busy machine changes nothing."""
+    from linexcel.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    peaks = []
+    for rows in (1_000, 10_000):
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet("Fan")
+        sheet.append([1])
+        for row in range(2, rows + 1):
+            # Each reads the first cell, by itself and inside a longer range.
+            sheet.append([row, f"=$A$1*{row}", f"=SUM($A$1:A{row})"])
+        book.save(f"fan{rows}.xlsx")
+        argv = ["trace", f"fan{rows}.xlsx", "Fan!A:A", "--direction", "dependents"]
+        argv += ["--data-dir", "data"]
+        assert main(argv) == 0  # Builds the index, which is not what is measured.
+        tracemalloc.start()
+        try:
+            assert main(argv) == 0
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+    reply = json.loads(capsysbinary.readouterr().out.splitlines()[-1])
+    assert "--nodes 200" in reply["coverage"]["reasons"][0]
+    assert peaks[1] < 1.5 * peaks[0]
 
 
 # ---- pages ---------------------------------------------------------------------
