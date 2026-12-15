@@ -482,6 +482,7 @@ const UI_EN={
   "Recalcul en cours…": "Recalculating…",
   "Décomposition du moteur indisponible pour ce résultat. Les sources importées restent consultables ci-dessus.": "Engine breakdown is unavailable for this result. Imported sources remain available above.",
   "La décomposition sera disponible après un recalcul réussi.": "The breakdown will be available after a successful recalculation.",
+  "Ce nœud n’est pas recalculé individuellement ; ouvrez une cellule qui l’utilise pour voir son recalcul.": "This node is not recalculated on its own; open a formula cell that uses it to see its recalculation.",
   "Cette cellule est une donnée source : aucune opération à décomposer.": "This cell contains source data: no operation to break down.",
   "Repères dans la feuille": "Sheet context",
   "Textes voisins du fichier, sans interprétation automatique.": "Nearby text from the file, without automatic interpretation.",
@@ -1182,7 +1183,7 @@ function inspectorState(n){
  const pending=calculationStarting(n.id),submissionFailed=calculationSubmissionFailed(n.id);
  const r=pending||submissionFailed?null:last?.result,cache=Object.hasOwn(n,'cachedValue')?n.cachedValue:n.value;
  const snapshot=pending||submissionFailed||r?.status==='completed'?null:dependencySnapshot(n.id);
- const status=pending?'Envoi du recalcul…':submissionFailed?'Recalcul non abouti':r?.status==='unsupported'?'Non pris en charge':last?stateLabel(last.status):n.formula?'À la sélection':'Sans recalcul';
+ const status=pending?'Envoi du recalcul…':submissionFailed?'Recalcul non abouti':r?.status==='unsupported'?'Non pris en charge':last?stateLabel(last.status):canCalculate(n)?'À la sélection':'Sans recalcul';
  const verdict=r?.volatile?'Formule volatile · non comparée':r?.comparison?({equal:'Identique au cache',different:'Différent du cache',unknown:'Comparaison inconnue'})[r.comparison]||r.comparison:'';
  const verdictState=r?.volatile?'unknown':({equal:'match',different:'mismatch'})[r?.comparison]||'unknown';
  return {last,running,pending,submissionFailed,r,cache,snapshot,status,verdict,verdictState};
@@ -1254,7 +1255,7 @@ function orderCalculationSteps(n,rawSteps){
  return steps.map(item=>item.step);
 }
 function calculationStepsHTML(n,r,running){
- if(!r){const structural=structuralStepsHTML(n);return structural+(running?'<div class="calculation-skeleton" role="status"><p>'+uiText('Recalcul en cours…')+'</p><span></span><span></span></div>':'<p class="help">'+uiText(n.formula?'La décomposition sera disponible après un recalcul réussi.':'Cette cellule est une donnée source : aucune opération à décomposer.')+'</p>')}
+ if(!r){const structural=structuralStepsHTML(n);return structural+(running?'<div class="calculation-skeleton" role="status"><p>'+uiText('Recalcul en cours…')+'</p><span></span><span></span></div>':'<p class="help">'+uiText(canCalculate(n)?'La décomposition sera disponible après un recalcul réussi.':n.formula?'Ce nœud n’est pas recalculé individuellement ; ouvrez une cellule qui l’utilise pour voir son recalcul.':'Cette cellule est une donnée source : aucune opération à décomposer.')+'</p>')}
  const steps=orderCalculationSteps(n,r.steps);
  const rows=steps.slice(0,100).map(step=>{const id=step.node_id||step.nodeId||'—',engine=step.evaluationStatus==='calculated'?show(step.calculatedValue):uiText(step.evaluationStatus==='input'?'Donnée source':'Non disponible'),hopAttr=Number.isInteger(step.hop)?' data-hop="'+step.hop+'"':'';return '<details class="step-card"'+hopAttr+'><summary><strong data-no-i18n>'+esc(id)+'</strong><code data-no-i18n>'+esc(step.formula||uiText('Donnée source'))+'</code><span class="step-cache" title="'+esc(uiText('Cache enregistré : ')+show(step.cachedValue))+'">'+esc(show(step.cachedValue))+'</span><span class="step-engine" title="'+esc(uiText('Résultat Linexcel'))+'">'+esc(engine)+'</span></summary><div class="step-proof">'+stepValueHTML(step,!!r.volatile)+'<p class="help">'+uiText('Cache enregistré : ')+esc(show(step.cachedValue))+' · '+esc(provenance(step.valueSource||'unknown'))+'</p><p class="help">'+(step.dependencies?.length?uiText('Dépend de : ')+esc(step.dependencies.join(' · ')):uiText('Aucune dépendance déclarée'))+'</p>'+(step.dependenciesOmitted?'<p>'+uiText('Autres dépendances non développées :')+' '+step.dependenciesOmitted+'</p>':'')+'</div></details>'}).join('');
  const omitted=Math.max(0,(r.stepTotal??r.stepsPagination?.total??steps.length)-Math.min(100,steps.length));

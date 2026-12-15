@@ -500,3 +500,53 @@ def test_formula_chips_use_design_radius_and_group_role(browser, tmp_path):
         assert not errors
     finally:
         page.close()
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_defined_name_shows_no_recalculation_in_unified_inspector(
+    browser, tmp_path, language
+):
+    """Defined names are never recalculated; both inspectors show No recalculation."""
+    from linexcel.lazy_store import build_index
+
+    xlsx = tmp_path / "fy26_commercial_review.xlsx"
+    index = tmp_path / "index.sqlite"
+    xlsx.write_bytes(_build_sales_workbook())
+    build_index(xlsx, index)
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_indexed_workbook(page, xlsx, index, "FY26 Defined Name")
+
+    expected = (
+        "Linexcel result · No recalculation"
+        if language == "en"
+        else "Résultat Linexcel · Sans recalcul"
+    )
+    forbidden = "On selection" if language == "en" else "À la sélection"
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_workspace_menu(page)
+        page.locator("[data-project='p1']").click()
+        page.locator("#search").fill("RebateRate")
+        page.locator("[data-node='name:*:RebateRate']").click()
+
+        for tab_id, root_selector, recalc_id in [
+            (None, "#node-detail", "#recalculate"),
+            ("#tab-graph", "#graph-preview", "#graph-recalculate"),
+        ]:
+            if tab_id:
+                page.locator(tab_id).click()
+            root = page.locator(root_selector)
+            values = root.locator(".inspector-values")
+            playwright.expect(values).to_contain_text(expected)
+            assert forbidden not in values.inner_text()
+            playwright.expect(page.locator(recalc_id)).to_be_hidden()
+            assert "after a successful recalculation" not in root.inner_text()
+            assert "après un recalcul réussi" not in root.inner_text()
+            if language == "en":
+                assert french_words(root.inner_text()) == []
+        assert not errors
+    finally:
+        page.close()
