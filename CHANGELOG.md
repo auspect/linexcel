@@ -14,10 +14,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Nodes and Graph cell inspectors share one unified implementation: both
+  display the cell's nearby human label alongside its coordinate, clickable
+  formula reference chips that jump straight to each direct precedent, full
+  wrapped cache/engine values and verdicts on 390 px screens (no hidden formula
+  or ellipsized figures), and deterministic dependency steps ordered by hop
+  distance from the target cell (breadth-first in `evaluate_node` as well as in
+  the browser, so direct hop-1 sources always precede deeper leaves even past
+  the 200-step presentation cap).
 - The investigation report of `linexcel serve` uses the colours, type sizes and
   corner radii of the application: framed tables, monospaced formulas and cell
   names, links to the selected cells as a row of buttons, and detailed evidence
   that scrolls inside its frame. Its content is unchanged.
+
+### Fixed
+
+- Searching or selecting a cell from the workbook graph overview exits overview
+  mode into that cell's lineage neighborhood with depth controls enabled instead
+  of remaining trapped in a two-card overview slice.
+- The Graph toolbar now precedes the canvas in DOM order above the stage rather
+  than floating over the viewport, and SVG edges are removed from the Tab order
+  (`edgesFocusable={false}`), so keyboard focus reaches search within three Tab
+  presses with zero SVG edge stops. On phones, toolbar actions collapse to 44 px
+  icon squares on a single row leaving at least 120 px for search, the MiniMap
+  is omitted on phones and small graphs (< 15 nodes), and breadcrumb separators
+  use `--muted` contrast (>= 4.5:1).
 
 ## [1.22.1] — 2026-12-11
 

@@ -420,7 +420,9 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
         assert crumb_metrics["panelBox"]["x"] >= 0
         assert crumb_metrics["panelBox"]["right"] <= 390.5
         assert crumb_metrics["panelBox"]["top"] >= crumb_metrics["hudBox"]["bottom"] - 1
-        assert crumb_metrics["panelBox"]["top"] <= crumb_metrics["hudBox"]["bottom"] + 24
+        assert (
+            crumb_metrics["panelBox"]["top"] <= crumb_metrics["hudBox"]["bottom"] + 24
+        )
 
         # Search Exec_Summary!B9 then Cashflow!F7 so #graph-back is enabled too.
         page.locator("#graph-search").fill("Exec_Summary!B9")
