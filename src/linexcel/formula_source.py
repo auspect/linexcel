@@ -193,8 +193,9 @@ def enrich_graph_sources(
     """Attach source evidence to retained cells/samples, never rewrite formula."""
     digest = hashlib.sha256(data).hexdigest()
     wanted: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    array_results = set()
     for node in nodes:
-        if node.get("kind") not in {"cell", "group", "input"}:
+        if node.get("kind") not in {"cell", "group", "input", "array_result"}:
             continue
         sheet = node.get("sheet")
         if not isinstance(sheet, str):
@@ -207,6 +208,8 @@ def enrich_graph_sources(
             ):
                 continue
             wanted.setdefault((sheet, cell), []).append(record)
+            if node["kind"] == "array_result":
+                array_results.add((sheet, cell))
             if record.get("formula"):
                 record["canonicalFormula"] = record["formula"]
             if record.get("steps") is not None:
@@ -288,6 +291,8 @@ def enrich_graph_sources(
                                 translated_formula=translated,
                             )
                         )
+                        if (sheet, address) in array_results:
+                            record["sourceValueProvenance"]["role"] = "formula_cache"
     except (zipfile.BadZipFile, KeyError, OSError, ET.ParseError) as exc:
         warnings.append(
             f"Stored formula evidence unavailable: {type(exc).__name__}: {exc}"

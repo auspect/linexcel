@@ -154,6 +154,10 @@ def _open_workbook(data: bytes, parallel: bool):
     _register_legacy_normal_functions(workbook, eval_config.date_system)
     compatible = CompatibleWorkbook(workbook, read_name_bindings(data))
     compatible.array_regions = array_regions
+    compatible.declared_arrays = {
+        sheet: [area for area in regions if area.ncells > 1]
+        for sheet, regions in all_array_regions.items()
+    }
     compatible.source_limitations = {}
     compatible.visibility_nonresults = set()
     compatible.visibility_cells = {}

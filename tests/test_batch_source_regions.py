@@ -115,6 +115,32 @@ def test_target_of_only_array_children_recalculates_the_anchor():
     assert node["valueSource"] == "engine"
 
 
+@pytest.mark.parametrize("dynamic", [False, True], ids=["cse", "spill"])
+@pytest.mark.parametrize("target", [None, "A2", "F1", "E1"])
+def test_array_owner_survives_tracing_children(dynamic, target):
+    book = array_book()
+    book.active["F1"] = "=A2+1"
+    result = analyze(
+        package(book, dynamic_anchors=("A1",) if dynamic else ()),
+        targets=[f"Sheet!{target}"] if target else None,
+        execution=ExecutionPolicy(isolated=False),
+    )
+    nodes = {node["addr"]: node for node in result.nodes}
+    edges = {(edge["source"], edge["target"]) for edge in result.edges}
+    child = nodes["A2:B3" if target == "E1" else "A2"]
+    assert (nodes["A1"]["id"], child["id"]) in edges
+    assert child["kind"] != "input"
+    assert all(
+        sample["sourceValueProvenance"]["role"] == "formula_cache"
+        for sample in child["values"]
+    )
+    if target != "E1":
+        assert child["value"] == 3 and child["cachedValue"] == 999
+        assert child["cachedAgreement"] == "differ"
+    if target in {"E1", "F1"}:
+        assert (child["id"], nodes[target]["id"]) in edges
+
+
 @pytest.mark.parametrize("targeted", [False, True])
 @pytest.mark.parametrize("target", ["D3", "E1"])
 @pytest.mark.parametrize("formula", ["=SEQUENCE(2,2)", "=SEQUENCE(1,1)"])

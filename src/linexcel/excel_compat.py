@@ -163,6 +163,7 @@ class CompatibleWorkbook:
     """Native evaluation with original formulas retained for lineage readers."""
 
     array_regions: dict[tuple[str, int, int], Rect]
+    declared_arrays: dict[str, list[Rect]]
     source_limitations: dict[tuple[str, int, int], str]
     visibility_nonresults: set[str]
     visibility_cells: dict[tuple[str, int, int], set[str]]

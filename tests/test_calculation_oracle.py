@@ -393,14 +393,9 @@ def test_serve_array_child(project):
     assert _node(graph, "S!E3")["sourceValueProvenance"]["role"] == "formula_cache"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="analyze labels an array result as an input with no owner edge",
-)
 def test_analyze_array_child(report):
     graph = report("book")
     child = next(node for node in graph["nodes"] if node["label"] == "S!E3")
     assert _sources(graph, child["id"]) == {"S!E2"}
-    assert child["kind"] != "input"
+    assert child["kind"] == "array_result"
     assert child["sourceValueProvenance"]["role"] == "formula_cache"

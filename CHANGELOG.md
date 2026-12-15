@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without adding a false dependency or returning `#VALUE!`. Both `serve` and
   `analyze` keep real workbook reads in initializers and outside the local
   scope. Excel's `_xlpm.` parameters no longer appear as sources in reports.
+- `linexcel analyze` links referenced array results to the formula that owns
+  them. Targeted reports retain the owner, and saved results of legacy arrays
+  and dynamic spills are identified as formula caches.
 
 ### Added
 
