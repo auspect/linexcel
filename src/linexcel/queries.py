@@ -20,7 +20,6 @@ from typing import Any
 from openpyxl.utils.cell import coordinate_to_tuple
 
 from linexcel.contract import (
-    DEFAULT_ITEMS,
     MAX_BYTES,
     MAX_ITEMS,
     Code,
@@ -72,16 +71,14 @@ def answer(request: Request) -> Reply:
         return _ANSWERS[request.op](request)
     except sqlite3.DatabaseError as exc:
         # Opening an index checks its first page only.
-        stored = request.workbook.startswith("@")
-        rebuild = replace(
-            request, op="index", refs=(), fields=None, cursor=None, rebuild=True
-        )
+        rebuild = request.rebuilding()
+        useless = request.workbook.startswith("@") or rebuild == request
         raise QueryError(
             request.op,
             Code.INTERNAL,
             f"The index is damaged: {exc}. Build it again.",
             "index",
-            retry=None if stored else replace(rebuild, limit=DEFAULT_ITEMS).argv(),
+            retry=None if useless else rebuild.argv(),
         ) from None
 
 
@@ -468,10 +465,8 @@ def _draft(
         reasons.append(f"{len(meta['diagnostics'])} remarks of the import: {first}")
     warnings = ()
     if index.stopped:
-        option = index.stopped
-        warnings = (
-            f"The import stopped at its limit: {option} was {index.stopped_at:g}.",
-        )
+        option, at = index.stopped.option, index.stopped.at
+        warnings = (f"The import stopped at its limit: {option} was {at:g}.",)
     return Draft(
         cursors, index.snapshot, Coverage(not reasons, scope, tuple(reasons)), warnings
     )

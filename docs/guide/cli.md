@@ -113,7 +113,8 @@ An error is a JSON line too, on stdout:
 {"v":1,"ok":false,"op":"cell","snapshot":"sha256:…","error":{"code":"limit","phase":"reply","message":"The next item needs a reply of 2391 bytes, over the limit of 2000.","limit":"--bytes","value":2000,"unit":"bytes","required":2391,"retry":["linexcel","cell","book.xlsx","Data!C1","--bytes","2391"]}}
 ```
 
-`retry` is a command to run next, or `null` when there is none to propose. A
+`retry` is a command to run next. It is never the one that just failed: when no
+command would get further, it is `null` and the message says what to change. A
 limit names the option that sets it, with the value in force.
 
 | Status | Meaning | Codes |

@@ -6,6 +6,10 @@ Nothing here reads a workbook, parses arguments or prints.
 
 ``Request`` is the question. It also renders itself as a command line, so an
 error can hand back a command that works instead of advice to interpret.
+
+The rule of every error: ``retry`` is offered only when it can get further, and
+is never the command that just failed. Otherwise it is ``None``, and the message
+says what must change first.
 """
 
 from __future__ import annotations
@@ -104,6 +108,19 @@ class Request:
         if self.rebuild:
             words.append("--rebuild")
         return tuple(words)
+
+    def rebuilding(self) -> Request:
+        """The command that builds the index of this workbook again."""
+        return replace(
+            self,
+            op="index",
+            refs=(),
+            fields=None,
+            limit=DEFAULT_ITEMS,
+            max_bytes=DEFAULT_BYTES,
+            cursor=None,
+            rebuild=True,
+        )
 
 
 @dataclass(frozen=True)

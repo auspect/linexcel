@@ -8,7 +8,6 @@ import datetime as dt
 import hashlib
 import io
 import json
-import math
 import os
 import re
 import signal
@@ -354,17 +353,26 @@ def test_an_index_whose_note_has_no_room_is_read(agent):
 
 @pytest.fixture
 def small_disk(agent, monkeypatch, capsysbinary):
-    """Asks in this process, on a disk whose free space the test sets."""
+    """Asks in this process, on a disk with room for so many MiB of data."""
     from linexcel import web_limits
     from linexcel.cli import main
 
     monkeypatch.chdir(agent.folder)
-    disk = SimpleNamespace(total=100 * 2**30, used=0, free=0)
-    monkeypatch.setattr(web_limits.shutil, "disk_usage", lambda _: disk)
+    capacity = 0
 
-    def ask(free_mb, *argv):
-        disk.free = free_mb * 2**20
-        main([*map(str, argv), *agent.data])
+    def usage(_):
+        files = (agent.folder / "data").rglob("*")
+        taken = sum(file.stat().st_size for file in files if file.is_file())
+        free = max(0, capacity * 2**20 - taken)
+        return SimpleNamespace(total=100 * 2**30, used=taken, free=free)
+
+    monkeypatch.setattr(web_limits.shutil, "disk_usage", usage)
+
+    def ask(mebibytes, *argv):
+        nonlocal capacity
+        capacity = mebibytes
+        data = [] if "--data-dir" in argv else agent.data
+        main([*map(str, argv), *data])
         return json.loads(capsysbinary.readouterr().out)
 
     return ask
@@ -374,15 +382,25 @@ def test_free_space_that_comes_and_goes_rebuilds_nothing(agent, small_disk):
     save_wide(agent.folder / "wide.xlsx")
     assert small_disk(12, "index", "wide.xlsx")["error"]["limit"] == "--storage-mb"
     argv = ("sheets", "wide.xlsx", "--limit", 5)
-    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
-    # What the index took came out of the free space; others move it a little.
-    free = 12 - math.ceil(index.stat().st_size / 2**20)
-    reply = small_disk(free, *argv)
-    assert small_disk(free + 1, *argv) == reply
+    reply = small_disk(12, *argv)
+    assert small_disk(13, *argv) == reply  # Another program freed 1 MiB.
     cursor = reply["page"]["cursor"]
-    assert small_disk(free, *argv, "--cursor", cursor)["items"][0]["id"] == "S6"
-    # Space that makes a difference completes the index.
-    assert small_disk(500, *argv)["coverage"]["complete"] is True
+    assert small_disk(12, *argv, "--cursor", cursor)["items"][0]["id"] == "S6"
+    # No command gets further here: the error says what to do first, then run.
+    for question in (("index", "wide.xlsx"), ("cell", "wide.xlsx", "S16!B1")):
+        for explicit in ((), ("--storage-mb", 12)):
+            error = small_disk(13, *question, *explicit)["error"]
+            assert error["limit"] == "--storage-mb" and error["retry"] is None
+            command = "linexcel index wide.xlsx --data-dir data --rebuild"
+            assert command in error["message"]
+    program, *rebuild = command.split()
+    assert small_disk(500, *rebuild)["items"][0]["formulas"] == 16
+
+
+def test_space_that_makes_a_difference_completes_an_index(agent, small_disk):
+    save_wide(agent.folder / "wide.xlsx")
+    small_disk(12, "index", "wide.xlsx")
+    assert small_disk(500, "sheets", "wide.xlsx")["coverage"]["complete"] is True
 
 
 def test_a_rebuild_that_storage_kills_leaves_the_partial_index(
@@ -394,7 +412,7 @@ def test_a_rebuild_that_storage_kills_leaves_the_partial_index(
     save_wide(agent.folder / "wide.xlsx")
     small_disk(12, "index", "wide.xlsx")
     argv = ("sheets", "wide.xlsx", "--limit", 5)
-    partial = small_disk(6, *argv)
+    partial = small_disk(12, *argv)
     calls = []
 
     def killed(_, root, **limits):
@@ -432,9 +450,8 @@ def test_a_stopped_build_says_how_long_the_whole_one_takes(
     assert error["retry"][-1] == "3600"
 
 
-def test_a_memory_limit_is_named_and_its_retry_works(agent):
-    # A part that unpacks to more than the limit; blanks weigh nothing zipped.
-    book = agent.folder / "book.xlsx"
+def make_heavy(book):
+    """Give a workbook a part of 150 MiB of blanks, which weigh nothing zipped."""
     with zipfile.ZipFile(book) as source:
         parts = {name: source.read(name) for name in source.namelist()}
     end = b"</workbook>"
@@ -449,9 +466,63 @@ def test_a_memory_limit_is_named_and_its_retry_works(agent):
     with zipfile.ZipFile(book, "w", zipfile.ZIP_DEFLATED) as target:
         for name, part in parts.items():
             target.writestr(name, part)
+
+
+def test_a_memory_limit_is_named_and_its_retry_works(agent):
+    make_heavy(agent.folder / "book.xlsx")
     error = agent.error("index", "book.xlsx", "--memory-mb", 128, code=3)
     assert (error["limit"], error["value"]) == ("--memory-mb", 128)
     assert agent.retry(error)["ok"]
+
+
+@pytest.mark.parametrize("op", ["index", "cell"])
+@pytest.mark.parametrize(
+    "stop, capacity, solved",
+    [
+        (("--storage-mb", 12), 500, True),  # A partial index was published.
+        (("--storage-mb", 12), 13, False),  # The disk holds hardly more.
+        (("--storage-mb", 1), 500, True),  # Refused before any build.
+        ((), 12, False),  # The disk itself is the limit.
+        (("--seconds", 4.9), 500, True),
+        (("--seconds", 0.01), 500, True),  # Killed, with nothing published.
+        (("--storage-mb", 12, "--seconds", 4.9), 500, True),
+        (("--memory-mb", 128), 500, True),
+    ],
+)
+def test_a_retry_is_never_a_command_that_just_failed(
+    agent, small_disk, op, stop, capacity, solved
+):
+    """Following every retry ends: in an answer, or in an error without one."""
+    book = agent.folder / "wide.xlsx"
+    save_wide(book)
+    if "--memory-mb" in stop:
+        make_heavy(book)
+    (agent.folder / "data").mkdir()
+    (agent.folder / "data" / "kept").write_bytes(b"0" * 2**20)
+    refs = ["S16!B1"] if op == "cell" else []
+    argv = [op, "wide.xlsx", *refs, *map(str, stop), *agent.data]
+    failed = []
+    while not (reply := small_disk(capacity, *argv))["ok"]:
+        assert reply["error"]["code"] == "limit"
+        # The order of the options makes no other command.
+        failed.append(sorted(argv))
+        if reply["error"]["retry"] is None:
+            break
+        program, *argv = reply["error"]["retry"]
+        assert program == "linexcel" and sorted(argv) not in failed
+    assert failed and reply["ok"] is solved
+    assert solved or "--rebuild" in reply["error"]["message"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="POSIX replaces a file being read")
+def test_a_command_stopped_by_a_reader_does_not_offer_itself(agent):
+    agent.run("index", "book.xlsx")
+    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
+    with index.open("rb"):
+        error = agent.error("index", "book.xlsx", "--rebuild", code=3)
+    assert error["code"] == "busy" and error["retry"] is None
+    assert "again" in error["message"]
+    assert agent.run("index", "book.xlsx", "--rebuild")["ok"]
 
 
 # ---- errors --------------------------------------------------------------------

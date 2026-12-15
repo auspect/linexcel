@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import secrets
+import shlex
 import sqlite3
 import threading
 import time
@@ -61,6 +62,12 @@ _INPUT_ERRORS = frozenset(
         "error",
     }
 )
+#: The option that sets the limit a worker was stopped for.
+_LIMIT_OPTIONS = {
+    "timeout": "--seconds",
+    "memory_limit": "--memory-mb",
+    "storage_limit": "--storage-mb",
+}
 _BUILD_NOTE = "fileBuild"
 #: Beside a partial index: the limits of a later build that held no more.
 _ATTEMPT = "attempt.json"
@@ -87,10 +94,39 @@ class Limits:
             machine.storage_used_bytes,
         )
 
-    def room(self, index: Index | None = None) -> int:
-        """MiB the data directory can still take, once ``index`` is replaced."""
-        used = max(0, self.storage_used - (index.bytes if index else 0))
-        return self.storage_mb - used // MiB
+    def room(self, replaced: int = 0) -> int:
+        """MiB the data directory can still take, but for an index to replace."""
+        return self.storage_mb - max(0, self.storage_used - replaced) // MiB
+
+
+@dataclass(frozen=True)
+class Stop:
+    """What ended a build early: the option of the limit, and its value."""
+
+    option: str
+    at: float
+    #: ``Limits.room`` of that build, and the bytes of the index it replaced.
+    room: int = 0
+    replaced: int = 0
+
+
+def gets_further(request: Request, stop: Stop) -> bool:
+    """Whether a build for ``request`` may hold more than the one stopped.
+
+    The one rule for both questions: is another build worth its time, and is
+    this command worth offering after an error.
+    """
+    limits = Limits.of(request)
+    if stop.option == "--seconds":
+        return limits.seconds > stop.at
+    if stop.option == "--memory-mb":
+        return limits.memory_mb > stop.at
+    # Compare the room, not the quota, which can stay the same while what else
+    # it covers goes. The default quota follows the free space of the disk,
+    # which other programs move all the time: there, an index is only worth
+    # building again for a real gain.
+    noise = 0 if request.storage_mb or not stop.replaced else stop.room // 10
+    return limits.room(stop.replaced) > stop.room + max(0, noise)
 
 
 @dataclass(frozen=True)
@@ -128,11 +164,8 @@ class Index:
     snapshot: str
     store: WorkbookIndex
     reused: bool
-    #: The option whose limit ended the import early, and its value.
-    stopped: str | None
-    stopped_at: float | None
-    #: ``Limits.room`` of the last build tried for this snapshot.
-    room: int
+    #: What ended the last build tried for this snapshot, if it is partial.
+    stopped: Stop | None
 
     def __enter__(self) -> Index:
         return self
@@ -183,9 +216,10 @@ def _stopped(meta: dict[str, Any]) -> str | None:
     return "--seconds" if unfinished or "time_budget" in reasons else None
 
 
-def _note(stopped: str | None, limits: Limits, room: int) -> dict[str, Any]:
-    at = limits.seconds if stopped == "--seconds" else limits.storage_mb
-    return {"stopped": stopped, "stoppedAt": at if stopped else None, "room": room}
+def _note(stop: Stop | None) -> dict[str, Any]:
+    if stop is None:
+        return {"stopped": None}
+    return {"stopped": stop.option, "stoppedAt": stop.at, "room": stop.room}
 
 
 def _cells(meta: dict[str, Any]) -> int:
@@ -294,43 +328,30 @@ class FileIndexes:
         if note.get("snapshot") != snapshot:
             store.close()
             return None
+        index = Index(snapshot, store, True, None)
         if note["stopped"]:
             with suppress(OSError, ValueError):
                 note.update(json.loads((path.parent / _ATTEMPT).read_text("utf-8")))
-        return Index(
-            snapshot,
-            store,
-            True,
-            note["stopped"],
-            note["stoppedAt"],
-            note.get("room", 0),
-        )
+            index.stopped = Stop(
+                note["stopped"], note["stoppedAt"], note.get("room", 0), index.bytes
+            )
+        return index
 
     def _sufficient(self, snapshot: str) -> Index | None:
         """The index, unless this request allows more than what stopped it."""
         index = self._open(snapshot)
-        if index is None or index.stopped is None:
-            return index
-        limits = Limits.of(self.request)
-        if index.stopped == "--seconds":
-            more = limits.seconds > (index.stopped_at or 0)
-        else:
-            # A quota can stay the same while what else it covers goes. The
-            # default one follows the free space of the disk, which other
-            # programs move all the time: only a real gain is worth a build.
-            least = 0 if self.request.storage_mb else index.room // 10
-            more = limits.room(index) > index.room + least
-        if not more:
-            return index
-        index.store.close()
-        return None
+        if index and index.stopped and gets_further(self.request, index.stopped):
+            index.store.close()
+            return None
+        return index
 
     # Building --------------------------------------------------------------
 
     def _build(self, source: Source) -> Index:
         limits = Limits.of(self.request)
         if limits.storage_used + source.size > limits.storage_mb * MiB:
-            raise self.limit("--storage-mb", limits, "storage")
+            stop = Stop("--storage-mb", limits.storage_mb, limits.room())
+            raise self.limit(stop, "storage")
         builds = self.root / "builds"
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         builds.mkdir(exist_ok=True)
@@ -342,13 +363,21 @@ class FileIndexes:
                 if index := self._sufficient(source.snapshot):
                     return index
                 limits = Limits.of(self.request)
-            # Measured at once, as ``_sufficient`` will compare it.
+            # Measured at once, as ``gets_further`` will compare it.
+            replaced = 0
             if existing := self._open(source.snapshot):
-                existing.store.close()
-            room = limits.room(existing)
+                with existing:
+                    replaced = existing.bytes
+            stops = {
+                "--seconds": Stop("--seconds", limits.seconds),
+                "--memory-mb": Stop("--memory-mb", limits.memory_mb),
+                "--storage-mb": Stop(
+                    "--storage-mb", limits.storage_mb, limits.room(replaced), replaced
+                ),
+            }
             staging = builds / f"{key}.{secrets.token_hex(4)}"
             try:
-                return self._import(source, staging, limits, room)
+                return self._import(source, staging, limits, stops)
             finally:
                 delete_released([staging], 10)
 
@@ -363,12 +392,13 @@ class FileIndexes:
             while not try_lock(stream):
                 waited = True
                 if time.monotonic() >= deadline:
-                    raise self.limit("--seconds", limits, "waiting for another build")
+                    stop = Stop("--seconds", limits.seconds)
+                    raise self.limit(stop, "waiting for another build")
                 time.sleep(0.05)
             yield waited
 
     def _import(
-        self, source: Source, staging: Path, limits: Limits, room: int
+        self, source: Source, staging: Path, limits: Limits, stops: dict[str, Stop]
     ) -> Index:
         """Import a copy of the source in the isolated worker, then publish it.
 
@@ -405,16 +435,16 @@ class FileIndexes:
                 error = json.loads(result.read_text("utf-8")).get("error")
                 failure = run.classified(error) if error else None
         if failure is not None:
-            if failure["kind"] == "storage_limit":
-                note = _note("--storage-mb", limits, room)
-                if index := self._no_better(source.snapshot, note):
+            stop = stops.get(_LIMIT_OPTIONS.get(failure["kind"], ""))
+            if stop is None:
+                raise self._failed(failure)
+            if stop.option == "--storage-mb":
+                if index := self._no_better(source.snapshot, stop):
                     return index
-            raise self._failed(failure, limits)
-        return self._publish(source.snapshot, task / INDEX_FILENAME, limits, room)
+            raise self.limit(stop, "import")
+        return self._publish(source.snapshot, task / INDEX_FILENAME, stops)
 
-    def _no_better(
-        self, snapshot: str, note: dict[str, Any], cells: int = 0
-    ) -> Index | None:
+    def _no_better(self, snapshot: str, stop: Stop, cells: int = 0) -> Index | None:
         """The partial index there is, when a new build holds no more cells.
 
         It stays as it is, and its cursors with it. The limits that got no
@@ -426,26 +456,21 @@ class FileIndexes:
         if index.stopped is None or _cells(index.store.meta) < cells:
             index.store.close()
             return None
-        _write_json(index.store.path.parent / _ATTEMPT, note)
-        return replace(
-            index,
-            stopped=note["stopped"],
-            stopped_at=note["stoppedAt"],
-            room=note["room"],
-        )
+        _write_json(index.store.path.parent / _ATTEMPT, _note(stop))
+        return replace(index, stopped=stop)
 
-    def _publish(self, snapshot: str, built: Path, limits: Limits, room: int) -> Index:
+    def _publish(self, snapshot: str, built: Path, stops: dict[str, Stop]) -> Index:
         with WorkbookIndex(built, writable=True) as store:
-            stopped, cells = _stopped(store.meta), _cells(store.meta)
-            note = _note(stopped, limits, room)
-            store.set_note(_BUILD_NOTE, json.dumps({"snapshot": snapshot, **note}))
-        if stopped and (existing := self._open(snapshot)):
+            stop, cells = stops.get(_stopped(store.meta) or ""), _cells(store.meta)
+            note = {"snapshot": snapshot, **_note(stop)}
+            store.set_note(_BUILD_NOTE, json.dumps(note))
+        if stop and (existing := self._open(snapshot)):
             with existing:
                 if existing.stopped is None:
-                    raise self.limit(stopped, limits, "import", snapshot)
+                    raise self.limit(stop, "import", snapshot)
             # As many cells, with more of their sources known, is better.
-            least = cells if stopped == "--storage-mb" else cells + 1
-            if index := self._no_better(snapshot, note, least):
+            least = cells if stop.option == "--storage-mb" else cells + 1
+            if index := self._no_better(snapshot, stop, least):
                 return index
         # Named first, so that no other command takes it for an orphan.
         self._remember(snapshot, prune=False)
@@ -458,9 +483,8 @@ class FileIndexes:
             raise self._error(
                 Code.BUSY,
                 "Another command is reading the index of this workbook, which "
-                "stays as it was.",
+                "stays as it was. Run this one again once the other has ended.",
                 "publish",
-                retry=self.request.argv(),
                 snapshot=snapshot,
             ) from None
         self._prune()
@@ -468,9 +492,9 @@ class FileIndexes:
         if index is None:
             raise self._error(
                 Code.BUSY,
-                "The index was replaced by another command as soon as it was built.",
+                "Another command replaced the index as soon as it was built. Run "
+                "this one again.",
                 "publish",
-                retry=self.request.argv(),
             )
         return replace(index, reused=False)
 
@@ -553,14 +577,7 @@ class FileIndexes:
             Code.UNREADABLE, f"{path} cannot be read: {reason}.", "source"
         )
 
-    def _failed(self, failure: dict[str, Any], limits: Limits) -> QueryError:
-        option = {
-            "timeout": "--seconds",
-            "memory_limit": "--memory-mb",
-            "storage_limit": "--storage-mb",
-        }.get(failure["kind"])
-        if option:
-            return self.limit(option, limits, "import")
+    def _failed(self, failure: dict[str, Any]) -> QueryError:
         message = f"The import failed: {failure['kind']}: {failure['message']}"
         # zipfile raises a bare RuntimeError on an encrypted part; any other one
         # is not about the file.
@@ -573,14 +590,9 @@ class FileIndexes:
 
     def incomplete(self, index: Index) -> QueryError:
         """Why this index misses what the request needs, and how to get it."""
-        assert index.stopped is not None and index.stopped_at is not None
-        limits = Limits.of(self.request)
-        if index.stopped == "--seconds":
-            limits = replace(limits, seconds=index.stopped_at)
-        else:
-            limits = replace(limits, storage_mb=int(index.stopped_at))
-        error = self.limit(index.stopped, limits, "import", index.snapshot)
-        if error.retry and index.stopped == "--seconds":
+        assert index.stopped is not None
+        error = self.limit(index.stopped, "import", index.snapshot)
+        if error.retry and index.stopped.option == "--seconds":
             estimate = index.store.meta.get("importEstimate")
             if estimate is None:
                 time_needed = f"it can take up to {MAX_TASK_SECONDS} s"
@@ -597,46 +609,43 @@ class FileIndexes:
             )
         return error
 
-    def limit(
-        self, option: str, limits: Limits, phase: str, snapshot: str | None = None
-    ) -> QueryError:
+    def limit(self, stop: Stop, phase: str, snapshot: str | None = None) -> QueryError:
         """What a limit stopped, and the same command with more when there is more."""
-        request = self.request
-        defaults = replace(request, seconds=None, memory_mb=None, storage_mb=None)
-        more = Limits.of(defaults)
-        if option == "--seconds":
-            value, unit, message = limits.seconds, "s", "The time allowed ran out"
-            ask = (
-                replace(request, seconds=MAX_TASK_SECONDS)
-                if value < MAX_TASK_SECONDS
-                else None
-            )
-            most = "This is the longest allowed."
-        elif option == "--memory-mb":
-            value, unit = limits.memory_mb, "MiB"
+        request, unit = self.request, "MiB"
+        if stop.option == "--seconds":
+            unit, message = "s", "The time allowed ran out"
+            larger = [replace(request, seconds=MAX_TASK_SECONDS)]
+            otherwise = "This is the longest allowed."
+        elif stop.option == "--memory-mb":
             message = "The import needed more memory than allowed"
             ceiling = launcher_memory_mb(physical_memory_mb())
-            ask = (
-                replace(request, memory_mb=None)
-                if value < more.memory_mb
-                else replace(request, memory_mb=ceiling)
-                if value < ceiling
-                else None
-            )
-            most = "This is half of this machine's memory."
+            larger = [
+                replace(request, memory_mb=None),
+                replace(request, memory_mb=ceiling),
+            ]
+            otherwise = "This is half of this machine's memory."
         else:
-            value, unit = limits.storage_mb, "MiB"
             message = "The data directory would hold more than allowed"
-            ask = replace(request, storage_mb=None) if value < more.storage_mb else None
-            most = "Free some space on its disk, then run linexcel index --rebuild."
+            larger = [replace(request, storage_mb=None)]
+            rebuild = replace(request.rebuilding(), storage_mb=None)
+            otherwise = (
+                "Free some space on its disk first, then run: "
+                f"{shlex.join(rebuild.argv())}"
+            )
         if request.workbook.startswith("@"):
-            ask, most = None, "Give the path of the workbook to index it again."
+            larger = []
+            otherwise = "Give the path of the workbook to index it again."
+        ask = next(
+            (r for r in larger if r != request and gets_further(r, stop)),
+            None,
+        )
         return self._error(
             Code.LIMIT,
-            f"{message}: {option} is {value:g} {unit}." + ("" if ask else f" {most}"),
+            f"{message}: {stop.option} is {stop.at:g} {unit}."
+            + ("" if ask else f" {otherwise}"),
             phase,
-            limit=option,
-            value=value,
+            limit=stop.option,
+            value=stop.at,
             unit=unit,
             retry=ask and ask.argv(),
             snapshot=snapshot,
