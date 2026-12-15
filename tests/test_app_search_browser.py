@@ -771,8 +771,11 @@ def test_stale_cursor_409_on_next_reloads_page_one_cleanly(browser, live_search_
         page.close()
 
 
-def test_capped_search_shows_partial_count_in_nodes_and_graph(browser, live_search_app):
-    """When the server sets pagination.partial=True, Nodes and Graph show it."""
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_capped_search_shows_partial_count_in_nodes_and_graph(
+    browser, live_search_app, language
+):
+    """When pagination.partial=True, Nodes and Graph state results may be incomplete."""
     _, url, upload, _ = live_search_app
     project = upload(
         "fy26_consolidated_model.xlsx", build_consolidated_search_workbook()
@@ -799,18 +802,21 @@ def test_capped_search_shows_partial_count_in_nodes_and_graph(browser, live_sear
 
     page.route("**/api/projects/**", mark_partial)
     try:
-        page.goto(f"{url}/?lang=en&project={project['id']}")
+        page.goto(f"{url}/?lang={language}&project={project['id']}")
         page.locator("#project-title").wait_for()
         page.locator("#connection[data-state='ok']").wait_for(state="attached")
 
+        at_least = "at least" if language == "en" else "au moins"
+        uncertain = "may be incomplete" if language == "en" else "peut-être incomplets"
+
         page.locator("#search").fill("EBITDA")
-        playwright.expect(page.locator("#node-count")).to_contain_text("at least")
-        playwright.expect(page.locator("#node-count")).to_contain_text("partial")
+        playwright.expect(page.locator("#node-count")).to_contain_text(at_least)
+        playwright.expect(page.locator("#node-count")).to_contain_text(uncertain)
 
         page.locator("#tab-graph").click()
         page.locator("#graph-search").fill("EBITDA")
-        playwright.expect(page.locator("#graph-results")).to_contain_text("at least")
-        playwright.expect(page.locator("#graph-results")).to_contain_text("partial")
+        playwright.expect(page.locator("#graph-results")).to_contain_text(at_least)
+        playwright.expect(page.locator("#graph-results")).to_contain_text(uncertain)
         assert not errors
     finally:
         page.close()

@@ -702,6 +702,51 @@ def test_large_table_header_cap_reports_partial(tmp_path):
     assert page["pagination"]["partial"] is True
 
 
+def test_table_with_text_inputs_in_nodes_reports_partial_when_sql_limit_hit(tmp_path):
+    """Text inputs in `nodes` count toward SQL LIMIT and must still set partial."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    book = Workbook()
+    ws = book.active
+    ws.title = "TableSheet"
+    ws.append(["Item", "BonusPool"])
+    for row in range(2, 51):
+        ws.cell(row=row, column=1, value=f"Row {row}")
+        ws.cell(row=row, column=2, value="TBD")
+    for row in range(51, 602):
+        ws.cell(row=row, column=1, value=f"Row {row}")
+        ws.cell(row=row, column=2, value="=ROW()*10")
+    ws.add_table(Table(displayName="tblMixed", ref="A1:B601"))
+
+    raw_xlsx = tmp_path / "ordered.xlsx"
+    xlsx = tmp_path / "out_of_order_table.xlsx"
+    idx = tmp_path / "index.sqlite"
+    book.save(raw_xlsx)
+
+    # Move the last worksheet row right after the header so subsequent literal
+    # text inputs are stored in SQLite `nodes` instead of the ordered cell grid.
+    with zipfile.ZipFile(raw_xlsx, "r") as zin, zipfile.ZipFile(xlsx, "w") as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                root = ET.fromstring(data)
+                ns = root.tag.split("}")[0] + "}" if "}" in root.tag else ""
+                sheet_data = root.find(f"{ns}sheetData")
+                assert sheet_data is not None
+                rows = list(sheet_data)
+                last = rows[-1]
+                sheet_data.remove(last)
+                sheet_data.insert(1, last)
+                data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+            zout.writestr(info, data)
+
+    build_index(xlsx, idx)
+
+    page = graph_page(idx, query="BonusPool", limit=20)
+    assert page["pagination"]["partial"] is True
+
+
 def test_non_capped_search_reports_partial_false(labelled_index):
     assert graph_page(labelled_index, query="EBITDA")["pagination"]["partial"] is False
     assert graph_page(labelled_index)["pagination"]["partial"] is False

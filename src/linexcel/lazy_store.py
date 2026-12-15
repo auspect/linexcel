@@ -4268,6 +4268,7 @@ def _search_ranked(
                 if cell_budget is not None:
                     sql += " LIMIT ?"
                     q_args.append(cell_budget + 1)
+                rows_fetched = 0
                 for (
                     seq,
                     nid,
@@ -4278,6 +4279,7 @@ def _search_ranked(
                     search_value,
                     input_blob,
                 ) in store.db.execute(sql, q_args):
+                    rows_fetched += 1
                     seen_coords.add((nrow, ncol))
                     if nkind == "input" and input_blob is not None:
                         unpacked = _unpack(input_blob)
@@ -4309,6 +4311,9 @@ def _search_ranked(
                             num_val=num_val,
                         )
                     added += 1
+                if cell_budget is not None and rows_fetched > cell_budget:
+                    table_cap_hit = True
+                    return
             if include_grid_matches and s in store.grid.sheets:
                 for rr in range(r1, r2 + 1):
                     for cc in range(c1, c2 + 1):
