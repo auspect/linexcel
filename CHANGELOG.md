@@ -25,6 +25,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spills are identified as formula caches. For a single cell, the report
   compares saved and recalculated values when both are available. For a
   range, it shows one value per sampled cell.
+- One circular reference made `linexcel analyze` run out of memory on a
+  workbook of about 45,000 formulas or more: finding the cells the cycle
+  reaches asked the engine for a trace from every formula at once, and its
+  memory grew with the formulas times the cells reached. One walk over each
+  cell's direct dependents replaces it there, and for external links and for
+  formulas the engine cannot compute. One cycle among 100,000 formulas
+  stopped on the 2 GiB worker cap; it now completes with a peak of 158 MiB,
+  and among 300,000 formulas with 349 MiB. The graphs are unchanged.
+- `linexcel analyze --json` no longer builds the whole JSON text in memory
+  before writing it; the text is unchanged. A graph of 100,000 distinct
+  formulas ended with a bare `MemoryError` there. If the process that writes the
+  reports still runs out of memory, it says which limit it met, that
+  `--memory-mb` does not raise it, and what to leave out (`--no-html`,
+  `--target`), and exits with 2. A JSON file is written whole or not at all.
 
 ### Added
 
@@ -40,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping readers on the docs site and resolving every internal link, and
   `README.md` and `docs/index.md` link to
   `https://auspect.github.io/linexcel/llms.txt`.
+- On Windows, `linexcel analyze --diagnostics FILE` and the graph's
+  `meta.execution` give the analysis worker's peak memory, `memoryPeakMiB`, as
+  `linexcel serve` already did.
+- `LineageResult.write_json(out, indent=...)` writes the graph to an open text
+  file, and `save_json` takes `indent` (default 1, as before).
+- CI job and `scripts/check.py` gate `memory`: one circular reference among
+  40,000 formulas must be analysed under a 512 MiB worker cap, on Linux and
+  Windows.
 
 ### Changed
 

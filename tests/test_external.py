@@ -497,7 +497,7 @@ class TestTheCacheLeftInTheFile:
         def incomplete(*args):
             raise ValueError("trace budget exhausted")
 
-        monkeypatch.setattr(engine_module, "_trace_dependent_cells", incomplete)
+        monkeypatch.setattr(engine_module, "_walk_dependents", incomplete)
         result = analyze(
             linked_workbook(
                 {"A1": "='[1]Data'!B2", "B1": "=A1+1"},

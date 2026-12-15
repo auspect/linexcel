@@ -293,6 +293,7 @@ def _run_isolated_once(
     diagnostic = ""
     diagnostic_truncated = False
     memory = MemoryMonitor(policy.memory_mb)
+    job = None
     with _worker_directory() as directory:
         root = Path(directory)
         (root / "input.xlsx").write_bytes(data)
@@ -327,7 +328,6 @@ def _run_isolated_once(
                     if os.name == "nt"
                     else 0,
                 )
-                job = None
                 try:
                     if os.name == "nt":
                         from linexcel._windows_job import WorkerJob
@@ -474,7 +474,7 @@ def _run_isolated_once(
             "budgetSeconds": policy.seconds,
             "elapsedSeconds": round(time.monotonic() - started, 3),
             "memoryLimitMiB": policy.memory_mb,
-            **memory.evidence(),
+            **memory.evidence(job),
             "phase": checkpoint.get("phase", "startup"),
             "completedPhases": checkpoint.get("completedPhases", []),
             "phaseMetrics": checkpoint.get("phaseMetrics", {}),

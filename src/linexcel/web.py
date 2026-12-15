@@ -1646,14 +1646,10 @@ class TaskStore:
         used = self._storage_bytes()
         if used > quota:
             reason = "storage_limit"
-        evidence = memory.evidence()
+        evidence = memory.evidence(job)
         # Windows reports a job cap hit exactly. A descendant such as the
         # renderer then dies with an unrelated code, like a stack overflow.
         memory_cap_hit = job is not None and job.memory_limit_hit
-        if job is not None:
-            evidence["memoryPeakMiB"] = (
-                round(job.peak_bytes / MiB, 3) if job.peak_bytes is not None else None
-            )
 
         def named(error: dict) -> dict:
             if error["kind"] not in LIMIT_KINDS:
