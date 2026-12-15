@@ -97,7 +97,42 @@ leave the source untouched and read saved values without recalculation.
   `storage_mb` to set the CLI's build limits. Time is in seconds, memory and
   disk space in MiB. `inspect` reports the effective limits. Use the same
   `data_dir` and `refs_dir` across calls when overriding them.
+- Other questions can run while an index builds. Cancelling a call stops
+  its import worker. Allow enough time in the client for a longer build,
+  including time spent waiting for another build of the same workbook.
 - A tool error sets `isError` and returns `ok: false`. When `error.retry`
   contains a `name` and `arguments`, review the proposed limits and use
   them for the next call. A stale cursor offers the first page again.
   If the retry is null, resolve the reported problem before trying again.
+
+## What a call costs
+
+On a generated three-sheet workbook, 13 calls returned **14,389 bytes**
+of JSON, identical byte for byte to the corresponding CLI output. The MCP
+responses occupied 34,811 bytes on the pipe because they included structured
+data, escaped text and protocol fields. Clients reading both representations
+should keep just one. These counts measure UTF-8 bytes, not model tokens.
+
+| Question | Calls | CLI output or MCP text | MCP request | MCP response |
+|---|---:|---:|---:|---:|
+| List the sheets | 1 | 533 | 312 | 1,404 |
+| Read a SUM and its three inputs | 2 | 944 | 674 | 2,544 |
+| Check a division error and its denominator | 2 | 746 | 671 | 2,102 |
+| Read an OFFSET and its target | 2 | 697 | 672 | 1,993 |
+| Find OFFSET and INDIRECT formulas | 2 | 2,500 | 739 | 5,990 |
+| Compare inputs and formulas across two versions | 4 | 8,969 | 1,438 | 20,778 |
+| **Total** | **13** | **14,389** | **4,506** | **34,811** |
+
+This run used Python 3.15 on Windows and the official MCP Python SDK 2.3.0
+over stdio. Counts exclude startup and tool discovery. The client followed
+simple references in the formulas. For the last two questions it listed
+sheets, read their populated cells in one call per workbook and filtered
+or compared the results locally. Large ranges can require many more pages.
+
+In a separate index build on 50,000 rows with two formulas per row and a
+two-cell cycle, the default 50-second budget stopped the import. The
+suggested retry on a fresh cache finished in 61 seconds. The server and
+its launchers used 93 MiB of resident memory at rest and peaked at 103 MiB
+during the build. The peak including the isolated import worker was 170 MiB.
+These are sampled working sets on one machine. Sampling can miss short
+peaks and summing processes can count shared pages more than once.
