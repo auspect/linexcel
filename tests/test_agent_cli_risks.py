@@ -15,6 +15,9 @@ from openpyxl.workbook.defined_name import DefinedName
 from test_agent_cli import DEFAULT_BYTES, DEFAULT_ITEMS, Agent, ids
 from test_external import _link
 
+from linexcel.file_results import stale_results
+from linexcel.lazy_store import WorkbookIndex, build_index
+
 KINDS = (
     "constant",
     "unread",
@@ -23,7 +26,7 @@ KINDS = (
     "external",
     "dynamic",
     "volatile",
-)
+)  # ``stale`` is for another test: it takes a calculation.
 
 
 def save_book(path, sheets, names=None, link=None):
@@ -229,6 +232,102 @@ def test_external_dynamic_and_volatile_come_from_references_not_from_text(reader
     assert {cell: item["functions"] for cell, item in volatile.items()} == {
         "'Été 😀'!A5": ["NOW"]
     }
+
+
+# ---- results that a calculation does not give ------------------------------------
+
+
+def save_stale(path, rows=300):
+    """A running total over copied formulas; some saved results are wrong."""
+    cells = {}
+    for row in range(1, rows + 1):
+        cells[f"A{row}"] = row
+        cells[f"B{row}"] = (f"=A{row}*2", row * 2)
+        total = row * (row + 1)
+        cells[f"C{row}"] = (f"=C{row - 1}+B{row}" if row > 1 else "=B1", total)
+    cells["B7"] = ("=A7*2", 999)
+    cells["C250"] = ("=C249+B250", "#N/A")
+    cells["B299"] = "=A299*2"  # Nothing saved: nothing to compare.
+    others = {
+        "A1": ("=NOW()", 1),
+        "A2": ("=A1+1", 1),
+        "A3": ('=FILTERXML("<a/>","//a")', 1),
+        "A4": ("=S!B5", 10.000000000000002),
+        "A5": ("=S!B5&S!B6", "'1012"),
+        "A6": ("=S!B5", 11),
+    }
+    save_book(path, {"S": cells, "Été": others})
+
+
+STALE = {"S!B7": (999, 14), "S!C250": ("#N/A", 62_750), "'Été'!A6": (11, 10)}
+
+
+def test_stale_results_are_calculated_only_when_asked(agent):
+    save_stale(agent.folder / "book.xlsx")
+    argv = ("risks", "book.xlsx", "--kind", "stale")
+    reply = agent.run(*argv)
+    found = {
+        i["id"]: (i["saved"]["value"], i["calculated"]["value"]) for i in reply["items"]
+    }
+    # The totals below B7 do not read what is saved there, and NOW() is never
+    # the same twice.
+    assert found == STALE
+    assert reply["items"][0]["calculated"]["status"] == "completed"
+    # What could not be calculated is said, never passed over.
+    (reason,) = reply["coverage"]["reasons"]
+    assert "1 saved results" in reason and "'Été'!A3" in reason
+    assert reply["coverage"]["complete"] is False
+    by_default = agent.run("risks", "book.xlsx", "--limit", 200)
+    assert "stale" not in by_default["coverage"]["scope"]
+    assert not {i["risk"] for i in by_default["items"]} & {"stale"}
+
+
+def test_stale_results_are_merged_in_order_and_paged(agent):
+    save_stale(agent.folder / "book.xlsx")
+    argv = ("risks", "book.xlsx", "--kind", "stale,error,volatile")
+    whole = agent.run(*argv)
+    assert [(i["id"], i["risk"]) for i in whole["items"]] == [
+        ("S!B7", "stale"),
+        ("S!C250", "error"),
+        ("S!C250", "stale"),
+        ("'Été'!A1", "volatile"),
+        ("'Été'!A6", "stale"),
+    ]
+    pages = agent.drain(*argv, "--limit", 1)
+    assert [i for page in pages for i in page["items"]] == whole["items"]
+
+
+def test_a_row_of_more_stale_results_than_a_page_holds_is_drained(agent):
+    cells = {"A1": 1}
+    cells |= {f"{c}2": ("=A1", 5) for c in "ABCDEFGHIJ"}
+    save_book(agent.folder / "book.xlsx", {"S": cells})
+    pages = agent.drain("risks", "book.xlsx", "--kind", "stale", "--limit", 3)
+    assert ids(*pages) == [f"S!{c}2" for c in "ABCDEFGHIJ"]
+
+
+def test_a_calculation_killed_by_its_time_has_a_retry_that_ends(agent):
+    save_stale(agent.folder / "book.xlsx")
+    agent.run("index", "book.xlsx")
+    argv = ("risks", "book.xlsx", "--kind", "stale")
+    error = agent.error(*argv, "--seconds", 0.05, code=3)
+    assert error["limit"] == "--seconds" and error["phase"] == "calculation"
+    assert ids(agent.retry(error)) == list(STALE)
+
+
+def test_a_calculation_out_of_time_says_where_it_got_and_misses_nothing(tmp_path):
+    save_stale(tmp_path / "book.xlsx")
+    build_index(tmp_path / "book.xlsx", tmp_path / "index.sqlite")
+    start, found, calls = (1, 1, 0), [], 0
+    with WorkbookIndex(tmp_path / "index.sqlite") as index:
+        while start:
+            # Out of time at the fourth question of each call.
+            asked = iter([False] * 3)
+            reply = stale_results(index, start, 10, lambda: next(asked, True))
+            assert reply["reached"] != list(start)
+            start, calls = reply["reached"], calls + 1
+            found += [each[3]["nodeId"] for each in reply["found"]]
+    assert calls > 2
+    assert found == list(STALE)
 
 
 # ---- the frame -----------------------------------------------------------------

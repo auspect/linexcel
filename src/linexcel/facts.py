@@ -1,4 +1,10 @@
-"""What the index says of a cell, as every query result writes it."""
+"""What the index says of a cell, as every query result writes it.
+
+The command line and the MCP server show ``cell_facts``. The library, the
+lineage and the questions of the application show ``library_facts``, whose
+names their interface and their saved answers rely on. Both are written here,
+so that what a fact means cannot drift between them.
+"""
 
 from __future__ import annotations
 
@@ -26,6 +32,15 @@ def cell_facts(node_id: str, node: dict[str, Any]) -> dict[str, Any]:
     return with_notes(item, node.get("diagnostics", []))
 
 
+def library_facts(node: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "value": saved_value(node).get("value"),
+        "valueProvenance": node.get("provenance", "unknown"),
+        "cacheStatus": node.get("cache_status"),
+        "formula": node.get("formula"),
+    }
+
+
 def saved_value(node: dict[str, Any]) -> dict[str, Any]:
     """The value stored in the file, told apart from none and from unreadable."""
     origin = node.get("sourceValueProvenance", {})
@@ -51,6 +66,23 @@ def saved_value(node: dict[str, Any]) -> dict[str, Any]:
     formula = node.get("provenance") in {"saved_cache", "external_formula_cache"}
     saved["source"] = "formula_cache" if formula else "input"
     return saved
+
+
+def typed_value(value: Any) -> dict[str, Any]:
+    if isinstance(value, bool):
+        return {"type": "boolean", "value": value}
+    if isinstance(value, (int, float)):
+        # 12.0 is 12 in Excel, and in the saved values beside it.
+        whole = isinstance(value, float) and value.is_integer() and abs(value) < 2**53
+        return {"type": "number", "value": int(value) if whole else value}
+    return {"type": "blank" if value is None else "text", "value": value}
+
+
+def calculated_value(result: dict[str, Any]) -> dict[str, Any]:
+    typed = typed_value(result["value"])
+    if result["valueKind"] != "scalar":
+        typed["type"] = result["valueKind"]
+    return {"status": "completed", **typed}
 
 
 def short(text: str) -> str:

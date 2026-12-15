@@ -214,6 +214,13 @@ async def test_risks_are_chosen_by_kind_paged_and_bounded(client, book, tmp_path
     assert {item["id"]: item["risk"] for item in found} == {"'Été'!D1": "volatile"} | {
         f"'Été'!A{row}": "constant" for row in range(1, 31)
     }
+    stale = {"A1": 1, "B1": ("=A1*2", 5), "B2": ("=A1*2", 2)}
+    other = tmp_path / "stale.xlsx"
+    save_book(other, {"S": stale})
+    query = {**book, "workbook": str(other), "kind": ["stale"]}
+    (item,) = await drain(client, "risks", query)
+    assert (item["id"], item["calculated"]["value"]) == ("S!B1", 2)
+    await retry(client, "risks", {**query, "seconds": 0.05}, "limit")
     again = await retry(client, "risks", {**args, "kind": ["colour"]}, "usage")
     assert again["coverage"]["scope"].startswith("constant,unread")
     page = await call(client, "risks", {**args, "limit": 1})

@@ -44,6 +44,8 @@ def add_commands(commands: Any) -> None:
         source = (
             "Calculates this cell and what it depends on, in an isolated process;"
             if operation.calculates
+            else "Reads saved facts only, but for --kind stale, which calculates;"
+            if "stale" in operation.kinds
             else "Reads saved facts only: nothing is calculated,"
         )
         parser = commands.add_parser(

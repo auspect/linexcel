@@ -4,7 +4,8 @@
 ``QueryError`` (``linexcel.contract``). It prints nothing and knows no
 transport: the command line calls it, and an MCP server can.
 
-Every question here but ``calc`` reads facts saved in the file. No macro runs
+Every question here but ``calc``, and ``risks`` when it is asked for stale
+results, reads facts saved in the file. No macro runs
 and no recorded path to another workbook is followed.
 """
 
@@ -41,7 +42,14 @@ from linexcel.contract import (
     Row,
     encode,
 )
-from linexcel.facts import MAX_NOTES, cell_facts, short, with_notes
+from linexcel.facts import (
+    MAX_NOTES,
+    calculated_value,
+    cell_facts,
+    short,
+    typed_value,
+    with_notes,
+)
 from linexcel.file_index import FileIndexes, Index, Limits
 from linexcel.file_lineage import (
     STRUCTURAL,
@@ -341,7 +349,7 @@ def _calc(request: Request) -> Reply:
                 if index.stopped and only_import_incomplete(result["diagnostics"]):
                     raise files.incomplete(index)
                 raise _uncalculated(request, index, item, result["diagnostics"])
-            item["calculated"] = _calculated(result)
+            item["calculated"] = calculated_value(result)
             item["comparison"] = result["comparison"]
             if result.get("volatile"):
                 item["volatile"] = True
@@ -358,7 +366,7 @@ def _calc(request: Request) -> Reply:
 
 def _risks(request: Request) -> Reply:
     """What deserves a second look, by sheet, row and column."""
-    kinds = request.kind or tuple(file_risks.KINDS)
+    kinds = _kinds(request)
     files = FileIndexes(request)
     with files.open() as index:
         cursors = Cursors(request, (kinds, request.fields), index.revision)
@@ -378,9 +386,35 @@ def _risks(request: Request) -> Reply:
             draft = replace(
                 draft, coverage=Coverage(False, draft.coverage.scope, (reason,))
             )
+        after, compared = cursors.position(), None
+        if "stale" in kinds:
+            # First: while it waits for its turn, the index can be replaced.
+            # The other kinds keep a part of the time.
+            share = 1 if kinds == ("stale",) else 0.75
+            start = after[:3] if after and after[0] else (1, 1, 0)
+            # Two more than a page: the one it stopped at, and the one after.
+            compared = files.compare_results(index, start, request.limit + 2, share)
+            if count := compared["unchecked"]["cells"]:
+                first, why = (compared["unchecked"][k] for k in ("first", "why"))
+                reason = (
+                    f"{count} saved results could not be checked by a calculation, "
+                    f"the first in {first}: {short(_relabelled(index, why))}"
+                )
+                reasons = (*draft.coverage.reasons, reason)
+                coverage = Coverage(False, draft.coverage.scope, reasons)
+                draft = replace(draft, coverage=coverage)
         clock = Clock(files.deadline, request.check_cancelled)
-        rows = file_risks.rows(index.store, kinds, cursors.position(), clock)
+        rows = file_risks.rows(index.store, kinds, after, clock)
+        if compared:
+            rows = file_risks.with_results(index.store, rows, compared, after)
         return draft.page(_chosen(rows, request))
+
+
+def _kinds(request: Request) -> tuple[str, ...]:
+    operation = OPERATIONS[request.op]
+    return request.kind or tuple(
+        kind for kind in operation.kinds if kind not in operation.on_request
+    )
 
 
 def _chosen(rows: Iterator[Row], request: Request) -> Iterator[Row]:
@@ -393,9 +427,7 @@ def _diff(request: Request) -> Reply:
     """What changed from one workbook to another, in the order of the new one."""
     if not request.new_workbook:
         raise _usage(request, "Name the two workbooks: the old one, then the new one.")
-    asked = request.kind or tuple(
-        kind for kind in file_diff.KINDS if kind not in file_diff.ON_REQUEST
-    )
+    asked = _kinds(request)
     first = FileIndexes(request)
     with (
         first.open() as old,
@@ -582,11 +614,13 @@ OPERATIONS = {
             "expected",
             "functions",
             "workbooks",
+            "calculated",
             "notes",
         ),
         ("array", "numberFormat"),
         parameters=("kind", "limit", "cursor"),
         kinds=file_risks.KINDS,
+        on_request=file_risks.ON_REQUEST,
     ),
     "diff": Operation(
         _diff,
@@ -716,7 +750,7 @@ def _node_item(
             item.update(kind="cell", saved={"status": "absent"})
             kept = link_cache(store, node_id)
             if kept and kept["value"] is not None:
-                typed = _typed(kept["value"])
+                typed = typed_value(kept["value"])
                 if kept.get("error"):
                     typed["type"] = "error"
                 item["saved"] = {"status": "present", **typed, "source": "link_cache"}
@@ -877,21 +911,10 @@ def _readers(request: Request, index: Index, after: int) -> Iterator[Reader]:
 # Calculations ---------------------------------------------------------------
 
 
-def _typed(value: Any) -> dict[str, Any]:
-    if isinstance(value, bool):
-        return {"type": "boolean", "value": value}
-    if isinstance(value, (int, float)):
-        # 12.0 is 12 in Excel, and in the saved values beside it.
-        whole = isinstance(value, float) and value.is_integer() and abs(value) < 2**53
-        return {"type": "number", "value": int(value) if whole else value}
-    return {"type": "blank" if value is None else "text", "value": value}
-
-
-def _calculated(result: dict[str, Any]) -> dict[str, Any]:
-    typed = _typed(result["value"])
-    if result["valueKind"] != "scalar":
-        typed["type"] = result["valueKind"]
-    return {"status": "completed", **typed}
+def _relabelled(index: Index, note: str) -> str:
+    """``external:…: why``, where the evaluator names a node of the index."""
+    node = next((n for n in _prefixes(note) if n in index.store), None)
+    return _label(index, node) + note[len(node) :] if node else note
 
 
 def _prefixes(note: str) -> Iterator[str]:
@@ -911,11 +934,7 @@ def _uncalculated(
     """
     unique = []
     for note in dict.fromkeys(notes):
-        # ``external:…: why``: the evaluator names the nodes of the index.
-        node = next((n for n in _prefixes(note) if n in index.store), None)
-        if node:
-            note = _label(index, node) + note[len(node) :]
-        unique.append(short(note))
+        unique.append(short(_relabelled(index, note)))
     error = QueryError(
         request.op,
         Code.UNSUPPORTED,

@@ -97,6 +97,7 @@ of the defined names. `--kind` keeps some of them: `--kind error,external`.
 | `external` | A formula or a name that reads another workbook. | `workbooks` |
 | `dynamic` | A formula that builds a reference with `OFFSET` or `INDIRECT`. | `functions` |
 | `volatile` | A formula that calls `NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `RANDARRAY`, `CELL` or `INFO`. | `functions` |
+| `stale` | A saved result that a calculation does not give. Only when named: `--kind stale`. | `calculated` |
 
 A finding is a fact to check, not a mistake. One that a copied formula repeats
 is given once, at its first cell, with the number of `cells` and the `last`
@@ -107,6 +108,13 @@ every 50,000 rows.
 `unread` is left out and `coverage` says so, for any formula that was not read
 could be the reader. Charts, pivot tables, validation rules and macros can
 read a cell too, and are not looked at.
+
+`--kind stale` calculates each formula of the workbook that has a saved result,
+in the isolated process of `calc`, and lists each cell where the two differ. It
+takes far longer than the others: allow it time, or follow the cursor. Results
+that depend on a volatile function are left out, for they never stay the same.
+Those that `calc` would refuse, or that depend on more than 20,000 cells, are
+counted in `coverage`.
 
 A search that reaches `--seconds` returns what it found, perhaps nothing, with
 a warning and a cursor to go on from. So does `diff`.

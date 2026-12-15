@@ -56,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   numbers typed inside formulas, typed numbers no formula reads, cells that
   break a copied formula, saved errors and lost references, links to other
   workbooks, `OFFSET` and `INDIRECT`, and volatile functions. `--kind` keeps
-  some of them. A finding repeated by a copied formula is given once, with the
+  some of them, and `--kind stale` calculates the workbook to list the saved
+  results that are out of date. A finding repeated by a copied formula is given once, with the
   number of its cells. On a workbook of one million copied formulas already
   indexed, the whole answer is 510 bytes and takes a peak of 42 MiB. Coding
   agents have the same tool over MCP. See

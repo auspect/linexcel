@@ -508,11 +508,27 @@ class FileIndexes:
     def calculate(self, index: Index, node_id: str) -> dict[str, Any]:
         """One cell, calculated in the isolated worker of ``linexcel serve``."""
         with self._locked(_ONE_WORKER, index):
-            return self._calculate(index, node_id)
+            question = {"operation": "evaluate", "nodeId": node_id}
+            return self._calculated(index, question)
 
-    def _calculate(self, index: Index, node_id: str) -> dict[str, Any]:
-        """The calculation, with the index open here: nothing replaces it under
-        the worker. What the worker writes leaves with its folder.
+    def compare_results(
+        self, index: Index, start: tuple[int, ...], limit: int, share: float
+    ) -> dict[str, Any]:
+        """The saved results that a calculation does not give, in that worker.
+
+        It stops by itself within its ``share`` of the time left, and says how
+        far it went: see ``file_results.stale_results``.
+        """
+        with self._locked(_ONE_WORKER, index):
+            left = max(0, self.deadline - time.monotonic())
+            question = {"operation": "compare_results", "start": start, "limit": limit}
+            # What it found is lost if it is killed: it needs a moment to write it.
+            until = wall_clock() + left * share - min(2, left / 10)
+            return self._calculated(index, {**question, "until": until})
+
+    def _calculated(self, index: Index, question: dict[str, Any]) -> dict[str, Any]:
+        """What the worker answers, with the index open here: nothing replaces it
+        under the worker. What the worker writes leaves with its folder.
         """
         memory_mb = Limits.of(self.request).memory_mb
         if time.monotonic() >= self.deadline:
@@ -524,8 +540,7 @@ class FileIndexes:
             task.mkdir(parents=True)
             _write_json(Path(folder) / "project.json", {})
             path = str(index.store.path.resolve())
-            question = {"operation": "evaluate", "nodeId": node_id, "index": path}
-            _write_json(task / "request.json", question)
+            _write_json(task / "request.json", {**question, "index": path})
             run = supervise(
                 "linexcel.web_worker",
                 task,

@@ -2,7 +2,8 @@
 
 Each kind of finding is read from the references and the saved values of the
 index, never from the text of a formula as such: ``"NOW()"`` between quotes is
-not a call. Nothing is calculated here.
+not a call. Nothing is calculated here: ``with_results`` adds what the
+calculation worker found.
 
 The search goes through the sheets a few rows at a time, in order, and holds
 those rows only. It can stop between two steps when its time runs out, and a
@@ -14,12 +15,13 @@ from __future__ import annotations
 import heapq
 from bisect import bisect_right
 from collections.abc import Iterator
+from operator import itemgetter
 from typing import Any
 
 from openpyxl.formula.translate import Translator
 
 from linexcel.contract import Clock, Row
-from linexcel.facts import cell_facts
+from linexcel.facts import calculated_value, cell_facts
 from linexcel.lazy_store import WorkbookIndex
 from linexcel.refs import Rect, a1, parse_ref, quote_sheet
 from linexcel.resolver import VOLATILE_FUNCTIONS
@@ -34,7 +36,10 @@ KINDS = {
     "external": "a formula that reads another workbook",
     "dynamic": "a reference built by OFFSET or INDIRECT",
     "volatile": "a formula whose result changes by itself, like NOW or RAND",
+    "stale": "a saved result that a calculation does not give",
 }
+#: It takes a calculation; the others read saved facts.
+ON_REQUEST = ("stale",)
 _NUMBERS = {kind: number for number, kind in enumerate(KINDS)}
 _DYNAMIC = frozenset({"OFFSET", "INDIRECT"})
 _VOLATILE = VOLATILE_FUNCTIONS | {"CELL", "INFO"}
@@ -94,6 +99,29 @@ def rows(
                 if key > previous:
                     previous = key
                     yield key, item
+
+
+def with_results(
+    store: WorkbookIndex,
+    found: Iterator[Row],
+    compared: dict[str, Any],
+    after: tuple[int, ...] | None,
+) -> Iterator[Row]:
+    """The findings with the stale results, as far as both were looked for."""
+
+    def stale() -> Iterator[Row]:
+        for number, row, column, result in compared["found"]:
+            key = (number, row, column, _NUMBERS["stale"])
+            if after is None or key > after:
+                facts = {"calculated": calculated_value(result)}
+                yield key, _item(store, store[result["nodeId"]], "stale", facts)
+        if compared["reached"]:
+            yield (*compared["reached"], len(KINDS)), None
+
+    for key, item in heapq.merge(found, stale(), key=itemgetter(0)):
+        yield key, item
+        if item is None:
+            return
 
 
 # Formulas -------------------------------------------------------------------
