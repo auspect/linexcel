@@ -25,19 +25,27 @@ client or reload its MCP servers after editing.
 
 ### GitHub Copilot in VS Code
 
-For an [editor-managed server](https://code.visualstudio.com/docs/agents/reference/mcp-configuration),
-use `.vscode/mcp.json`.
+Place this in `.mcp.json` at the workspace root. The
+[VS Code Copilot configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+also supports a personal configuration in `$COPILOT_HOME/mcp-config.json`,
+which defaults to `~/.copilot/mcp-config.json`.
 
 ```json
 {
-  "servers": {
-    "linexcel": { "type": "stdio", "command": "linexcel", "args": ["mcp"] }
+  "mcpServers": {
+    "linexcel": {
+      "type": "stdio",
+      "command": "linexcel",
+      "args": ["mcp"],
+      "tools": ["*"]
+    }
   }
 }
 ```
 
-Copilot sessions using the portable workspace configuration can use the
-project-root file below.
+The older `.vscode/mcp.json` file belongs to the deprecated Local harness.
+VS Code can forward eligible entries, but Copilot reads the native files
+above directly.
 
 ### Claude Code
 
@@ -97,9 +105,12 @@ leave the source untouched and read saved values without recalculation.
   `storage_mb` to set the CLI's build limits. Time is in seconds, memory and
   disk space in MiB. `inspect` reports the effective limits. Use the same
   `data_dir` and `refs_dir` across calls when overriding them.
-- Other questions can run while an index builds. Cancelling a call stops
-  its import worker. Allow enough time in the client for a longer build,
-  including time spent waiting for another build of the same workbook.
+- CLI and MCP builds in the same data directory take turns, even for
+  different workbooks. A call can wait up to `seconds` for its turn and
+  then spend up to `seconds` building. Allow for both in the client timeout.
+  If the wait expires, the error offers a longer wait when possible.
+  Cancelling stops that call's wait or import. Other calls can still inspect
+  workbooks and read existing indexes.
 - A tool error sets `isError` and returns `ok: false`. When `error.retry`
   contains a `name` and `arguments`, review the proposed limits and use
   them for the next call. A stale cursor offers the first page again.

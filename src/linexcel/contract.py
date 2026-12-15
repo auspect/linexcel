@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import shlex
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
@@ -227,6 +228,12 @@ class QueryError(Exception):
     snapshot: str | None = None
     #: What the workbook says of the item that has no answer.
     known: dict[str, Any] | None = None
+    #: A build that can only work after the user has freed disk space.
+    after_cleanup: Request | None = None
+
+    @classmethod
+    def internal(cls, op: str, exc: Exception) -> QueryError:
+        return cls(op, Code.INTERNAL, f"{type(exc).__name__}: {exc}", "command")
 
     def __str__(self) -> str:
         return self.message
@@ -236,14 +243,29 @@ class QueryError(Exception):
         return self.code.exit
 
     def to_dict(
-        self, render_retry: Callable[[Request], object] = lambda r: list(r.argv())
+        self,
+        render_retry: Callable[[Request], object] = lambda r: list(r.argv()),
+        render_option: Callable[[str], str] = str,
     ) -> dict[str, Any]:
         error: dict[str, Any] = {
             "code": self.code.value,
             "phase": self.phase,
             "message": self.message,
         }
-        for name in ("limit", "value", "unit", "required"):
+        if self.limit:
+            # Only limit messages contain options. Never rewrite a path, cell
+            # value or sheet name that happens to look like one.
+            error["limit"] = render_option(self.limit)
+            error["message"] = self.message.replace(self.limit, error["limit"]).replace(
+                "--fields", render_option("--fields")
+            )
+        if self.after_cleanup:
+            action = render_retry(self.after_cleanup)
+            text = (
+                shlex.join(action) if isinstance(action, list) else json.dumps(action)
+            )
+            error["message"] += f" Then run {text}"
+        for name in ("value", "unit", "required"):
             if (value := getattr(self, name)) is not None:
                 error[name] = value
         error["retry"] = render_retry(self.retry) if self.retry else None
@@ -389,7 +411,7 @@ class Draft:
         raise QueryError(
             request.op,
             Code.LIMIT,
-            f"The next item needs a reply of {size} bytes, over the limit of "
+            f"The next item needs a reply of {size} bytes, over the --bytes limit of "
             f"{request.max_bytes}."
             + ("" if possible else f" The most allowed is {MAX_BYTES}: use --fields."),
             phase="reply",

@@ -58,6 +58,10 @@ async def test_tools_describe_the_arguments_of_each_question(client):
     assert tools.keys() == OPERATIONS.keys()
     for name, operation in OPERATIONS.items():
         assert set(tools[name].input_schema["properties"]) == set(operation.inputs)
+        hints = tools[name].annotations
+        assert hints is not None
+        assert hints.read_only_hint and hints.destructive_hint is False
+        assert hints.idempotent_hint and hints.open_world_hint is False
     for name in ("inspect", "index", "sheets", "cell"):
         schema = tools[name].input_schema
         assert schema["type"] == "object" and schema["additionalProperties"] is False
@@ -113,6 +117,10 @@ async def retry(client, name, arguments, code):
     failed = []
     while not (body := await call(client, name, arguments))["ok"]:
         assert body["error"]["code"] == code
+        if limit := body["error"].get("limit"):
+            assert limit in arguments
+            assert limit in body["error"]["message"]
+            assert "--" not in body["error"]["message"]
         failed.append({"name": name, "arguments": arguments})
         again = body["error"]["retry"]
         assert again and again not in failed
@@ -137,6 +145,7 @@ async def test_retries_are_accepted_tool_calls(client, book, tmp_path):
     await retry(client, "index", {**book, "storage_mb": 1}, "limit")
     await retry(client, "index", {**book, "seconds": 0.001, "rebuild": True}, "limit")
     await retry(client, "sheets", {**book, "limit": 201}, "usage")
+    await retry(client, "inspect", {**book, "max_bytes": 2**20 + 1}, "usage")
     await retry(client, "inspect", {**book, "max_bytes": 1}, "limit")
     query = {**book, "refs": ["Data!C1"], "max_bytes": 10}
     page = await retry(client, "cell", query, "limit")
@@ -155,6 +164,13 @@ async def test_missing_workbook_and_invalid_arguments_are_tool_errors(client, bo
     assert missing["error"]["retry"] is None
 
 
+async def test_unexpected_failure_is_an_envelope_and_the_session_survives(client, book):
+    bad = await call(client, "sheets", {**book, "data_dir": book["workbook"]})
+    assert bad["error"]["code"] == "internal"
+    assert bad["error"]["phase"] == "command" and bad["error"]["retry"] is None
+    assert (await call(client, "inspect", book))["ok"]
+
+
 @pytest.mark.slow
 async def test_import_hits_the_worker_memory_cap_and_can_be_retried(
     client, book, tmp_path
@@ -162,7 +178,8 @@ async def test_import_hits_the_worker_memory_cap_and_can_be_retried(
     make_heavy(tmp_path / "prix été.xlsx")
     args = {**book, "memory_mb": 128}
     error = (await call(client, "index", args))["error"]
-    assert (error["limit"], error["value"]) == ("--memory-mb", 128)
+    assert (error["limit"], error["value"]) == ("memory_mb", 128)
+    assert "memory_mb" in error["message"]
     assert error["retry"] != {"name": "index", "arguments": args}
     assert (await call(client, **error["retry"]))["ok"]
 
@@ -178,9 +195,17 @@ async def test_cancel_stops_a_build_while_other_calls_finish(client, book, tmp_p
             await asyncio.sleep(0.01)
         other = await call(client, "inspect", book)
         assert not other["items"][0]["indexed"] and not building.done()
+        second = tmp_path / "second.xlsx"
+        save(second, first=42)
+        args = {**book, "workbook": str(second), "seconds": 0.05}
+        error = (await call(client, "sheets", args))["error"]
+        assert error["phase"] == "waiting for another build"
+        assert error["code"] == "limit" and error["limit"] == "seconds"
+        assert error["retry"]["arguments"]["seconds"] > args["seconds"]
         building.cancel()
         with pytest.raises(asyncio.CancelledError):
             await building
         while list(cache.rglob("*.building")):
             await asyncio.sleep(0.01)
     assert not (await call(client, "inspect", book))["items"][0]["indexed"]
+    assert (await call(client, **error["retry"]))["items"][0]["id"] == "Data"

@@ -11,6 +11,12 @@ from linexcel import __version__, queries
 from linexcel.contract import Code, QueryError, Request, encode
 
 
+def _argument(option: str) -> str:
+    if option == "--bytes":
+        return "max_bytes"
+    return option.removeprefix("--").replace("-", "_")
+
+
 def _arguments(name: str, operation: queries.Operation):
     """Derive both validation and the published schema from Request."""
     from pydantic import ConfigDict, Field, create_model
@@ -58,6 +64,12 @@ async def serve() -> None:
                     name=name,
                     description=operation.summary,
                     input_schema=models[name].model_json_schema(),
+                    annotations=types.ToolAnnotations(
+                        read_only_hint=True,
+                        destructive_hint=False,
+                        idempotent_hint=True,
+                        open_world_hint=False,
+                    ),
                 )
                 for name, operation in queries.OPERATIONS.items()
             ]
@@ -89,7 +101,9 @@ async def serve() -> None:
             message = f"{where}: {first['msg']}"
             body = QueryError(name, Code.USAGE, message, "request").to_dict()
         except QueryError as error:
-            body = error.to_dict(retry)
+            body = error.to_dict(retry, _argument)
+        except Exception as exc:
+            body = QueryError.internal(name, exc).to_dict()
         return types.CallToolResult(
             is_error=not body["ok"],
             structured_content=body,

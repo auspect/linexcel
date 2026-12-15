@@ -18,6 +18,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -848,6 +849,61 @@ def test_commands_started_together_build_one_index(agent):
         replies = list(pool.map(lambda _: agent.run("index", "book.xlsx"), range(4)))
     assert len({reply["snapshot"] for reply in replies}) == 1
     assert [r["items"][0]["reused"] for r in replies].count(False) == 1
+
+
+def test_cleanup_cannot_lose_an_index_published_during_its_scan(agent, monkeypatch):
+    """A cache hit on a new path can clean up while another process builds."""
+    from linexcel.contract import Request
+    from linexcel.queries import answer
+
+    agent.run("index", "book.xlsx")
+    copy = agent.folder / "copy.xlsx"
+    copy.write_bytes((agent.folder / "book.xlsx").read_bytes())
+    save(agent.folder / "other.xlsx", cell_b2="=A2*3")
+    published = []
+    glob = Path.glob
+
+    def publish_during_cleanup(path, pattern):
+        yield from glob(path, pattern)
+        if path.name == "paths" and not published:
+            # The scan has seen all the old records. A separate process
+            # publishes a new workbook before cleanup can delete anything.
+            published.append(agent.run("index", "other.xlsx")["snapshot"])
+
+    monkeypatch.setattr(Path, "glob", publish_during_cleanup)
+    answer(Request("sheets", str(copy), data_dir=str(agent.folder / "data")))
+    (snapshot,) = published
+    cell = agent.run("cell", f"@{snapshot}", "Data!B2")
+    assert cell["items"][0]["formula"] == "=A2*3"
+
+
+def test_distinct_workbooks_share_one_build_budget_across_processes(agent, monkeypatch):
+    from linexcel import file_index
+    from linexcel.contract import Request
+    from linexcel.queries import answer
+
+    save(agent.folder / "other.xlsx", cell_b2="=A2*3")
+    supervise = file_index.supervise
+    waiting = []
+
+    def during_import(*args, **kwargs):
+        # Keep the first import in flight for the entire competing request.
+        waiting.append(agent.error("sheets", "other.xlsx", "--seconds", 0.1, code=3))
+        return supervise(*args, **kwargs)
+
+    monkeypatch.setattr(file_index, "supervise", during_import)
+    answer(
+        Request(
+            "index",
+            str(agent.folder / "book.xlsx"),
+            data_dir=str(agent.folder / "data"),
+        )
+    )
+    (error,) = waiting
+    assert error["phase"] == "waiting for another build"
+    assert error["code"] == "limit" and error["limit"] == "--seconds"
+    assert float(error["retry"][error["retry"].index("--seconds") + 1]) > 0.1
+    assert agent.retry(error)["items"][0]["id"] == "Data"
 
 
 @pytest.mark.slow

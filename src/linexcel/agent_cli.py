@@ -204,9 +204,7 @@ def main(argv: list[str]) -> int:
             "command",
         )
     except Exception as exc:
-        outcome = QueryError(
-            argv[0], Code.INTERNAL, f"{type(exc).__name__}: {exc}", "command"
-        )
+        outcome = QueryError.internal(argv[0], exc)
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)

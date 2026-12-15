@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Install `linexcel[mcp]` to use `linexcel mcp` over standard input and output.
   Coding agents can ask the same bounded workbook questions as the CLI,
   follow a cursor and retry a failed call with the arguments in the error.
+  CLI and MCP index builds in one data directory wait their turn so they
+  share one worker memory budget. Existing indexes stay readable.
   [Configure Copilot, Claude Code or Codex](docs/guide/mcp.md).
 - `linexcel inspect`, `index`, `sheets` and `cell`: four commands for scripts
   and coding agents. Each answers one question about a workbook path with one
