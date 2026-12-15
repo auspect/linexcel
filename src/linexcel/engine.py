@@ -1100,8 +1100,11 @@ def _walk_dependents(engine, roots: list[str]) -> _Dependents:
         reach(engine.dependents(root, max_results=0, max_work=0).cell)
     # The list grows while it is read: it is the breadth-first queue.
     for address in cells:
+        # One link past the budget left is enough to know it is exceeded.
         report = engine.dependents(
-            address, max_results=TRACE_MAX_LINKS, max_work=TRACE_MAX_WORK
+            address,
+            max_results=TRACE_MAX_LINKS - len(links) + 1,
+            max_work=TRACE_MAX_WORK,
         )
         if report.truncation.incomplete:
             raise ValueError(f"dependents of {address} exceed the walk budget")

@@ -233,3 +233,44 @@ def test_the_dependent_walk_counts_each_cell_once_whatever_its_sheet_name():
     assert sorted(positions) == sorted(
         (name, 1, column) for name in names for column in (2, 3)
     )
+
+
+def test_the_dependent_walk_asks_the_engine_for_no_more_than_its_budget_left(
+    monkeypatch,
+):
+    """Each call may return one link past what is left, enough to refuse."""
+    import linexcel.engine as engine_module
+
+    book = Workbook()
+    sheet = book.active
+    sheet["A1"] = 1
+    for row in range(1, 6):
+        sheet[f"B{row}"] = "=$A$1+1"
+        sheet[f"C{row}"] = f"=B{row}*2"
+    stream = io.BytesIO()
+    book.save(stream)
+    engine = fz.Workbook.from_bytes(stream.getvalue())
+
+    class Recorded:
+        def __init__(self):
+            self.asked = []
+            self.returned = 0
+
+        def get_eval_plan(self, cells):
+            return engine.get_eval_plan(cells)
+
+        def dependents(self, address, *, max_results, max_work):
+            report = engine.dependents(
+                address, max_results=max_results, max_work=max_work
+            )
+            if max_results:
+                self.asked.append((self.returned, max_results))
+                self.returned += len(report.dependents)
+            return report
+
+    monkeypatch.setattr(engine_module, "TRACE_MAX_LINKS", 7)
+    recorded = Recorded()
+    with pytest.raises(ValueError):
+        engine_module._walk_dependents(recorded, ["Sheet!A1"])
+    assert recorded.asked
+    assert all(asked == 7 - before + 1 for before, asked in recorded.asked)
