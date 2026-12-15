@@ -1308,7 +1308,6 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
           ? { ...event, status: "completed", detail: text("Import terminé · fichier temporaire récupérable pendant 24 h", "Import complete · temporary file recoverable for 24 hours") }
           : event,
       ));
-      await refreshStatus(scopeId);
     } catch (cause) {
       let cleanupError = "";
       if (scopeId) {
