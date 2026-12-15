@@ -231,10 +231,11 @@ a failed build, the error gives the previous `snapshot`, which
 An index is deleted when its workbook changes or is deleted, at the next build.
 `linexcel index book.xlsx --rebuild` builds it again.
 
-CLI and MCP builds that share a data directory take turns across workbooks
-and processes. Each command can wait up to `--seconds` for its turn, then
-use its full build budget. A wait that times out returns a limit error with
-a longer retry when possible. Reads of existing indexes can continue.
+Builds and calculations that share a data directory take turns, across
+workbooks and processes, from the CLI and from the MCP server. Each command can
+wait up to `--seconds` for its turn, which takes nothing from the time of its
+own work. A wait that times out returns a limit error with a longer retry when
+possible. Reads of existing indexes can continue.
 
 The default time is short because the shell of a coding agent often kills a
 command after one or two minutes, and a build that is killed leaves nothing.

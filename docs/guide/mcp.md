@@ -71,6 +71,24 @@ args = ["mcp"]
 tool_timeout_sec = 120
 ```
 
+## The tools
+
+| Tool | Answers |
+|---|---|
+| `inspect` | What the file declares: sheets, linked workbooks and the limits in force. Builds nothing. |
+| `sheets` | The sheets, with the formulas and inputs found in each. |
+| `cell` | The formula and the saved value of the cells and ranges in `refs`. |
+| `trace` | What one cell or range reads, nearest first, or what reads it with `direction` set to `dependents`. `depth` and `nodes` set how far it goes. |
+| `links` | The other workbooks the file refers to and the sheets that read each other. With `source`, the formulas that read that workbook or sheet. |
+| `calc` | One cell calculated now, beside its saved value. |
+| `index` | Builds the index now, rather than at the first question. |
+
+Each is the [command of the same name](cli.md#ask-one-question-at-a-time) and
+returns the same JSON, but for its messages, which name arguments, and its
+retries, which are calls. Where a command has an option, the tool has an argument
+of the same name with underscores, as `data_dir` for `--data-dir`. Two names
+differ: `max_bytes` is `--bytes`, and `source` is `--from`.
+
 ## Read a page
 
 Ask the agent to list the sheets in a workbook using `sheets`, then read
@@ -89,10 +107,9 @@ workbook path because clients start in different directories.
 }
 ```
 
-The tools share the [CLI's query and index rules](cli.md#ask-one-question-at-a-time).
-`inspect` reads declared metadata without building an index. `index` builds
-one explicitly. `sheets` and `cell` build it on demand. These operations
-leave the source untouched and read saved values without recalculation.
+`inspect` never builds an index. The other tools build it when there is none.
+All of them leave the workbook untouched, and all but `calc` read saved
+values without calculating anything.
 
 - A page defaults to 25 items and 16 KiB of compact UTF-8 JSON. Adjust
   `limit` and `max_bytes` up to 200 items and 1 MiB. The budget applies to
@@ -101,44 +118,55 @@ leave the source untouched and read saved values without recalculation.
   `cursor` argument. Keep the workbook, references and fields unchanged.
   Check `coverage.complete` separately. Reading every page can still leave
   gaps if the import stopped early.
-- The default build budget is 50 seconds. Use `seconds`, `memory_mb` and
-  `storage_mb` to set the CLI's build limits. Time is in seconds, memory and
+- `coverage.reasons` says what an answer leaves out and which argument
+  changes it, such as `depth`, `nodes` or `refs_dir` for a trace.
+- The default time is 50 seconds, most of it to build an index. Use
+  `seconds`, `memory_mb` and `storage_mb` to change the limits. Time is in seconds, memory and
   disk space in MiB. `inspect` reports the effective limits. Use the same
   `data_dir` and `refs_dir` across calls when overriding them.
-- CLI and MCP builds in the same data directory take turns, even for
-  different workbooks. A call can wait up to `seconds` for its turn and
-  then spend up to `seconds` building. Allow for both in the client timeout.
-  If the wait expires, the error offers a longer wait when possible.
-  Cancelling stops that call's wait or import. Other calls can still inspect
-  workbooks and read existing indexes.
+- Builds and calculations in the same data directory take turns, from the
+  CLI and from MCP, even for different workbooks: the memory they may use is
+  that of one. A call can wait up to `seconds` for its turn, which takes
+  nothing from the time of its own work. Allow for both in the client
+  timeout. If the wait expires, the error says so and offers a longer one
+  when possible. Meanwhile other calls can inspect workbooks and read
+  existing indexes, however many are waiting. Cancelling a call stops it.
 - A tool error sets `isError` and returns `ok: false`. When `error.retry`
   contains a `name` and `arguments`, review the proposed limits and use
   them for the next call. A stale cursor offers the first page again.
   If the retry is null, resolve the reported problem before trying again.
+- `calc` returns the code `unsupported` for a cell it cannot calculate, with
+  its formula and saved value in `error.known`.
 
 ## What a call costs
 
-On a generated three-sheet workbook, 13 calls returned **14,389 bytes**
-of JSON, identical byte for byte to the corresponding CLI output. The MCP
-responses occupied 34,811 bytes on the pipe because they included structured
-data, escaped text and protocol fields. Clients reading both representations
-should keep just one. These counts measure UTF-8 bytes, not model tokens.
+On a generated three-sheet workbook, 15 calls answered 11 questions with
+**17,808 bytes** of JSON, identical byte for byte to the corresponding CLI
+output. The MCP responses occupied 40,824 bytes on the pipe because they
+included structured data, escaped text and protocol fields. Clients reading
+both representations should keep just one. These counts measure UTF-8 bytes,
+not model tokens.
 
-| Question | Calls | CLI output or MCP text | MCP request | MCP response |
-|---|---:|---:|---:|---:|
-| List the sheets | 1 | 533 | 312 | 1,404 |
-| Read a SUM and its three inputs | 2 | 944 | 674 | 2,544 |
-| Check a division error and its denominator | 2 | 746 | 671 | 2,102 |
-| Read an OFFSET and its target | 2 | 697 | 672 | 1,993 |
-| Find OFFSET and INDIRECT formulas | 2 | 2,500 | 739 | 5,990 |
-| Compare inputs and formulas across two versions | 4 | 8,969 | 1,438 | 20,778 |
-| **Total** | **13** | **14,389** | **4,506** | **34,811** |
+| Question | Tool | Calls | CLI output or MCP text | MCP request | MCP response |
+|---|---|---:|---:|---:|---:|
+| Which sheets are there? | `sheets` | 1 | 533 | 142 | 1,272 |
+| Which cells feed this total? | `trace` | 1 | 917 | 159 | 2,122 |
+| What changes when this input does? | `trace` | 1 | 986 | 198 | 2,274 |
+| Why is this a division error? | `trace` | 1 | 693 | 159 | 1,628 |
+| Is this saved value out of date? | `calc` | 1 | 475 | 158 | 1,140 |
+| Where does this name point? | `trace` | 1 | 592 | 159 | 1,400 |
+| Which cells of the table does it read? | `trace` | 1 | 894 | 159 | 2,066 |
+| Where does this `OFFSET` lead? | `trace` | 1 | 664 | 160 | 1,559 |
+| Which workbook is missing? | `links` | 1 | 585 | 142 | 1,387 |
+| Which formulas use `OFFSET` or `INDIRECT`? | `sheets`, `cell` | 2 | 2,500 | 407 | 5,726 |
+| What changed between two versions? | `sheets`, `cell` | 4 | 8,969 | 770 | 20,250 |
+| **Total** | | **15** | **17,808** | **2,613** | **40,824** |
 
-This run used Python 3.15 on Windows and the official MCP Python SDK 2.3.0
-over stdio. Counts exclude startup and tool discovery. The client followed
-simple references in the formulas. For the last two questions it listed
-sheets, read their populated cells in one call per workbook and filtered
-or compared the results locally. Large ranges can require many more pages.
+This run used Python 3.15 on Windows and a plain JSON-RPC client over stdio.
+Counts exclude startup and tool discovery. For the last two questions the
+client listed the sheets, read their populated cells in one call per workbook
+and filtered or compared the results itself. Large ranges can require many
+more pages.
 
 In a separate index build on 50,000 rows with two formulas per row and a
 two-cell cycle, the default 50-second budget stopped the import. The
