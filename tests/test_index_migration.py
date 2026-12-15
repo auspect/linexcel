@@ -1,7 +1,7 @@
 """An index of an earlier schema waits, unused, for the user to reimport.
 
-Index schema 5 has its own file name (``index-v5.sqlite``). A project imported
-by an earlier linexcel keeps its ``index.sqlite`` on disk, unread: every view
+Each new index schema has its own file name. A project imported
+by an earlier linexcel keeps its index on disk, unread: every view
 that reads the index says the workbook must be reimported, and the library
 leaves the project out of search. Nothing is deleted when the server starts;
 the old index and the views derived from it go when the user launches that
@@ -12,12 +12,11 @@ import base64
 import io
 import time
 
+import pytest
 from test_index_reads import _request, reads_workbook
 
 from linexcel.lazy_store import INDEX_FILENAME
 from linexcel.web import OUTDATED_INDEX_MESSAGE, create_app
-
-_OLD_FILES = ("index.sqlite", "hierarchy.sqlite", "source-data.sqlite")
 
 
 def _wait(app, task_id):
@@ -53,7 +52,10 @@ def _imported(app):
     return task["owner"], pid, app.store.project_path(task["owner"], pid)
 
 
-def test_an_earlier_index_waits_unused_until_the_project_is_reimported(tmp_path):
+@pytest.mark.parametrize("legacy", ["index.sqlite", "index-v5.sqlite"])
+def test_an_earlier_index_waits_unused_until_the_project_is_reimported(
+    tmp_path, legacy
+):
     app = _app(tmp_path)
     try:
         owner, pid, path = _imported(app)
@@ -61,12 +63,13 @@ def test_an_earlier_index_waits_unused_until_the_project_is_reimported(tmp_path)
         app.close()
     # The project as an earlier linexcel left it, then the new server starts:
     # it reads nothing from the old index and deletes nothing.
-    (path / INDEX_FILENAME).rename(path / "index.sqlite")
-    for name in _OLD_FILES[1:]:
+    (path / INDEX_FILENAME).rename(path / legacy)
+    old_files = (legacy, "hierarchy.sqlite", "source-data.sqlite")
+    for name in old_files[1:]:
         (path / name).write_bytes(b"derived from the old index")
     app = _app(tmp_path)
     try:
-        assert all((path / name).is_file() for name in _OLD_FILES)
+        assert all((path / name).is_file() for name in old_files)
         code, snapshot = _request(app, "GET", f"/api/projects/{pid}")
         assert code == 200
         assert snapshot["outdatedIndex"] is True
@@ -97,7 +100,7 @@ def test_an_earlier_index_waits_unused_until_the_project_is_reimported(tmp_path)
             app.store.library.refresh(owner)
             time.sleep(0.1)
         assert flags == [True]
-        assert all((path / name).is_file() for name in _OLD_FILES)
+        assert all((path / name).is_file() for name in old_files)
         code, created = _request(
             app,
             "POST",
@@ -106,7 +109,7 @@ def test_an_earlier_index_waits_unused_until_the_project_is_reimported(tmp_path)
         )
         assert code in {200, 201, 202}, created
         # Launching the reimport deletes the old index and its views at once.
-        assert not any((path / name).exists() for name in _OLD_FILES)
+        assert not any((path / name).exists() for name in old_files)
         assert _wait(app, created["task"]["id"])["status"] == "succeeded"
         assert (path / INDEX_FILENAME).is_file()
         code, snapshot = _request(app, "GET", f"/api/projects/{pid}")

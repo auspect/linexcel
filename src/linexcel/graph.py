@@ -276,9 +276,33 @@ class GraphBuilder:
             if rect.ncells == 1 and rect.sheet is not None:
                 node.update(self.resolver.describe(rect.sheet, rect.r1, rect.c1))
                 _enrich_with_table(node, self.table_index, rect.sheet, rect.r1, rect.c1)
+            self._link_array_result(node, rect)
             self.nodes[node_id] = node
         self.input_nodes[label] = node_id
         return node_id
+
+    def _link_array_result(self, node: dict, rect: Rect) -> None:
+        """A saved child has no formula of its own. Link the declared owner
+        before targeted pruning, without materializing the array's cells.
+        """
+        regions = getattr(self.resolver.engine, "declared_arrays", {})
+        if not rect.sheet or not regions:
+            return
+        matches = (
+            area for area in regions.get(rect.sheet, ()) if area.intersects(rect)
+        )
+        area = next(matches, None)
+        if area is None or next(matches, None) is not None:
+            return
+        owner = self.cell_owner[rect.sheet].get((area.r1, area.c1))
+        if owner is None:
+            return
+        self.add_edge(owner, node["id"], "dep")
+        if (
+            area.r1 <= rect.r1 <= rect.r2 <= area.r2
+            and area.c1 <= rect.c1 <= rect.c2 <= area.c2
+        ):
+            node["kind"] = "array_result"
 
     def add_edge(self, src: str, dst: str, kind: str, approx: bool = False) -> None:
         if src == dst:

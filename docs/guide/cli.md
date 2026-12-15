@@ -157,7 +157,7 @@ local workspace; recovery preserves the original project.
 
 ### The disk index
 
-Each project keeps its structural index in `index-v5.sqlite` (index schema 5).
+Each project keeps its structural index in `index-v6.sqlite` (index schema 6).
 Formulas, names, ranges and any unusual cell keep one record each. A literal
 value that can be rebuilt exactly is stored as one value in a row of its
 sheet's grid instead of a compressed record with three SQLite indexes on top.
@@ -180,14 +180,13 @@ default quota from the free disk space, and `--max-storage-mb` sets another
 one. When the preparation completes, the Excel presentation still refuses
 sheets this large (its size limit).
 
-A project imported by an earlier version keeps its old `index.sqlite` on disk,
-unused: the project shows "Index created by an earlier version of linexcel:
-reimport the workbook (the file is kept)" with a reimport button, every view
-that reads the index says the same, and library search leaves the project out.
-Nothing is deleted when the server starts. Launching the reimport deletes the
-old index and the graph and data views built from it, then builds the new
-index from the kept workbook. Archives never contained indexes, so an archive
-made by either version restores and reimports.
+After upgrading to schema 6, reimport each existing project once to rebuild
+its dependencies with the new `LET` and `LAMBDA` scoping rules. The project
+shows a reimport button and keeps the original workbook. Until you reimport,
+views that need the index show a notice and library search omits the project.
+Starting the server leaves the old index on disk. Reimporting deletes that
+index and its graph and data views, then builds the new index from the kept
+workbook. Restoring an archive also builds a fresh index.
 
 An import publishes what it does within its budgets. Its own work ends 5 s
 before the end of the time budget, counted from the server's start of the

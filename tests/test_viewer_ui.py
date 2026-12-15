@@ -507,9 +507,12 @@ class TestNodeCards:
     def test_every_kind_is_a_rounded_card(self):
         script = script_of(render_html(demo_graph()))
         kinds = script.split("var KIND = {", 1)[1].split("};", 1)[0]
-        assert kinds.count("shape: 'round-rectangle'") == 8
-        for gone in ("'ellipse'", "'diamond'", "'hexagon'", "'tag'", "'octagon'"):
-            assert gone not in kinds, gone
+        cards = dict(re.findall(r"(\w+):\s*\{([^}]+)\}", kinds))
+        assert set(cards) == {
+            key.removeprefix("kind_") for key in EN if key.startswith("kind_")
+        }
+        for kind, card in cards.items():
+            assert "shape: 'round-rectangle'" in card, kind
 
     def test_the_label_ink_is_derived_from_the_card_fill(self):
         script = script_of(render_html(demo_graph()))

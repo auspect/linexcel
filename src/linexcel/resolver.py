@@ -31,6 +31,7 @@ from linexcel.external import (
     parse_external_refs,
     read_workbook_values,
 )
+from linexcel.formula_scope import reference_occurrences
 from linexcel.limits import limit_or_default
 from linexcel.loader import CachedValues
 from linexcel.refs import a1, parse_ref, parse_ref_detailed
@@ -930,39 +931,12 @@ class _ValueResolver:
 
 
 def _collect_ref_strings(ast_dict: dict) -> list[str]:
-    """Every reference a formula makes, excluding names it binds itself.
-
-    The parser reports a ``LET`` binding, and a ``LAMBDA`` parameter, as a
-    ``Reference`` node, because syntactically it looks like one. It is not: the
-    name is local to the formula and points at no cell, so treating it as a
-    reference put a node on the graph for every intermediate a modeller happened
-    to name. A formula's own bindings are its business; the graph shows the
-    cells, and the LET is visible in that cell's step decomposition.
-    """
-    bound = _bound_names(ast_dict)
-    refs: list[str] = []
-
-    def walk(node) -> None:
-        if isinstance(node, dict):
-            if node.get("node_type") == "Reference":
-                ref = node.get("reference")
-                if ref and str(ref).upper() not in bound:
-                    refs.append(str(ref))
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(ast_dict)
-    # dedupe preserving order
-    seen: set[str] = set()
-    out = []
-    for r in refs:
-        if r not in seen:
-            seen.add(r)
-            out.append(r)
-    return out
+    """Workbook references, deduplicated only after resolving lexical scope."""
+    return list(
+        dict.fromkeys(
+            ref for ref, local in reference_occurrences(ast_dict) if not local
+        )
+    )
 
 
 def _range_end_refs(ast_dict: dict) -> set[str]:
@@ -991,46 +965,6 @@ def _range_end_refs(ast_dict: dict) -> set[str]:
 
     walk(ast_dict, False)
     return ends
-
-
-def _bound_names(ast_dict: dict) -> set[str]:
-    """Upper-cased names bound by any ``LET`` or ``LAMBDA`` in the formula.
-
-    ``LET(n1, v1, [n2, v2, ...], calc)`` binds the even-indexed arguments before
-    the trailing calculation; ``LAMBDA(p1, ..., calc)`` binds every argument but
-    the last. Only bare identifiers count. ``LET(A1, ...)`` is not legal Excel,
-    so a name that parses as a real reference is left alone.
-    """
-    bound: set[str] = set()
-
-    def walk(node) -> None:
-        if isinstance(node, dict):
-            if node.get("node_type") == "Function":
-                name = str(node.get("name") or "").upper()
-                args = node.get("args") or []
-                if name == "LET":
-                    indices = range(0, max(len(args) - 1, 0), 2)
-                elif name == "LAMBDA":
-                    indices = range(max(len(args) - 1, 0))
-                else:
-                    indices = range(0)
-                for index in indices:
-                    arg = args[index]
-                    if not isinstance(arg, dict):
-                        continue
-                    if arg.get("node_type") != "Reference":
-                        continue
-                    text = str(arg.get("reference") or "")
-                    if text and parse_ref_detailed(text, default_sheet="") is None:
-                        bound.add(text.upper())
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(ast_dict)
-    return bound
 
 
 def prepare_external_formulas(
