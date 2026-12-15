@@ -189,6 +189,10 @@ def analyze(
             execution=execution,
             **kwargs,
         )
+    except MemoryError:
+        # This process ran out reading the worker's graph back: a limit to
+        # name (linexcel.cli), not a fault of the file.
+        raise
     except Exception as exc:
         # Frontière publique : transformer l'erreur brute (BadZipFile, Rust)
         # en message clair sur le vrai problème.

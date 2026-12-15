@@ -111,6 +111,27 @@ def test_running_out_of_memory_after_the_analysis_names_the_limit(
     ]
 
 
+def test_running_out_of_memory_reading_the_worker_graph_names_the_limit(
+    workbook_path, monkeypatch, capsys
+):
+    """Reading the worker's result back is the parent's work too."""
+    from linexcel import execution
+
+    read_json = execution._read_json
+
+    def read_without_memory(path):
+        if path.name == "result.json":
+            raise MemoryError
+        return read_json(path)
+
+    monkeypatch.setattr(execution, "_read_json", read_without_memory)
+    assert main(["analyze", str(workbook_path), "--no-html", "--json", "-"]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith("linexcel: memory_limit:")
+    assert "--memory-mb" in captured.err
+    assert captured.out == ""
+
+
 def test_deterministic_only_is_the_default(workbook_path, tmp_path, monkeypatch):
     # An AI call in the default mode would reach aidoc; make that fatal.
     def _fail(*args, **kwargs):
