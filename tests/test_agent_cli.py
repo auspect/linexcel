@@ -146,6 +146,38 @@ def reader(tmp_path_factory):
     return Agent(folder)
 
 
+#: Five seconds of a build are kept to publish it. With 25 of these 30 gone
+#: before its worker starts, none are left to read a sheet in.
+SPENT = ("--seconds", 30)
+
+
+def lose_time(monkeypatch):
+    """Make the builds of this process start 25 seconds late.
+
+    A budget just short of those five seconds would do the same on a fast
+    machine, but leaves them alone to start the worker and publish: a slow one
+    takes longer, is killed and publishes nothing.
+    """
+    from linexcel import file_index
+
+    monkeypatch.setattr(file_index, "wall_clock", lambda: time.time() - 25)
+
+
+@pytest.fixture
+def out_of_time(agent, monkeypatch, capsysbinary):
+    """Runs a command whose build has no time left to read any sheet."""
+    from linexcel.cli import main
+
+    def run(*argv):
+        with monkeypatch.context() as late:
+            lose_time(late)
+            late.chdir(agent.folder)
+            assert main([*argv, *map(str, SPENT), *agent.data]) == 3
+        return json.loads(capsysbinary.readouterr().out)
+
+    return run
+
+
 def ids(*pages):
     return [item["id"] for page in pages for item in page["items"]]
 
@@ -263,17 +295,15 @@ def test_a_first_question_ends_before_the_shell_of_an_agent_gives_up(agent):
     assert agent.retry(error)["items"][0]["formulas"] == ROWS + 4
 
 
-def test_sheets_the_time_limit_left_out_are_unknown_never_empty(agent):
-    # Five seconds are kept to publish an import, so none are left to read in.
-    few = ("--seconds", 4.9)
-    stopped = agent.run("index", "book.xlsx", *few, code=3)
+def test_sheets_the_time_limit_left_out_are_unknown_never_empty(agent, out_of_time):
+    stopped = out_of_time("index", "book.xlsx")
     assert stopped["error"]["limit"] == "--seconds" and stopped["snapshot"]
-    reply = agent.run("sheets", "book.xlsx", *few)
+    reply = agent.run("sheets", "book.xlsx", *SPENT)
     assert {sheet["status"] for sheet in reply["items"]} == {"not_imported"}
     assert {sheet["formulas"] for sheet in reply["items"]} == {None}
     assert reply["coverage"]["complete"] is False and reply["warnings"]
     for workbook in ("book.xlsx", "@" + stopped["snapshot"]):
-        error = agent.error("cell", workbook, "Data!B2", *few, code=3)
+        error = agent.error("cell", workbook, "Data!B2", *SPENT, code=3)
         assert error["limit"] == "--seconds"
     assert error["retry"] is None  # A snapshot alone cannot be imported again.
     # The default budget is larger: nothing incomplete satisfies it.
@@ -432,10 +462,9 @@ def test_a_rebuild_that_storage_kills_leaves_the_partial_index(
     [(420, False, "about 420 s"), (3600, True, "more than 3600 s")],
 )
 def test_a_stopped_build_says_how_long_the_whole_one_takes(
-    agent, estimate, beyond, said
+    agent, out_of_time, estimate, beyond, said
 ):
-    few = ("--seconds", 4.9)
-    agent.run("index", "book.xlsx", *few, code=3)
+    out_of_time("index", "book.xlsx")
     (index,) = (agent.folder / "data").rglob("index-*.sqlite")
     # The import of a workbook large enough to be measured writes this.
     measured = json.dumps({"seconds": estimate, "beyondMaximum": beyond})
@@ -446,7 +475,7 @@ def test_a_stopped_build_says_how_long_the_whole_one_takes(
             (measured,),
         )
         db.commit()
-    error = agent.error("cell", "book.xlsx", "Data!B2", *few, code=3)
+    error = agent.error("cell", "book.xlsx", "Data!B2", *SPENT, code=3)
     assert said in error["message"]
     assert error["retry"][-1] == "3600"
 
@@ -484,20 +513,22 @@ def test_a_memory_limit_is_named_and_its_retry_works(agent):
         (("--storage-mb", 12), 13, True, False),  # The disk holds hardly more.
         (("--storage-mb", 1), 500, False, True),  # Refused before any build.
         ((), 12, True, False),  # The disk itself is the limit.
-        (("--seconds", 4.9), 500, True, True),
+        (SPENT, 500, True, True),
         (("--seconds", 0.01), 500, False, True),  # Killed.
-        (("--storage-mb", 12, "--seconds", 4.9), 500, True, True),
+        (("--storage-mb", 12, *SPENT), 500, True, True),
         (("--memory-mb", 128), 500, False, True),
     ],
 )
 def test_a_retry_is_never_a_command_that_just_failed(
-    agent, small_disk, op, stop, capacity, partial, solved
+    agent, small_disk, monkeypatch, op, stop, capacity, partial, solved
 ):
     """Following every retry ends: in an answer, or in an error without one.
 
     ``partial``: the stopped build publishes what it read, which is an answer
     for the questions about the whole workbook.
     """
+    if "--seconds" in stop:
+        lose_time(monkeypatch)
     book = agent.folder / "wide.xlsx"
     save_wide(book)
     if "--memory-mb" in stop:
