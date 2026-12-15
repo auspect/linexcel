@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source-code folds and `scripts/verify_llms.py` registered as the `llms` gate
   in `scripts/check.py`, `ci.yml` and `docs.yml`. `docs/formualizer_upgrade_plan.md`
   is now listed under Audits and `Optional`, archived `docs/history/pre-1.15/*`
-  references link to their GitHub source files so every internal Markdown link
-  resolves, and `README.md` and `docs/index.md` link to
+  references use their published site URLs so they stay off `llms.txt` while
+  keeping readers on the docs site and resolving every internal link, and
+  `README.md` and `docs/index.md` link to
   `https://auspect.github.io/linexcel/llms.txt`.
 
 ### Changed
