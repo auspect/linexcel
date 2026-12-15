@@ -408,6 +408,30 @@ def test_a_rebuild_that_storage_kills_leaves_the_partial_index(
     assert len(calls) == 1  # Tried once with that much space, not at each read.
 
 
+@pytest.mark.parametrize(
+    "estimate, beyond, said",
+    [(420, False, "about 420 s"), (3600, True, "more than 3600 s")],
+)
+def test_a_stopped_build_says_how_long_the_whole_one_takes(
+    agent, estimate, beyond, said
+):
+    few = ("--seconds", 4.9)
+    agent.run("index", "book.xlsx", *few, code=3)
+    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
+    # The import of a workbook large enough to be measured writes this.
+    measured = json.dumps({"seconds": estimate, "beyondMaximum": beyond})
+    with closing(sqlite3.connect(index)) as db:
+        db.execute(
+            "UPDATE metadata SET value=json_set(value,'$.importEstimate',json(?)) "
+            "WHERE key='meta'",
+            (measured,),
+        )
+        db.commit()
+    error = agent.error("cell", "book.xlsx", "Data!B2", *few, code=3)
+    assert said in error["message"]
+    assert error["retry"][-1] == "3600"
+
+
 def test_a_memory_limit_is_named_and_its_retry_works(agent):
     # A part that unpacks to more than the limit; blanks weigh nothing zipped.
     book = agent.folder / "book.xlsx"

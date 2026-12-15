@@ -582,14 +582,18 @@ class FileIndexes:
         error = self.limit(index.stopped, limits, "import", index.snapshot)
         if error.retry and index.stopped == "--seconds":
             estimate = index.store.meta.get("importEstimate")
+            if estimate is None:
+                time_needed = f"it can take up to {MAX_TASK_SECONDS} s"
+            elif estimate["beyondMaximum"]:
+                time_needed = (
+                    f"the whole workbook needs more than {MAX_TASK_SECONDS} s, the "
+                    "longest allowed, which reads as much of it as possible"
+                )
+            else:
+                time_needed = f"allow it about {estimate['seconds']} s"
             error.message += (
                 " What was read is kept, but a build starts from the beginning: "
-                + (
-                    f"allow it about {estimate['seconds']} s"
-                    if estimate
-                    else f"it can take up to {MAX_TASK_SECONDS} s"
-                )
-                + ", with a tool that waits as long or in the background."
+                f"{time_needed}, with a tool that waits as long or in the background."
             )
         return error
 
