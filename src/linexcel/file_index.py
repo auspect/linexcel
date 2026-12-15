@@ -62,6 +62,8 @@ _INPUT_ERRORS = frozenset(
     }
 )
 _BUILD_NOTE = "fileBuild"
+#: Beside a partial index: the limits of a later build that held no more.
+_ATTEMPT = "attempt.json"
 
 
 @dataclass(frozen=True)
@@ -87,7 +89,7 @@ class Limits:
 
     def room(self, index: Index | None = None) -> int:
         """MiB the data directory can still take, once ``index`` is replaced."""
-        used = self.storage_used - (index.bytes if index else 0)
+        used = max(0, self.storage_used - (index.bytes if index else 0))
         return self.storage_mb - used // MiB
 
 
@@ -129,7 +131,7 @@ class Index:
     #: The option whose limit ended the import early, and its value.
     stopped: str | None
     stopped_at: float | None
-    #: MiB the data directory could still take when the build started.
+    #: ``Limits.room`` of the last build tried for this snapshot.
     room: int
 
     def __enter__(self) -> Index:
@@ -179,6 +181,15 @@ def _stopped(meta: dict[str, Any]) -> str | None:
         entry.get("reason") == "time_budget" for entry in meta.get("diagnostics", [])
     )
     return "--seconds" if unfinished or "time_budget" in reasons else None
+
+
+def _note(stopped: str | None, limits: Limits, room: int) -> dict[str, Any]:
+    at = limits.seconds if stopped == "--seconds" else limits.storage_mb
+    return {"stopped": stopped, "stoppedAt": at if stopped else None, "room": room}
+
+
+def _cells(meta: dict[str, Any]) -> int:
+    return meta["formulaCount"] + meta["inputCount"]
 
 
 class FileIndexes:
@@ -283,8 +294,16 @@ class FileIndexes:
         if note.get("snapshot") != snapshot:
             store.close()
             return None
+        if note["stopped"]:
+            with suppress(OSError, ValueError):
+                note.update(json.loads((path.parent / _ATTEMPT).read_text("utf-8")))
         return Index(
-            snapshot, store, True, note["stopped"], note["stoppedAt"], note["room"]
+            snapshot,
+            store,
+            True,
+            note["stopped"],
+            note["stoppedAt"],
+            note.get("room", 0),
         )
 
     def _sufficient(self, snapshot: str) -> Index | None:
@@ -296,8 +315,11 @@ class FileIndexes:
         if index.stopped == "--seconds":
             more = limits.seconds > (index.stopped_at or 0)
         else:
-            # A quota can stay the same while what else it covers goes.
-            more = limits.room(index) > index.room
+            # A quota can stay the same while what else it covers goes. The
+            # default one follows the free space of the disk, which other
+            # programs move all the time: only a real gain is worth a build.
+            least = 0 if self.request.storage_mb else index.room // 10
+            more = limits.room(index) > index.room + least
         if not more:
             return index
         index.store.close()
@@ -314,12 +336,19 @@ class FileIndexes:
         builds.mkdir(exist_ok=True)
         key = self._record().stem
         with self._locked(builds / f"{key}.lock", limits) as waited:
-            # Whoever held the lock has just built what this request wants.
-            if waited and (index := self._sufficient(source.snapshot)):
-                return index
+            if waited:
+                # Whoever held the lock has just built what this request wants,
+                # or at least changed what the data directory holds.
+                if index := self._sufficient(source.snapshot):
+                    return index
+                limits = Limits.of(self.request)
+            # Measured at once, as ``_sufficient`` will compare it.
+            if existing := self._open(source.snapshot):
+                existing.store.close()
+            room = limits.room(existing)
             staging = builds / f"{key}.{secrets.token_hex(4)}"
             try:
-                return self._import(source, staging, limits)
+                return self._import(source, staging, limits, room)
             finally:
                 delete_released([staging], 10)
 
@@ -338,7 +367,9 @@ class FileIndexes:
                 time.sleep(0.05)
             yield waited
 
-    def _import(self, source: Source, staging: Path, limits: Limits) -> Index:
+    def _import(
+        self, source: Source, staging: Path, limits: Limits, room: int
+    ) -> Index:
         """Import a copy of the source in the isolated worker, then publish it.
 
         The worker reads exactly the bytes that were hashed: a workbook saved
@@ -374,29 +405,54 @@ class FileIndexes:
                 error = json.loads(result.read_text("utf-8")).get("error")
                 failure = run.classified(error) if error else None
         if failure is not None:
+            if failure["kind"] == "storage_limit":
+                note = _note("--storage-mb", limits, room)
+                if index := self._no_better(source.snapshot, note):
+                    return index
             raise self._failed(failure, limits)
-        return self._publish(source.snapshot, task / INDEX_FILENAME, limits)
+        return self._publish(source.snapshot, task / INDEX_FILENAME, limits, room)
 
-    def _publish(self, snapshot: str, built: Path, limits: Limits) -> Index:
+    def _no_better(
+        self, snapshot: str, note: dict[str, Any], cells: int = 0
+    ) -> Index | None:
+        """The partial index there is, when a new build holds no more cells.
+
+        It stays as it is, and its cursors with it. The limits that got no
+        further are written beside it, so that they are not tried again.
+        """
+        index = self._open(snapshot)
+        if index is None:
+            return None
+        if index.stopped is None or _cells(index.store.meta) < cells:
+            index.store.close()
+            return None
+        _write_json(index.store.path.parent / _ATTEMPT, note)
+        return replace(
+            index,
+            stopped=note["stopped"],
+            stopped_at=note["stoppedAt"],
+            room=note["room"],
+        )
+
+    def _publish(self, snapshot: str, built: Path, limits: Limits, room: int) -> Index:
         with WorkbookIndex(built, writable=True) as store:
-            stopped = _stopped(store.meta)
-            stopped_at = limits.seconds if stopped == "--seconds" else limits.storage_mb
-            note = {
-                "snapshot": snapshot,
-                "stopped": stopped,
-                "stoppedAt": stopped_at if stopped else None,
-                "room": limits.room(),
-            }
-            store.set_note(_BUILD_NOTE, json.dumps(note))
+            stopped, cells = _stopped(store.meta), _cells(store.meta)
+            note = _note(stopped, limits, room)
+            store.set_note(_BUILD_NOTE, json.dumps({"snapshot": snapshot, **note}))
         if stopped and (existing := self._open(snapshot)):
             with existing:
                 if existing.stopped is None:
                     raise self.limit(stopped, limits, "import", snapshot)
+            # As many cells, with more of their sources known, is better.
+            least = cells if stopped == "--storage-mb" else cells + 1
+            if index := self._no_better(snapshot, note, least):
+                return index
         # Named first, so that no other command takes it for an orphan.
         self._remember(snapshot, prune=False)
         path = self._index_path(snapshot)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
+            delete_released([path.parent / _ATTEMPT])
             once_released(lambda: built.replace(path), 10)
         except PermissionError:
             raise self._error(
@@ -568,7 +624,7 @@ class FileIndexes:
             value, unit = limits.storage_mb, "MiB"
             message = "The data directory would hold more than allowed"
             ask = replace(request, storage_mb=None) if value < more.storage_mb else None
-            most = "Free some space on its disk."
+            most = "Free some space on its disk, then run linexcel index --rebuild."
         if request.workbook.startswith("@"):
             ask, most = None, "Give the path of the workbook to index it again."
         return self._error(

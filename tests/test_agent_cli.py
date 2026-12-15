@@ -8,6 +8,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import signal
@@ -18,6 +19,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 from openpyxl import Workbook
@@ -314,6 +316,96 @@ def test_space_freed_in_the_data_directory_completes_an_index(agent):
     other.unlink()
     (index,) = agent.run("index", "wide.xlsx", *quota)["items"]
     assert index["formulas"] == 16
+
+
+def imported(reply):
+    return sum(sheet["status"] == "complete" for sheet in reply["items"])
+
+
+def test_more_storage_that_is_still_too_little_settles_at_once(agent):
+    save_wide(agent.folder / "wide.xlsx")
+    first = agent.run("index", "wide.xlsx", "--storage-mb", 12, code=3)
+    before = imported(agent.run("sheets", "@" + first["snapshot"]))
+    agent.run("index", "wide.xlsx", "--storage-mb", 15, code=3)
+    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
+    built = index.stat().st_mtime_ns
+    pages = agent.drain("sheets", "wide.xlsx", "--storage-mb", 15, "--limit", 5)
+    assert ids(*pages) == [f"S{number}" for number in range(1, 17)]
+    assert index.stat().st_mtime_ns == built  # Reading built nothing again.
+    # The first index is on disk while the second is built: it leaves less
+    # room than before, and what it holds is not given up for less.
+    assert sum(map(imported, pages)) >= before > 0
+
+
+def test_an_index_whose_note_has_no_room_is_read(agent):
+    save_wide(agent.folder / "wide.xlsx")
+    little = ("--storage-mb", 12)
+    agent.run("index", "wide.xlsx", *little, code=3)
+    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
+    with closing(sqlite3.connect(index)) as db:
+        changed = db.execute(
+            "UPDATE metadata SET value=json_remove(value,'$.room') "
+            "WHERE key='fileBuild' AND json_extract(value,'$.room') IS NOT NULL"
+        )
+        assert changed.rowcount == 1
+        db.commit()
+    assert len(agent.drain("sheets", "wide.xlsx", *little, "--limit", 5)) == 4
+
+
+@pytest.fixture
+def small_disk(agent, monkeypatch, capsysbinary):
+    """Asks in this process, on a disk whose free space the test sets."""
+    from linexcel import web_limits
+    from linexcel.cli import main
+
+    monkeypatch.chdir(agent.folder)
+    disk = SimpleNamespace(total=100 * 2**30, used=0, free=0)
+    monkeypatch.setattr(web_limits.shutil, "disk_usage", lambda _: disk)
+
+    def ask(free_mb, *argv):
+        disk.free = free_mb * 2**20
+        main([*map(str, argv), *agent.data])
+        return json.loads(capsysbinary.readouterr().out)
+
+    return ask
+
+
+def test_free_space_that_comes_and_goes_rebuilds_nothing(agent, small_disk):
+    save_wide(agent.folder / "wide.xlsx")
+    assert small_disk(12, "index", "wide.xlsx")["error"]["limit"] == "--storage-mb"
+    argv = ("sheets", "wide.xlsx", "--limit", 5)
+    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
+    # What the index took came out of the free space; others move it a little.
+    free = 12 - math.ceil(index.stat().st_size / 2**20)
+    reply = small_disk(free, *argv)
+    assert small_disk(free + 1, *argv) == reply
+    cursor = reply["page"]["cursor"]
+    assert small_disk(free, *argv, "--cursor", cursor)["items"][0]["id"] == "S6"
+    # Space that makes a difference completes the index.
+    assert small_disk(500, *argv)["coverage"]["complete"] is True
+
+
+def test_a_rebuild_that_storage_kills_leaves_the_partial_index(
+    agent, small_disk, monkeypatch
+):
+    from linexcel import file_index
+    from linexcel._process_budget import WorkerRun
+
+    save_wide(agent.folder / "wide.xlsx")
+    small_disk(12, "index", "wide.xlsx")
+    argv = ("sheets", "wide.xlsx", "--limit", 5)
+    partial = small_disk(6, *argv)
+    calls = []
+
+    def killed(_, root, **limits):
+        calls.append(limits)
+        (root / "stderr.txt").write_bytes(b"")
+        return WorkerRun("storage_limit", 1, False, {})
+
+    monkeypatch.setattr(file_index, "supervise", killed)
+    for _ in range(2):
+        assert small_disk(60, *argv)["items"] == partial["items"]
+    assert len(calls) == 1  # Tried once with that much space, not at each read.
 
 
 def test_a_memory_limit_is_named_and_its_retry_works(agent):
