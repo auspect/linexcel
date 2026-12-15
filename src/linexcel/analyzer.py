@@ -111,7 +111,7 @@ def _longest_dep_chain(nodes: dict[str, Any], edges: dict) -> int:
     cellish = {
         nid
         for nid, node in nodes.items()
-        if node.get("kind") in {"cell", "group", "input", "misc"}
+        if node.get("kind") in {"cell", "group", "input", "array_result", "misc"}
     }
     adjacency: dict[str, set[str]] = {}
     for edge in edges.values():

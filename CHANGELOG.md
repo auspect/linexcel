@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
+  and recalculating a formula. A local `Rate` can shadow a workbook name
+  without adding a false dependency or returning `#VALUE!`. Both `serve` and
+  `analyze` keep real workbook reads in initializers and outside the local
+  scope. Excel's `_xlpm.` parameters no longer appear as sources in reports.
+- When a formula builds a range from local names that `serve` cannot resolve,
+  the graph still shows the known sources and the calculation explains
+  which reference it could not follow.
+- After upgrading, `linexcel serve` asks you to reimport each existing project
+  once to rebuild its dependencies. The original workbook is kept.
+- `linexcel analyze` links referenced array results to the formula that owns
+  them. Targeted reports retain the owner and individual result cells keep
+  their row and column labels. Saved results of legacy arrays and dynamic
+  spills are identified as formula caches. For a single cell, the report
+  compares saved and recalculated values when both are available. For a
+  range, it shows one value per sampled cell.
+
 ### Added
 
 - `linexcel inspect`, `index`, `sheets` and `cell`: four commands for scripts
@@ -21,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `linexcel analyze` is unchanged.
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
   any agent, that changes it.
+- Build-time `llms.txt` and per-page rendered Markdown (`.../index.md`) via
+  `mkdocs-llmstxt` (in the `docs` extra), configured in `mkdocs.yml` without
+  `llms-full.txt`, with `scripts/llms_preprocess.py` stripping mkdocstrings
+  source-code folds and `scripts/verify_llms.py` registered as the `llms` gate
+  in `scripts/check.py`, `ci.yml` and `docs.yml`. `docs/formualizer_upgrade_plan.md`
+  is now listed under Audits and `Optional`, archived `docs/history/pre-1.15/*`
+  references use their published site URLs so they stay off `llms.txt` while
+  keeping readers on the docs site and resolving every internal link, and
+  `README.md` and `docs/index.md` link to
+  `https://auspect.github.io/linexcel/llms.txt`.
 
 ### Changed
 

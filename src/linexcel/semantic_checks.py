@@ -21,6 +21,7 @@ from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from openpyxl.workbook.defined_name import DefinedName
 
 from linexcel.engine import _open_workbook, is_too_deep
+from linexcel.formula_scope import reference_occurrences
 
 # Expected results use Excel's number-before-text comparison ordering and
 # date serial arithmetic. Literal and referenced operands are both exercised.
@@ -184,68 +185,38 @@ def _constant_name_references(
         if item.get("scope") in {"sheet", "workbook"}
     }
     sheets = {name.casefold() for name in evidence.get("sheets", []) if name}
-    pending = [(ast, frozenset())]
-    while pending:
-        part, bound = pending.pop()
-        if not isinstance(part, dict):
+    for reference, local in reference_occurrences(ast):
+        if local:
             continue
-        if part.get("node_type") == "Reference":
-            reference = part.get("reference", "")
-            qualifier, separator, name = reference.rpartition("!")
-            if not separator:
-                name = reference
-                if name.casefold() in bound:
-                    continue
-                active_sheet = (sheet or "").casefold()
-            else:
-                if qualifier.startswith("'") and qualifier.endswith("'"):
-                    qualifier = qualifier[1:-1].replace("''", "'")
-                active_sheet = qualifier.casefold()
-                if active_sheet not in sheets:
-                    continue
-            definition = definitions.get((active_sheet, name.casefold()))
-            if definition is None:
-                definition = definitions.get(("", name.casefold()))
-            expression = definition.get("expression") if definition else None
-            if isinstance(expression, str) and not is_too_deep(expression):
-                try:
-                    parsed = fz.parse(
-                        expression if expression.startswith("=") else "=" + expression
-                    ).to_dict()
-                except Exception:
-                    continue
-                if _literal_kind(parsed) in {"number", "text"}:
-                    return True
-                if (
-                    parsed.get("node_type") == "UnaryOp"
-                    and parsed.get("operator") in {"+", "-"}
-                    and _literal_kind(parsed.get("operand", {})) == "number"
-                ):
-                    return True
-        if part.get("node_type") == "Function":
-            name = str(part.get("name", "")).upper().removeprefix("_XLFN.")
-            args = part.get("args", [])
-            if name == "LET" and len(args) >= 3 and len(args) % 2 == 1:
-                scoped = bound
-                for index in range(0, len(args) - 1, 2):
-                    pending.append((args[index + 1], scoped))
-                    binding = args[index].get("reference", "")
-                    scoped = scoped | {binding.casefold()}
-                pending.append((args[-1], scoped))
+        qualifier, separator, name = reference.rpartition("!")
+        if not separator:
+            name = reference
+            active_sheet = (sheet or "").casefold()
+        else:
+            if qualifier.startswith("'") and qualifier.endswith("'"):
+                qualifier = qualifier[1:-1].replace("''", "'")
+            active_sheet = qualifier.casefold()
+            if active_sheet not in sheets:
                 continue
-            if name == "LAMBDA" and args:
-                scoped = bound | {
-                    arg.get("reference", "").casefold() for arg in args[:-1]
-                }
-                pending.append((args[-1], scoped))
+        definition = definitions.get((active_sheet, name.casefold()))
+        if definition is None:
+            definition = definitions.get(("", name.casefold()))
+        expression = definition.get("expression") if definition else None
+        if isinstance(expression, str) and not is_too_deep(expression):
+            try:
+                parsed = fz.parse(
+                    expression if expression.startswith("=") else "=" + expression
+                ).to_dict()
+            except Exception:
                 continue
-        for value in part.values():
-            if isinstance(value, dict):
-                pending.append((value, bound))
-            elif isinstance(value, list):
-                pending.extend(
-                    (item, bound) for item in value if isinstance(item, dict)
-                )
+            if _literal_kind(parsed) in {"number", "text"}:
+                return True
+            if (
+                parsed.get("node_type") == "UnaryOp"
+                and parsed.get("operator") in {"+", "-"}
+                and _literal_kind(parsed.get("operand", {})) == "number"
+            ):
+                return True
     return False
 
 

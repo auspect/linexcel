@@ -520,6 +520,10 @@ Planned:
 | [Languages](https://auspect.github.io/linexcel/guide/languages/)                        | The nine supported locales                                               |
 | [Data handling](https://auspect.github.io/linexcel/guide/data-handling/)                | What leaves the machine, and when                                        |
 | [API reference](https://auspect.github.io/linexcel/api/result/)                         | `LineageResult`, `analyzer`, `aidoc`, `powerquery`, `external`, … |
+| [LLM documentation index (`llms.txt`)](https://auspect.github.io/linexcel/llms.txt)     | Machine-readable index of the docs with per-page Markdown links          |
+
+For coding agents and LLM tools, the documentation index is published at
+[https://auspect.github.io/linexcel/llms.txt](https://auspect.github.io/linexcel/llms.txt).
 
 ## Sample output
 
