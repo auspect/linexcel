@@ -638,6 +638,35 @@ def test_calc_stops_at_its_time_limit_and_the_retry_works(agent):
         assert agent.retry(error)["items"][0]["calculated"]["value"] == 30
 
 
+def test_calc_out_of_memory_asks_for_more_until_there_is_no_more(
+    agent, monkeypatch, capsysbinary
+):
+    from linexcel import file_index
+    from linexcel._process_budget import WorkerRun
+    from linexcel.cli import main
+
+    snapshot = agent.run("index", "book.xlsx")["snapshot"]
+    monkeypatch.chdir(agent.folder)
+
+    def refused(_, root, **limits):
+        (root / "stderr.txt").write_bytes(b"")
+        return WorkerRun("memory_limit", 1, True, {})
+
+    monkeypatch.setattr(file_index, "supervise", refused)
+    for workbook in ("book.xlsx", "@" + snapshot):
+        argv = ["calc", workbook, "Data!B2", "--memory-mb", "128", *agent.data]
+        asked = []
+        while argv:
+            assert main(argv) == 3
+            asked.append(sorted(argv))
+            error = json.loads(capsysbinary.readouterr().out)["error"]
+            assert (error["code"], error["limit"]) == ("limit", "--memory-mb")
+            assert "calculation" in error["message"]
+            argv = (error["retry"] or [None])[1:]
+            assert sorted(argv) not in asked
+        assert len(asked) > 1
+
+
 def test_an_error_stays_within_the_byte_limit(agent):
     book = Workbook()
     book.active.title = "S"
