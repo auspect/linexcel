@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `linexcel inspect`, `index`, `sheets` and `cell`: four commands for scripts
+  and coding agents. Each answers one question about a workbook path with one
+  JSON line of at most 25 items and 16 KiB, with a cursor for the rest. An
+  error is a JSON line as well: it names the limit that stopped the work and
+  gives a command to run next. The first question builds the index of
+  `linexcel serve`, in the same isolated worker and within the same limits; it
+  is reused until the bytes of the workbook change. See
+  [Ask one question at a time](docs/guide/cli.md#ask-one-question-at-a-time).
+  `linexcel analyze` is unchanged.
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
   any agent, that changes it.
 

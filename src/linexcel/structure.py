@@ -11,16 +11,28 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass
+from pathlib import Path, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
+from xml.etree import ElementTree as ET
 
 from openpyxl import load_workbook
 
 from linexcel.external import read_external_links
 from linexcel.limits import limit_or_default
-from linexcel.loader import MAX_CELLS_PER_SHEET, MAX_DENSE_CELLS, declared_cells
+from linexcel.loader import (
+    _DIMENSION_WINDOW,
+    MAX_CELLS_PER_SHEET,
+    MAX_DENSE_CELLS,
+    declared_cells,
+)
+from linexcel.refs import parse_ref
 from linexcel.tables import _collect_defined_names, _force_dimensions
 
 MAX_NODES_PER_SHEET = 400
+#: Names and relations of a workbook of thousands of sheets fit many times over.
+MAX_WORKBOOK_PART = 16 * 1024 * 1024
+_DECLARED_RE = re.compile(rb'<dimension[^>]*\sref="([A-Z0-9:]+)"')
 
 _SHEET_PART_RE = re.compile(r"xl/worksheets/sheet\d+\.xml")
 
@@ -44,6 +56,65 @@ def read_structure(data: bytes) -> Structure:
     finally:
         owb.close()
     return Structure(sheet_dims, defined_names)
+
+
+def declared_workbook(path: Path) -> dict[str, Any]:
+    """The sheets and linked workbooks a package names, without its cells.
+
+    ``declared`` is the rectangle a sheet claims to use, which one stray cell
+    can stretch to millions; ``None`` when it claims none. An OLE add-in has
+    neither sheets nor links to read here. Raises ``ValueError`` on a package
+    that is not a workbook.
+    """
+    from linexcel.lazy_store import _part, _relationships, _rid
+    from linexcel.macros import OLE_MAGIC
+
+    with path.open("rb") as source:
+        if source.read(8).startswith(OLE_MAGIC):
+            return {"sheets": [], "externalWorkbooks": []}
+    main = "xl/workbook.xml"
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = {entry.filename: entry.file_size for entry in archive.infolist()}
+            if main not in members:
+                raise ValueError(f"the package has no {main}")
+            if members[main] > MAX_WORKBOOK_PART:
+                raise ValueError(f"its {main} unpacks to {members[main]} bytes")
+            workbook = ET.fromstring(archive.read(main))
+            parts = {
+                key: (kind, _part(main, target))
+                for key, (kind, target, _) in _relationships(archive, main).items()
+            }
+            sheets = []
+            for element in workbook.findall("{*}sheets/{*}sheet"):
+                _, part = parts.get(_rid(element), ("", ""))
+                declared = None
+                if part in members:
+                    with archive.open(part) as sheet:
+                        match = _DECLARED_RE.search(sheet.read(_DIMENSION_WINDOW))
+                    rect = parse_ref(match[1].decode("ascii")) if match else None
+                    if rect:
+                        declared = {"range": rect.to_a1(), "cells": rect.ncells}
+                sheets.append(
+                    {
+                        "name": element.get("name", ""),
+                        "state": element.get("state", "visible"),
+                        "declared": declared,
+                    }
+                )
+            books = []
+            for element in workbook.findall(
+                "{*}externalReferences/{*}externalReference"
+            ):
+                _, part = parts.get(_rid(element), ("", ""))
+                books += [
+                    PureWindowsPath(unquote(target)).name
+                    for kind, target, _ in _relationships(archive, part).values()
+                    if kind.endswith("/externalLinkPath")
+                ]
+    except (zipfile.BadZipFile, ET.ParseError, KeyError) as exc:
+        raise ValueError(f"the package is damaged: {exc}") from None
+    return {"sheets": sheets, "externalWorkbooks": books}
 
 
 def sheet_bytes(data: bytes) -> int:

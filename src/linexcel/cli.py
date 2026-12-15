@@ -13,9 +13,9 @@ import os
 import sys
 from pathlib import Path
 
-from linexcel import __version__
+from linexcel import __version__, agent_cli
 from linexcel.i18n import LANGUAGES
-from linexcel.web_limits import MAX_TASK_SECONDS
+from linexcel.web_limits import DEFAULT_WORKERS, MAX_TASK_SECONDS
 
 STORAGE_HELP = (
     "Disk quota in MiB for workspaces, pending uploads and task outputs "
@@ -45,6 +45,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--version", action="version", version=f"linexcel {__version__}"
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    agent_cli.add_commands(sub)
 
     library = sub.add_parser(
         "library", help="Search the deterministic workbook library."
@@ -143,7 +144,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--mount-path", default="")
     serve.add_argument("--data-dir", type=Path, default=Path.home() / ".linexcel")
-    serve.add_argument("--workers", type=int, default=2)
+    serve.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     serve.add_argument(
         "--memory-mb",
         type=int,
@@ -682,6 +683,9 @@ def _run_analyze(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in agent_cli.COMMANDS:
+        return agent_cli.main(argv)
     args = _build_parser().parse_args(argv)
     try:
         if args.command == "library":

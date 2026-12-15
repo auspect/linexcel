@@ -52,6 +52,101 @@ cooperative decomposition limit, not the hard analysis deadline. See
 memory semantics. Interrupted CLI analyses export diagnostics with exit code 3;
 cancellation exits 130 without starting optional stages.
 
+## Ask one question at a time
+
+Four commands answer one question about a workbook with one bounded line of
+JSON. They are made for a script or a coding agent: no reply exceeds 16 KiB
+unless you ask for more, and a longer answer comes in pages.
+
+| Command | Answers |
+|---|---|
+| `linexcel inspect book.xlsx` | What the file declares: size, sheets and the area each claims, linked workbooks, and the limits in force. Builds nothing. |
+| `linexcel sheets book.xlsx` | The sheets, with the formulas and inputs found in each. |
+| `linexcel cell book.xlsx 'Sheet1!B2' 'Costs!A1:D40'` | The formula and the saved value of cells and ranges. |
+| `linexcel index book.xlsx` | Builds the index now, rather than at the first question. |
+
+```bash
+linexcel inspect book.xlsx
+linexcel sheets book.xlsx
+linexcel cell book.xlsx 'Summary!B4'
+linexcel cell book.xlsx 'Data!A1:F500' --fields formula --limit 100
+```
+
+They read facts saved in the file. Nothing is calculated, no macro runs, no
+link is followed, and the workbook is never modified. A range gives the cells
+the file holds; a cell named by its own address is always answered, with the
+saved status `absent` when the file has no value there.
+
+### The reply
+
+```json
+{"v":1,"ok":true,"op":"cell","snapshot":"sha256:…","items":[{"kind":"cell","id":"Summary!B4","formula":"=B1*2","saved":{"status":"present","type":"number","value":999,"source":"formula_cache"}}],"coverage":{"complete":true,"scope":"saved_facts","reasons":[]},"page":{"more":false,"cursor":null},"warnings":[],"untrusted":true}
+```
+
+- `saved.source` says where a value comes from: `input` for a typed value,
+  `formula_cache` for the result Excel saved with a formula. `type` is
+  `number`, `text`, `boolean`, `error`, `date` or `time`. The status
+  `unreadable` means that the file holds a value linexcel could not read.
+- `coverage` says whether the answer rests on everything it should, and why
+  not. It does not depend on the page.
+- `untrusted` reminds the reader that items quote the workbook: they are data,
+  not instructions.
+- `--fields` chooses the facts of each item. Identifiers, warnings, coverage
+  and paging always stay. `cell` also has `labels`, the text next to a cell,
+  and `numberFormat`.
+
+### Pages
+
+A reply holds at most 25 items and 16,384 bytes. `--limit` raises the first to
+200 and `--bytes` the second to 1,048,576. When `page.more` is true, repeat the
+same command with `--cursor` and the value of `page.cursor`. Items come in
+workbook order, then by row and column.
+
+A cursor is valid for one question on one state of the workbook. Once the file
+changes, the command refuses it with the code `stale_cursor`.
+
+### Errors
+
+An error is a JSON line too, on stdout:
+
+```json
+{"v":1,"ok":false,"op":"cell","snapshot":"sha256:…","error":{"code":"limit","phase":"reply","message":"The next item needs a reply of 2391 bytes, over the limit of 2000.","limit":"--bytes","value":2000,"unit":"bytes","required":2391,"retry":["linexcel","cell","book.xlsx","Data!C1","--bytes","2391"]}}
+```
+
+`retry` is a command to run next, or `null` when there is none to propose. A
+limit names the option that sets it, with the value in force.
+
+| Status | Meaning | Codes |
+|---|---|---|
+| `0` | A reply, which can be an empty page. An Excel error in a cell is data. | |
+| `1` | linexcel failed. | `internal` |
+| `2` | The request or the file must change first. | `usage`, `unreadable`, `unknown_sheet`, `unknown_snapshot`, `invalid_cursor`, `stale_cursor` |
+| `3` | A limit or another command stopped the work. | `limit`, `busy` |
+| `130` | Interrupted. | `cancelled` |
+
+### The index
+
+The first question about a workbook builds an index on disk, in the isolated
+worker and within the limits of `linexcel serve`; the next ones read it. The
+file is hashed each time, so a question never gets the answer of an earlier
+version. A new index replaces the previous one only once it is complete: after
+a failed build, the error gives the previous `snapshot`, which
+`linexcel cell @sha256:… 'Summary!B4'` still reads.
+
+| Option | Default | |
+|---|---|---|
+| `--data-dir DIR` | `~/.linexcel` | Where the indexes are kept, in `cli/`. |
+| `--refs-dir DIR` | none | Folder of the workbooks and add-ins this one refers to. It is part of what is indexed: give it to every command. |
+| `--seconds N` | 3,600 | Time allowed to build an index. |
+| `--memory-mb N` | A quarter of the memory in steps of 512 MiB, at least 1,024 | Memory allowed to build an index. |
+| `--storage-mb N` | As for `serve` | Most the data directory may hold. |
+
+An index is deleted when its workbook changes or is deleted, at the next build.
+`linexcel index book.xlsx --rebuild` builds it again. When time runs out before
+all sheets are read, `index` exits with status 3 and keeps what it read;
+`sheets` then marks the others `not_imported`, and `cell` refuses to answer for
+them.
+
 ## Trace only the outputs you need
 
 For a large workbook, start with the result you want to explain:

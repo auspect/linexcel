@@ -11,16 +11,17 @@ import json
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 
 import pytest
 from openpyxl import Workbook
-
-pytestmark = pytest.mark.xfail(strict=True, reason="written before the commands")
+from openpyxl.worksheet.formula import ArrayFormula
 
 DEFAULT_ITEMS, DEFAULT_BYTES = 25, 16 * 1024
 ROWS = 40
@@ -39,6 +40,9 @@ def save(path, cell_b2="=A2*2", notes="note"):
     facts["A4"] = dt.datetime(2026, 3, 1)
     facts["A5"], facts["A6"] = "=1/0", "=Data!A1"
     facts["A7"] = "prix: 12 € 😀"
+    facts["C1"] = ArrayFormula("C1:C2", "=Data!A1:A2*2")
+    facts["C2"] = 4
+    facts["D1"], facts["D2"], facts["E2"] = "=Data!F5", "Rate", 0.2
     book.create_sheet("Empty").sheet_state = "hidden"
     buffer = io.BytesIO()
     book.save(buffer)
@@ -113,6 +117,17 @@ def agent(tmp_path):
     return Agent(tmp_path)
 
 
+@pytest.fixture(scope="module")
+def reader(tmp_path_factory):
+    """An agent for the tests that change nothing: one index for all of them."""
+    folder = tmp_path_factory.mktemp("reader")
+    save(folder / "book.xlsx")
+    (folder / "text.xlsx").write_text("not a workbook")
+    with zipfile.ZipFile(folder / "zip.xlsx", "w") as archive:
+        archive.writestr("readme.txt", "not a workbook either")
+    return Agent(folder)
+
+
 def ids(*pages):
     return [item["id"] for page in pages for item in page["items"]]
 
@@ -120,8 +135,8 @@ def ids(*pages):
 # ---- bounds, order and cursors -------------------------------------------------
 
 
-def test_a_large_range_answers_one_bounded_page_by_default(agent):
-    reply = agent.run("cell", "book.xlsx", "Data!A1:C40")
+def test_a_large_range_answers_one_bounded_page_by_default(reader):
+    reply = reader.run("cell", "book.xlsx", "Data!A1:C40")
     assert len(reply["items"]) == DEFAULT_ITEMS
     assert reply["page"]["more"] and reply["page"]["cursor"]
     assert reply["coverage"]["complete"] is True
@@ -135,29 +150,29 @@ def test_long_text_is_bounded_by_bytes_before_items(agent):
     assert 1 < len(json.loads(done.stdout)["items"]) < DEFAULT_ITEMS
 
 
-def test_pages_drain_in_sheet_row_column_order_without_gap_or_duplicate(agent):
+def test_pages_drain_in_sheet_row_column_order_without_gap_or_duplicate(reader):
     # Overlapping ranges, given out of order, spelt as a person types them.
     argv = ["cell", "book.xlsx", "saved facts!A1:A3", "Data!$B$2:C3", "data!A1:B5"]
-    pages = agent.drain(*argv, "--limit", "4")
+    pages = reader.drain(*argv, "--limit", "4")
     assert [len(page["items"]) for page in pages] == [4, 4, 4, 3]
     expected = [f"Data!{column}{row}" for row in range(1, 6) for column in "ABC"]
     missing = {"Data!C1", "Data!C4", "Data!C5"}
     facts = ["'Saved Facts'!A1", "'Saved Facts'!A2", "'Saved Facts'!A3"]
     assert ids(*pages) == [i for i in expected if i not in missing] + facts
-    whole = agent.run(*argv)
+    whole = reader.run(*argv)
     assert whole["items"] == [item for page in pages for item in page["items"]]
 
 
-def test_sheets_page_like_cells(agent):
-    pages = agent.drain("sheets", "book.xlsx", "--limit", "1")
+def test_sheets_page_like_cells(reader):
+    pages = reader.drain("sheets", "book.xlsx", "--limit", "1")
     assert ids(*pages) == ["Data", "Saved Facts", "Empty"]
-    pages = agent.drain("inspect", "book.xlsx", "--limit", "1")
+    pages = reader.drain("inspect", "book.xlsx", "--limit", "1")
     assert ids(*pages) == ["book.xlsx", "Data", "Saved Facts", "Empty"]
 
 
-def test_the_same_question_gets_the_same_bytes(agent):
-    argv = ("cell", "book.xlsx", "Data!A1:C40", *agent.data)
-    first, again = agent.raw(*argv), agent.raw(*argv)
+def test_the_same_question_gets_the_same_bytes(reader):
+    argv = ("cell", "book.xlsx", "Data!A1:C40", *reader.data)
+    first, again = reader.raw(*argv), reader.raw(*argv)
     assert first.returncode == again.returncode == 0
     assert first.stdout == again.stdout
 
@@ -167,12 +182,12 @@ def test_the_same_question_gets_the_same_bytes(agent):
     [("--limit", 201, 200, "items"), ("--bytes", 2**20 + 1, 2**20, "bytes")],
 )
 def test_the_hard_caps_are_named_and_the_retry_stays_under_them(
-    agent, option, over, cap, unit
+    reader, option, over, cap, unit
 ):
     argv = ("cell", "book.xlsx", "Data!A1:C40", option, over)
-    error = agent.error(*argv, code=2)
+    error = reader.error(*argv, code=2)
     assert (error["limit"], error["value"], error["unit"]) == (option, cap, unit)
-    assert agent.retry(error)["items"]
+    assert reader.retry(error)["items"]
 
 
 def test_a_cursor_is_refused_once_the_workbook_changes(agent):
@@ -184,18 +199,18 @@ def test_a_cursor_is_refused_once_the_workbook_changes(agent):
     assert ids(agent.retry(error))[0] == "Data!A1"
 
 
-def test_a_cursor_is_refused_for_another_question(agent):
-    cursor = agent.run("cell", "book.xlsx", "Data!A1:C40")["page"]["cursor"]
+def test_a_cursor_is_refused_for_another_question(reader):
+    cursor = reader.run("cell", "book.xlsx", "Data!A1:C40")["page"]["cursor"]
     for argv in (
         ("cell", "book.xlsx", "Data!A1:C39"),
         ("cell", "book.xlsx", "Data!A1:C40", "--fields", "formula"),
         ("sheets", "book.xlsx"),
         ("inspect", "book.xlsx"),
     ):
-        error = agent.error(*argv, "--cursor", cursor, code=2)
+        error = reader.error(*argv, "--cursor", cursor, code=2)
         assert error["code"] == "invalid_cursor"
         assert "--cursor" not in error["retry"]
-        assert agent.retry(error)["ok"]
+        assert reader.retry(error)["ok"]
 
 
 # ---- limits --------------------------------------------------------------------
@@ -222,10 +237,17 @@ def test_a_time_limit_is_named_and_its_retry_works(agent, command):
 
 def test_sheets_the_time_limit_left_out_are_unknown_never_empty(agent):
     # Five seconds are kept to publish an import, so none are left to read in.
-    error = agent.error("index", "book.xlsx", "--seconds", 4.5, code=3)
-    assert error["limit"] == "--seconds"
-    error = agent.error("cell", "book.xlsx", "Data!B2", "--seconds", 4.5, code=3)
-    assert error["limit"] == "--seconds"
+    few = ("--seconds", 4.9)
+    stopped = agent.run("index", "book.xlsx", *few, code=3)
+    assert stopped["error"]["limit"] == "--seconds" and stopped["snapshot"]
+    reply = agent.run("sheets", "book.xlsx", *few)
+    assert {sheet["status"] for sheet in reply["items"]} == {"not_imported"}
+    assert {sheet["formulas"] for sheet in reply["items"]} == {None}
+    assert reply["coverage"]["complete"] is False and reply["warnings"]
+    for workbook in ("book.xlsx", "@" + stopped["snapshot"]):
+        error = agent.error("cell", workbook, "Data!B2", *few, code=3)
+        assert error["limit"] == "--seconds"
+    assert error["retry"] is None  # A snapshot alone cannot be imported again.
     # The default budget is larger: nothing incomplete satisfies it.
     reply = agent.run("cell", "book.xlsx", "Data!B2")
     assert reply["items"][0]["formula"] == "=A2*2"
@@ -240,8 +262,24 @@ def test_a_storage_limit_is_named_and_its_retry_works(agent):
 
 
 def test_a_memory_limit_is_named_and_its_retry_works(agent):
-    error = agent.error("index", "book.xlsx", "--memory-mb", 16, code=3)
-    assert (error["limit"], error["value"]) == ("--memory-mb", 16)
+    # A part that unpacks to more than the limit; blanks weigh nothing zipped.
+    book = agent.folder / "book.xlsx"
+    with zipfile.ZipFile(book) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    end = b"</workbook>"
+    assert parts["xl/workbook.xml"].endswith(end)
+    parts["xl/workbook.xml"] = (
+        parts["xl/workbook.xml"].removesuffix(end)
+        + b"<extLst>"
+        + b" " * 150 * 2**20
+        + b"</extLst>"
+        + end
+    )
+    with zipfile.ZipFile(book, "w", zipfile.ZIP_DEFLATED) as target:
+        for name, part in parts.items():
+            target.writestr(name, part)
+    error = agent.error("index", "book.xlsx", "--memory-mb", 128, code=3)
+    assert (error["limit"], error["value"]) == ("--memory-mb", 128)
     assert agent.retry(error)["ok"]
 
 
@@ -264,30 +302,28 @@ def test_a_memory_limit_is_named_and_its_retry_works(agent):
         (("cell", "book.xlsx", "Data!A1", "--fields", "colour"), "usage"),
         (("cell", "book.xlsx", "Data!A1", "--limit", "0"), "usage"),
         (("cell", "book.xlsx", "Data!A1", "--limit", "many"), "usage"),
+        (("cell", "book.xlsx", "Data!A1", "--seconds", "nan"), "usage"),
         (("cell", "book.xlsx", "Data!A1", "--verbose"), "usage"),
     ],
 )
-def test_a_request_that_cannot_work_exits_2_with_one_json_error(agent, argv, code):
-    (agent.folder / "text.xlsx").write_text("not a workbook")
-    with zipfile.ZipFile(agent.folder / "zip.xlsx", "w") as archive:
-        archive.writestr("readme.txt", "not a workbook either")
-    error = agent.error(*argv, code=2)
+def test_a_request_that_cannot_work_exits_2_with_one_json_error(reader, argv, code):
+    error = reader.error(*argv, code=2)
     assert error["code"] == code and error["message"]
     if error["retry"]:
-        assert agent.retry(error)["ok"]
+        assert reader.retry(error)["ok"]
 
 
-def test_an_unknown_sheet_points_to_the_command_that_lists_them(agent):
-    error = agent.error("cell", "book.xlsx", "Nowhere!A1", code=2)
-    assert ids(agent.retry(error)) == ["Data", "Saved Facts", "Empty"]
+def test_an_unknown_sheet_points_to_the_command_that_lists_them(reader):
+    error = reader.error("cell", "book.xlsx", "Nowhere!A1", code=2)
+    assert ids(reader.retry(error)) == ["Data", "Saved Facts", "Empty"]
 
 
 # ---- what a cell says ----------------------------------------------------------
 
 
-def test_saved_facts_keep_zero_error_absent_and_text_apart(agent):
+def test_saved_facts_keep_zero_error_absent_and_text_apart(reader):
     argv = ("cell", "book.xlsx", "Saved Facts!A1:A7", "Saved Facts!B9", "Data!B2")
-    cells = {item["id"]: item for item in agent.run(*argv)["items"]}
+    cells = {item["id"]: item for item in reader.run(*argv)["items"]}
     saved = {key.rpartition("!")[2]: item["saved"] for key, item in cells.items()}
     literal = {"status": "present", "source": "input"}
     assert saved["A1"] == {**literal, "type": "number", "value": 0}
@@ -305,10 +341,32 @@ def test_saved_facts_keep_zero_error_absent_and_text_apart(agent):
     assert cells["'Saved Facts'!B9"]["formula"] is None
 
 
-def test_fields_choose_the_facts_and_keep_the_frame(agent):
+def test_a_range_gives_the_cells_it_holds_and_none_is_an_answer(reader):
+    # A formula reads Data!F5, where the file has no cell.
+    assert reader.run("cell", "book.xlsx", "Data!E1:G9")["items"] == []
+    assert ids(reader.run("cell", "book.xlsx", "Data!F5")) == ["Data!F5"]
+
+
+def test_array_members_name_the_formula_that_fills_them(reader):
+    reply = reader.run("cell", "book.xlsx", "Saved Facts!C1:C2", "Saved Facts!C2")
+    anchor, member = reply["items"]
+    assert anchor["formula"] == "=Data!A1:A2*2"
+    assert anchor["array"] == {"anchor": "'Saved Facts'!C1", "range": "C1:C2"}
+    assert member["formula"] is None
+    assert member["array"] == {"anchor": "'Saved Facts'!C1"}
+    assert member["saved"]["source"] == "formula_cache"
+
+
+def test_labels_are_shown_on_request(reader):
+    argv = ("cell", "book.xlsx", "Saved Facts!E2", "--fields", "labels")
+    (item,) = reader.run(*argv)["items"]
+    assert {"cell": "D2", "text": "Rate"} in item["labels"]
+
+
+def test_fields_choose_the_facts_and_keep_the_frame(reader):
     argv = ("cell", "book.xlsx", "Data!A1:C40")
-    full = agent.run(*argv)
-    brief = agent.run(*argv, "--fields", "formula")
+    full = reader.run(*argv)
+    brief = reader.run(*argv, "--fields", "formula")
     assert brief["items"][1] == {"kind": "cell", "id": "Data!B1", "formula": "=A1*2"}
     assert ids(brief) == ids(full)
     assert {k: v for k, v in brief.items() if k not in {"items", "page"}} == {
@@ -317,8 +375,8 @@ def test_fields_choose_the_facts_and_keep_the_frame(agent):
     assert brief["page"]["more"] is True
 
 
-def test_sheets_count_what_is_stored_and_inspect_what_is_declared(agent):
-    sheets = agent.run("sheets", "book.xlsx")["items"]
+def test_sheets_count_what_is_stored_and_inspect_what_is_declared(reader):
+    sheets = reader.run("sheets", "book.xlsx")["items"]
     assert sheets[0] == {
         "kind": "sheet",
         "id": "Data",
@@ -328,7 +386,7 @@ def test_sheets_count_what_is_stored_and_inspect_what_is_declared(agent):
         "inputs": 2 * ROWS,
     }
     assert sheets[2]["state"] == "hidden"
-    book, data, *_ = agent.run("inspect", "book.xlsx")["items"]
+    book, data, *_ = reader.run("inspect", "book.xlsx")["items"]
     assert book["sheets"] == 3 and book["indexed"] is True
     assert book["limits"]["limit"] == DEFAULT_ITEMS
     assert data["declared"] == {"range": "A1:C40", "cells": 120}
@@ -405,6 +463,26 @@ def test_a_stopped_rebuild_keeps_the_complete_index(agent):
     assert agent.run("sheets", "book.xlsx")["coverage"]["complete"] is True
 
 
+def test_a_damaged_index_is_built_again(agent):
+    agent.run("index", "book.xlsx")
+    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
+    index.write_bytes(b"0" * 5_000)
+    assert agent.run("cell", "book.xlsx", "Data!B2")["items"][0]["formula"] == "=A2*2"
+    # Damage in the cells alone shows when the question is answered.
+    with closing(sqlite3.connect(index)) as db:
+        (size,) = db.execute("PRAGMA page_size").fetchone()
+        (page,) = db.execute(
+            "SELECT rootpage FROM sqlite_master WHERE type='table' AND name='nodes'"
+        ).fetchone()
+    with index.open("r+b") as stream:
+        stream.seek((page - 1) * size)
+        stream.write(b"0" * size)
+    error = agent.error("cell", "book.xlsx", "Data!B2", code=1)
+    assert error["code"] == "internal"
+    assert agent.retry(error)["ok"]
+    assert agent.run("cell", "book.xlsx", "Data!B2")["items"][0]["formula"] == "=A2*2"
+
+
 def test_a_changed_reference_file_makes_another_snapshot(agent):
     refs = agent.folder / "refs"
     refs.mkdir()
@@ -424,6 +502,7 @@ def test_commands_started_together_build_one_index(agent):
     assert [r["items"][0]["reused"] for r in replies].count(False) == 1
 
 
+@pytest.mark.slow
 def test_an_interrupted_build_exits_130_and_the_next_command_works(agent):
     windows = sys.platform == "win32"
     # Enough rows for the import to be running when the signal arrives.
