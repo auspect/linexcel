@@ -64,6 +64,17 @@ jobs:
       - run: uv sync --locked
       - run: uv run python scripts/check.py lineage lineage-mutants
 
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          prune-cache: true
+      - run: uv sync --locked --extra docs
+      - run: uv run python scripts/check.py llms
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -161,7 +172,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [lint, typecheck, lineage, test, viewer-browser, build]
+    needs: [lint, typecheck, lineage, docs, test, viewer-browser, build]
     runs-on: ubuntu-latest
     steps:
       - name: Check required jobs

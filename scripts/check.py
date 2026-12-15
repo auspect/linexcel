@@ -73,6 +73,11 @@ GATES: dict[str, Gate] = {
         "a MISSED or STALE variant means the lineage check got weaker; see"
         " .agents/skills/check-group-precedents",
     ),
+    "llms": Gate(
+        ("python", "scripts/verify_llms.py"),
+        "fix the llms.txt or docs errors reported above; run"
+        " `uv run python scripts/verify_llms.py`",
+    ),
 }
 
 

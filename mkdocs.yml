@@ -47,6 +47,71 @@ plugins:
             heading_level: 2
             members_order: source
             filters: ["!^_"]
+  - llmstxt:
+      autoclean: true
+      preprocess: scripts/llms_preprocess.py
+      markdown_description: >-
+        linexcel extracts Excel formulas, groups stretched R1C1 patterns, builds
+        dependency graphs (cells, ranges, defined names, external links, Power
+        Query, static VBA), and compares Excel's saved caches against fresh
+        formualizer engine calculations. Deterministic and local by default; AI
+        documentation is strictly opt-in.
+
+
+        Key entry points: `linexcel analyze <file>` (static report / `--json` /
+        `--no-html` / `--dry-run` / `--target` / `--refs-dir`), `linexcel macros
+        <file>` (static VBA without execution), `linexcel serve` (lazy
+        disk-indexed web application), `linexcel library` (multi-workbook
+        search), and `from linexcel import analyze, read_macros`.
+
+
+        Each link below points to a clean Markdown version (`.../index.md`)
+        generated at docs build time.
+      sections:
+        Core Guides:
+          - index.md: Project overview, install, and entry points for CLI, Python, and web app.
+          - guide/quickstart.md: Python API quick start, targeted tracing, downstream impact, and limits.
+          - guide/cli.md: Complete CLI reference (analyze, serve, macros, doctor, session-link, disk index, AI flags).
+          - guide/execution.md: Isolated execution budgets, memory/time limits, exit codes, and platform semantics.
+          - guide/coverage.md: What goes into the lineage graph (formulas, ranges, names, VBA, Power Query, external links) and known limits.
+          - guide/macros.md: Static VBA extraction for .xlsm, .xlam, and .xla files without executing macros.
+          - guide/html.md: Standalone offline HTML viewer and selected investigation exports.
+          - guide/context.md: Workbook context extraction (previews, comments, hidden columns) and LibreOffice screenshots.
+          - guide/engine-safety.md: Native engine crash protection, capability probes, and verification limitations.
+          - guide/data-handling.md: Local-only defaults and exact disclosure of what leaves the machine when AI is opted in.
+          - guide/languages.md: Nine supported locales for report UI and AI prompts.
+        Web Application & Library:
+          - guide/large-workbooks.md: Lazy indexed architecture, measured costs, and quotas for large workbooks in `linexcel serve`.
+          - guide/datasette.md: Read-only worksheet data presentation and embedded Datasette filtering/export.
+          - library.md: Deterministic multi-workbook library search, cross-workbook lineage, link pinning, and optional grounded questions.
+          - guide/library-questions.md: How to search across loaded workbooks, follow external links, and review optional AI proposals.
+          - guide/providers.md: Configuring OpenAI-compatible AI endpoints (Ollama, vLLM, OpenRouter, custom callables).
+          - guide/ai.md: Optional evidence-based AI node/workbook/vision documentation and token budgets.
+          - guide/agent-workflows.md: Contributor skills and proposed coding-agent workbook workflows.
+          - phoenix.md: Optional local OpenTelemetry/Phoenix export for library question traces.
+          - local-question-models.md: Tool-calling requirements and observed limits of local models on library questions.
+        API Reference:
+          - api/result.md: "`LineageResult` graph lookup, JSON/HTML export, screenshots, and optional documentation methods."
+          - api/analyzer.md: "`analyze()` / `analyze_workbook()` entry points and extraction ceilings."
+          - api/loader.md: Workbook loading and cached-value extraction helpers.
+          - api/values.md: Engine vs saved-cache value representation and comparison helpers.
+          - api/refs.md: Cell/range reference parsing, R1C1 canonicalization, and stretching helpers.
+          - api/external.md: External workbook link parsing and `--refs-dir` resolution.
+          - api/vba.md: Static VBA parser and heuristic call/range reference scanner.
+          - api/powerquery.md: Power Query M source extraction and static dependency scanner.
+          - api/insights.md: Workbook context extraction and LibreOffice/Poppler sheet rendering.
+          - api/aidoc.md: Optional AI documentation client, provider protocol, and token accounting.
+          - api/i18n.md: Supported interface and prompt language catalog.
+        Optional:
+          - manual_validation.md: Local acceptance workflow (`validate_manual.py`) and visual/factual review protocol.
+          - guide/acceptance.md: Recorded PR acceptance baseline and evidence notes.
+          - guide/calculation-investigation.md: Historical engine calculation experiments and recorded versions.
+          - continuous_improvement_plan.md: Internal maintenance priorities, issue evidence gates, and review notes.
+          - ai_factual_review.md: Internal factual review rubric (`linexcel-factual-review-v6`) and dossier checks.
+          - package_research.md: Evaluation of third-party packages and formatting libraries.
+          - powerquery_audit.md: Audit of Power Query M extraction and static dependency coverage.
+          - formualizer_upgrade_plan.md: Formualizer engine upgrade audit, version probes, and compatibility gates.
+          - history/index.md: Index of archived pre-1.15 design and audit records.
 
 nav:
   - Home: index.md
@@ -78,6 +143,7 @@ nav:
       - Factual AI review: ai_factual_review.md
       - Open-source packages: package_research.md
       - Power Query: powerquery_audit.md
+      - Formualizer upgrade audit: formualizer_upgrade_plan.md
       - Historical records: history/index.md
   - API Reference:
       - result: api/result.md

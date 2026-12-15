@@ -61,6 +61,12 @@ See the [command line reference](guide/cli.md).
 - [Languages](guide/languages.md). Nine locales, for both the prompt and the interface.
 - [Data handling](guide/data-handling.md). What leaves the machine, and when.
 
+## For coding agents and LLMs
+
+A machine-readable documentation index is published at
+[https://auspect.github.io/linexcel/llms.txt](https://auspect.github.io/linexcel/llms.txt),
+linking to a rendered Markdown version (`.../index.md`) of every page in this site.
+
 ## Maintenance and evidence
 
 - [Continuous improvement plan](continuous_improvement_plan.md). Priorities,
