@@ -355,9 +355,11 @@ class LineageResult:
     def save_json(self, path: str | Path, *, indent: int | None = 1) -> Path:
         """Write the graph to ``path``, which is left untouched on failure."""
         path = Path(path)
-        partial = path.with_name(f"{path.name}.partial")
+        # A name of its own, created exclusively, in the folder of the target so
+        # the rename stays atomic; open() keeps the usual file permissions.
+        partial = path.with_name(f".{path.name}.{uuid.uuid4().hex}.partial")
         try:
-            with partial.open("w", encoding="utf-8") as out:
+            with partial.open("x", encoding="utf-8") as out:
                 self.write_json(out, indent=indent)
             partial.replace(path)
         except BaseException:

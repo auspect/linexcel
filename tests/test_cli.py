@@ -43,6 +43,20 @@ def test_json_file_and_stdout_keep_their_exact_text(workbook_path, tmp_path, cap
     )
 
 
+def test_saving_json_leaves_other_files_of_the_folder_alone(tmp_path):
+    neighbour = tmp_path / "graph.json.partial"
+    neighbour.write_text("another program's file", encoding="utf-8")
+    saved = LineageResult({"nodes": [], "edges": []}, None).save_json(
+        tmp_path / "graph.json"
+    )
+    assert json.loads(saved.read_text(encoding="utf-8")) == {"nodes": [], "edges": []}
+    assert neighbour.read_text(encoding="utf-8") == "another program's file"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "graph.json",
+        "graph.json.partial",
+    ]
+
+
 @pytest.mark.parametrize("indent", [None, 0, 1, 2])
 def test_written_json_is_the_text_of_to_json(indent, tmp_path):
     graph = {
