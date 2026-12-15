@@ -216,7 +216,7 @@ def enrich_graph_labels(data: bytes, nodes: Iterable[dict]) -> None:
 
     targets = []
     for node in nodes:
-        if node.get("kind") not in {"cell", "group", "input"}:
+        if node.get("kind") not in {"cell", "group", "input", "array_result"}:
             continue
         sheet, address = node.get("sheet"), node.get("addr", node.get("cell"))
         if not sheet or not isinstance(address, str):

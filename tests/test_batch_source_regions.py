@@ -115,6 +115,27 @@ def test_target_of_only_array_children_recalculates_the_anchor():
     assert node["valueSource"] == "engine"
 
 
+def test_array_child_retains_its_row_and_column_labels():
+    book = Workbook()
+    sheet = book.active
+    sheet["B4"] = "P4"
+    sheet["C1"] = "Price"
+    sheet["C3"] = ArrayFormula(ref="C3:C5", text="=SEQUENCE(3)")
+    sheet["C4"] = 999
+    sheet["C5"] = 3
+    result = analyze(
+        package(book, dynamic_anchors=("C3",)),
+        targets=["Sheet!C4"],
+        execution=ExecutionPolicy(isolated=False),
+    )
+    child = next(node for node in result.nodes if node.get("addr") == "C4")
+    assert child["kind"] == "array_result"
+    assert {(label["cell"], label["text"]) for label in child["cellLabels"]} == {
+        ("B4", "P4"),
+        ("C1", "Price"),
+    }
+
+
 @pytest.mark.parametrize("dynamic", [False, True], ids=["cse", "spill"])
 @pytest.mark.parametrize("target", [None, "A2", "F1", "E1"])
 def test_array_owner_survives_tracing_children(dynamic, target):

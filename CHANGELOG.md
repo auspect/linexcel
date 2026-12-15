@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After upgrading, `linexcel serve` asks you to reimport each existing project
   once to rebuild its dependencies. The original workbook is kept.
 - `linexcel analyze` links referenced array results to the formula that owns
-  them. Targeted reports retain the owner, and saved results of legacy arrays
-  and dynamic spills are identified as formula caches.
+  them. Targeted reports retain the owner and individual result cells keep
+  their row and column labels. Saved results of legacy arrays and dynamic
+  spills are identified as formula caches.
 
 ### Added
 
