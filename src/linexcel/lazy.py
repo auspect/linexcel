@@ -473,6 +473,38 @@ def _cache_comparison(
     }
 
 
+class _MissingFunctions:
+    """The functions an engine lacks that a calculation called.
+
+    formualizer 0.17.1 gives ``#NAME?`` for such a function, as Excel does for
+    a misspelt one: nothing in the result tells them apart. It refuses to
+    register a function it has, so the others get a stand-in that remembers
+    being called. One in a branch that is not taken changes nothing.
+    """
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.called: set[str] = set()
+        self.known = {function["name"] for function in engine.list_functions()}
+
+    def watch(self, name: str) -> None:
+        """To call before a formula with this function enters the engine."""
+        name = name.upper()
+        if name in self.known:
+            return
+        self.known.add(name)
+
+        def absent(*_):
+            self.called.add(name)
+            return {"type": "Error", "kind": "Name"}
+
+        try:
+            self.engine.register_function(name, absent, min_args=0)
+        except RuntimeError as exc:
+            if "conflicts with a global function" not in str(exc):
+                raise
+
+
 def evaluate_node(
     path: Path,
     node_id: str,
@@ -882,6 +914,7 @@ def _evaluate_index(
             engine.add_sheet(name)
             external_sheets[node["sheet"]] = name
     concerned: dict[str, str] = {}
+    missing = _MissingFunctions(engine)
     for nid in sorted(closure):
         node = nodes[nid]
         if node["kind"] != "cell":
@@ -891,7 +924,13 @@ def _evaluate_index(
         if node.get("formula"):
             tokens = formula_tokens(node.get("evaluationFormula", node["formula"]))
             local = local_tokens(tokens)
+            # A LAMBDA bound to a local name is called like a function.
+            bound = {token.value.casefold() for token in local}
             for token in tokens:
+                if token.type == "FUNC" and token.subtype == "OPEN":
+                    function = token.value[:-1]
+                    if function and function.casefold() not in bound:
+                        missing.watch(function)
                 if (
                     token.type == "OPERAND"
                     and token.subtype == "RANGE"
@@ -1067,6 +1106,22 @@ def _evaluate_index(
             return result
     else:
         value = engine.evaluate_cell(*target_address)
+    for function in sorted(missing.called):
+        message = (
+            f"The calculation engine has no function {function}: the #NAME? it "
+            "gives is not Excel's result."
+        )
+        result["diagnostics"].append(message)
+        result.setdefault("capabilityDiagnostics", []).append(
+            {
+                "nodeId": node_id,
+                "feature": "functions",
+                "code": "function_unavailable",
+                "message": message,
+            }
+        )
+    if missing.called:
+        return result
     if cyclic:
         telemetry = engine.last_cycle_telemetry()
         result["iteration"] = {

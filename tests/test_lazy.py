@@ -937,3 +937,29 @@ def test_refused_closure_keeps_structure_without_partially_calculating(tmp_path)
         if s["kind"] == "cell"
     )
     assert all("calculatedValue" not in s for s in result["steps"])
+
+
+def test_a_function_the_engine_lacks_gives_no_result(tmp_path):
+    def setup(book):
+        sheet = book.active
+        sheet["A1"] = '=FILTERXML("<a/>","//a")'
+        # A fallback would hide that the engine never calculated A1.
+        sheet["A2"] = "=IFERROR(A1,0)"
+        sheet["A3"] = '=_xlfn.REGEXTEST("a","a")'
+        sheet["B1"] = "=_xlfn.LET(_xlpm.f,_xlfn.LAMBDA(_xlpm.x,_xlpm.x+1),_xlpm.f(2))"
+        sheet["B2"] = '=IF(TRUE,5,FILTERXML("<a/>","//a"))'
+        sheet["B3"] = "=_xlfn.STDEV.S(1,3)^2"
+
+    path = save(tmp_path, setup)
+    missing = {"A1": "FILTERXML", "A2": "FILTERXML", "A3": "REGEXTEST"}
+    for cell, function in missing.items():
+        result = evaluate_node(path, f"Sheet!{cell}")
+        assert (result["status"], result["value"]) == ("unsupported", None)
+        (reason,) = result["capabilityDiagnostics"]
+        assert reason["code"] == "function_unavailable"
+        assert function in reason["message"]
+    # A function the formula defines, one in a branch that is not taken, and one
+    # the engine has under another prefix leave the result as it is.
+    for cell, value in {"B1": 3, "B2": 5, "B3": 2}.items():
+        result = evaluate_node(path, f"Sheet!{cell}")
+        assert result["value"] == pytest.approx(value)
