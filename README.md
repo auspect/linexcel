@@ -10,9 +10,10 @@
 
 Data lineage analysis for Excel workbooks.
 
-Search across loaded workbooks and follow external links without AI. Optional
-questions propose source cells with verified saved facts and explicit lineage
-boundaries; the reader still needs to confirm relevance. See the
+Search across loaded workbooks and follow external links without AI, then jump
+from any hit straight into the workspace at that cell. Optional questions
+propose source cells with verified saved facts and explicit lineage boundaries;
+the reader still needs to confirm relevance. See the
 [search, lineage and questions guide](https://auspect.github.io/linexcel/guide/library-questions/) and
 [optional local Phoenix export](https://auspect.github.io/linexcel/phoenix/).
 
@@ -80,12 +81,16 @@ Large workbooks are indexed once on disk. The interactive path streams sparse
 OOXML records through native ZIP/XML parsers into SQLite (C), without loading an
 openpyxl workbook or a complete Python graph. Formula calculation uses the Rust
 engine. Shared strings and copied-formula memberships stay on disk; formatting
-only cells do not create nodes. The browser requests pages of at most 200 nodes
-and bounded graph neighborhoods. Search covers the disk index, including cells
-outside the current page. A cell reference can be typed as it reads: without
-the quotes its sheet name needs, with `$` signs, or only begun
-(`Cross Refs!$B$15`, `Cross Refs!B`). Counts describe the full index, and
-omitted graph neighbors remain explicit.
+only cells do not create nodes. The browser requests pages of at most 200 nodes (with cursor pagination) and
+bounded graph neighborhoods. Search covers the disk index—including cells
+outside the current page—matching cell coordinates, formulas, nearby row/column
+and table labels, defined names, and formatted or rounded numeric values,
+ranking exact typed references and formula cells above literal text labels. A
+cell reference can be typed as it reads: without the quotes its sheet name
+needs, with `$` signs, or only begun (`Cross Refs!$B$15`, `Cross Refs!B`), and
+pressing Enter or clicking waits for the active query rather than selecting a
+stale row. Counts describe the full index, and omitted graph neighbors remain
+explicit.
 
 Uploads use resumable 8 MiB chunks, with a 256 MiB combined workbook/reference
 limit by default. No base64 workbook copy is made in the browser. On the local
@@ -140,8 +145,9 @@ left. Diagnostics then proposes a reimport with a budget that counts reading,
 formula analysis and regions, and says when that estimate is uncertain. A
 step that cannot be stopped can still exceed the budget; nothing new is then
 published and Diagnostics proposes twice the budget, which is not an
-estimate. Exact node references use the index directly; other
-searches still match substrings and can take longer on very large workbooks.
+estimate. Exact node references use the index directly; other searches scan the bounded
+disk index for matching ids, formulas, values and nearby labels and return
+cursor-paginated top results.
 
 Selecting a formula automatically starts a targeted calculation after a short
 debounce; superseded reads are aborted and known automatic tasks are cancelled.
