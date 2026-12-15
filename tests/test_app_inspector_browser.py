@@ -115,6 +115,7 @@ def _mount_indexed_workbook(page, xlsx_path: Path, index_path: Path, project_nam
                 "operation": "evaluate",
                 "nodeId": node_id,
                 "status": "succeeded",
+                "finishedAt": 1765785600,
                 "resultAvailable": True,
                 "result": result,
             }
@@ -377,3 +378,75 @@ def test_evaluate_node_keeps_hop_one_dependencies_first_in_large_closure(tmp_pat
     assert all(step["hop"] == 1 for step in result["steps"][1:3])
     leaf_indices = [i for i, nid in enumerate(step_ids) if nid.startswith("A_Leaf!")]
     assert leaf_indices and min(leaf_indices) >= 3
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_caveat(
+    browser, tmp_path, language
+):
+    """Unified inspector preserves recalculation date, value origin, and caveat."""
+    from linexcel.lazy_store import build_index
+
+    xlsx = tmp_path / "fy26_commercial_review.xlsx"
+    index = tmp_path / "index.sqlite"
+    xlsx.write_bytes(_build_sales_workbook())
+    build_index(xlsx, index)
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_indexed_workbook(page, xlsx, index, "FY26 Provenance")
+
+    caveat = (
+        "Value saved in the imported file. It may be missing or outdated."
+        if language == "en"
+        else "Valeur enregistrée dans le fichier importé. "
+        "Elle peut être absente ou ancienne."
+    )
+    input_origin = "Workbook input" if language == "en" else "Entrée du classeur"
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_workspace_menu(page)
+        page.locator("[data-project='p1']").click()
+
+        # 1. Recalculated formula cell: date + caveat in Nodes and Graph inspectors.
+        page.locator("#search").fill("Summary!C10")
+        page.locator("[data-node='Summary!C10']").click()
+        detail = page.locator("#node-detail")
+        detail.locator("#calculation-steps .step-card").first.wait_for()
+        detail.locator(".inspector-evidence > summary").click()
+        detail_ev = detail.locator(".inspector-evidence")
+        playwright.expect(detail_ev).to_contain_text(caveat)
+        playwright.expect(detail_ev).to_contain_text("2025")
+        if language == "en":
+            assert french_words(detail_ev.inner_text()) == []
+
+        page.locator("#tab-graph").click()
+        preview = page.locator("#graph-preview")
+        preview.locator("#graph-calculation-steps .step-card").first.wait_for()
+        preview.locator(".formula-proof > summary").click()
+        graph_ev = preview.locator(".formula-proof")
+        playwright.expect(graph_ev).to_contain_text(caveat)
+        playwright.expect(graph_ev).to_contain_text("2025")
+        if language == "en":
+            assert french_words(graph_ev.inner_text()) == []
+
+        # 2. Source input cell: Workbook input origin + caveat in both inspectors.
+        page.locator("#tab-nodes").click()
+        page.locator("#search").fill("Assumptions!D8")
+        page.locator("[data-node='Assumptions!D8']").click()
+        detail.locator(".inspector-evidence > summary").click()
+        playwright.expect(detail_ev).to_contain_text(input_origin)
+        playwright.expect(detail_ev).to_contain_text(caveat)
+        if language == "en":
+            assert french_words(detail_ev.inner_text()) == []
+
+        page.locator("#tab-graph").click()
+        preview.locator(".formula-proof > summary").click()
+        playwright.expect(graph_ev).to_contain_text(input_origin)
+        playwright.expect(graph_ev).to_contain_text(caveat)
+        if language == "en":
+            assert french_words(graph_ev.inner_text()) == []
+        assert not errors
+    finally:
+        page.close()

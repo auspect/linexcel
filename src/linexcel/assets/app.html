@@ -1205,14 +1205,20 @@ function inspectorAlertsHTML(n,s){
   +(s.r?.volatile?'<p class="notice">'+uiText('Formule volatile : le cache historique n’est pas une référence de comparaison.')+'</p>':'')
   +(s.snapshot?'<details open><summary>'+uiText('Valeur de dépendance : ')+esc(show(s.snapshot.step.calculatedValue))+'</summary><p class="help">'+uiText('État moteur après le calcul de ')+esc(s.snapshot.task.nodeId)+' · '+esc(dateLabel(s.snapshot.task.finishedAt||s.snapshot.task.createdAt))+'. '+uiText('Ce n’est pas une opération autonome ni une trace des branches exécutées.')+'</p>'+(s.snapshot.task.result?.volatile?'<p class="notice volatile-operation">'+uiText('Cette opération contient des dépendances volatiles ; les comparaisons au cache ne sont pas interprétées.')+'</p>':'')+'</details>':'');
 }
+function inspectorProvenanceHTML(n,s){
+ return '<div class="detail-section value-pair">'
+  +'<section class="value-card"><h3>'+uiText('Valeur enregistrée / cache')+'</h3><strong>'+esc(show(s.cache))+'</strong><p class="help">'+esc(provenance(n.valueSource||'unknown'))+'</p><small>'+uiText('Valeur enregistrée dans le fichier importé. Elle peut être absente ou ancienne.')+'</small></section>'
+  +'<section class="value-card"><h3>'+uiText('Recalcul ciblé')+'</h3><strong class="'+(!s.pending&&!s.submissionFailed&&s.r?.status==='completed'?'':'ui-value-status')+'">'+(!s.pending&&!s.submissionFailed&&s.r?.status==='completed'?esc(show(s.r.value)):esc(uiText(s.status)))+'</strong><p class="help">'+esc(s.r?.provenance?provenance(s.r.provenance):uiText('Résultat distinct du cache Excel'))+'</p>'+(s.r?.volatile?'<p class="notice">'+uiText('Formule volatile : le résultat peut changer selon la date ou à chaque calcul. Le cache historique n’est pas une référence de comparaison.')+'</p>':s.r?.comparison?'<p>'+esc(uiText(({equal:'Identique au cache',different:'Différent du cache',unknown:'Comparaison inconnue'})[s.r.comparison]||s.r.comparison))+'</p>':'')+(s.last&&!s.pending&&!s.submissionFailed?'<small>'+esc(dateLabel(s.last.finishedAt||s.last.createdAt))+'</small>':'')+'</section>'
+  +'</div>';
+}
 function inspectorEvidenceHTML(n,s,mode){
- if(mode==='graph')return n.formula||n.sourceValueProvenance?'<details class="formula-proof"><summary>'+uiText('Formule canonique et traçabilité')+'</summary>'+formulaEvidenceHTML(n)+'</details>':'';
+ if(mode==='graph')return '<details class="formula-proof"><summary>'+uiText('Formule canonique et traçabilité')+'</summary>'+formulaEvidenceHTML(n)+inspectorProvenanceHTML(n,s)+'</details>';
  const kindBadge=({cell:'Formule',formula:'Formule',input:'Entrée',range:'Plage',name:'Nom défini',unresolved:'Référence non résolue'})[n.kind]||n.kind||'Cellule';
  const meta='<div class="source-meta"><span class="badge" data-no-i18n>'+esc(n.id)+'</span><span class="badge">'+esc(kindBadge)+'</span>'+(n.numberFormat?'<span class="badge">Format Excel : '+esc(n.numberFormat)+'</span>':'')+'</div>';
  const lazyNote=graph?.lazy?'<p class="notice">Voisinage chargé à la demande ; les relations affichées sont un aperçu limité. Recherchez une autre cellule pour poursuivre.</p>':'';
  const relations='<div class="detail-section relation-pair"><section><h3>Sources · '+relatedIds(n.id,true).length+'</h3>'+membershipNote(n)+relationHTML(relatedIds(n.id,true),n.id,true)+'</section><section><h3>Usages · '+relatedIds(n.id,false).length+'</h3>'+usesNoteHTML()+relationHTML(relatedIds(n.id,false),n.id,false)+'</section></div>';
  const diagnostic=s.r?'<details class="diagnostic"><summary>Diagnostic technique du recalcul</summary>'+jsonHTML(s.r)+'<button id="download-node-result">Télécharger le résultat JSON complet</button></details>':'';
- return '<details class="inspector-evidence"><summary>'+uiText('Formule canonique et traçabilité')+'</summary>'+meta+contextHTML(n)+renderPattern(n)+formulaEvidenceHTML(n)+lazyNote+relations+diagnostic+'</details>';
+ return '<details class="inspector-evidence"><summary>'+uiText('Formule canonique et traçabilité')+'</summary>'+meta+contextHTML(n)+renderPattern(n)+formulaEvidenceHTML(n)+inspectorProvenanceHTML(n,s)+lazyNote+relations+diagnostic+'</details>';
 }
 function orderCalculationSteps(n,rawSteps){
  const steps=Array.isArray(rawSteps)?rawSteps.map((step,index)=>({step,index})):[];
