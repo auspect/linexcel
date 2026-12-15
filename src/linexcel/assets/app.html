@@ -970,7 +970,7 @@ function nodes(){return Array.isArray(graph?.nodes)?graph.nodes:[]}
 function nodeTotal(){return graph?.meta?.nodeCount??graph?.pagination?.total??nodes().length}
 function setProjectGraph(value){cancelAutoCalculation();clearTimeout(searchTimer);searchTimer=null;clearTimeout(graphSearchTimer);graphSearchTimer=null;nodeController?.abort();nodeController=null;graphSearchController?.abort();graphSearchController=null;neighborController?.abort();overviewAttempted=false;neighborhoodCache.clear();nodeAccessErrors.clear();graphRestore=null;graphCanvasKey='';if(graphFlow)graphFlow.destroy();graphFlow=null;graphDepthError=null;graphSheetRequest++;selectionRequest++;$('graph-sheet-status').textContent='';setGraphReaderVisible(true);cancelStructure();fullStructure=null;fullGraph=false;$('graph-build-status').textContent='';graph=value;nodeError=null;nodeCursorStack=[];nodePendingSeq=0;nodePendingPromise=null;graphSearchPendingSeq=0;graphSearchPendingPromise=null;graphSearchRenderedSeq=0;graphSearchMatches=[];nodePage=value?.lazy?{nodes:value.nodes||[],formulaPatterns:value.formulaPatterns||[],pagination:value.pagination||{offset:0,limit:200,total:value.nodes?.length||0,cursor:null,partial:false},_cursor:null}:null;neighborhood=null;nodeRequest++;nodeRenderedSeq=nodeRequest;neighborRequest++;graphSearchRequest++}
 function mergeLazyNodes(extra=[]){if(!graph?.lazy)return;graph.nodes=[...new Map([...(nodePage?.nodes||[]),...nodes().filter(n=>n.id===selected),...(neighborhood?.nodes||[]),...extra].map(n=>[n.id,n])).values()];graph.edges=neighborhood?.edges||[];graph.formulaPatterns=[...new Map([...(nodePage?.formulaPatterns||[]),...(neighborhood?.formulaPatterns||[])].map(p=>[p.id,p])).values()];}
-async function loadNodePage(offset=0,cursor=null,expectedRequest=null){
+async function loadNodePage(offset=0,cursor=null,expectedRequest=null,keepNotice=false){
  if(!graph?.lazy){nodeError=null;nodeRequest++;nodeRenderedSeq=nodeRequest;renderNodes();return true}
  if(!current)return false;
  const id=current.id,request=expectedRequest??++nodeRequest;
@@ -988,6 +988,7 @@ async function loadNodePage(offset=0,cursor=null,expectedRequest=null){
    const data=await api('projects/'+encodeURIComponent(id)+'/nodes?'+params,{signal:controller.signal});
    if(current?.id!==id||request!==nodeRequest)return false;
    nodeError=null;
+   if(!keepNotice)message();
    nodePage={nodes:data.nodes||[],formulaPatterns:data.formulaPatterns||[],pagination:data.pagination||{offset,limit:200,total:0,cursor:null,partial:false},_cursor:cursor};
    nodeRenderedSeq=request;mergeLazyNodes();renderNodes();return true;
   }catch(e){
@@ -995,7 +996,7 @@ async function loadNodePage(offset=0,cursor=null,expectedRequest=null){
    if(current?.id===id&&request===nodeRequest){
     if(e.status===409&&cursor){
      reloading=true;nodeCursorStack=[];message(uiText(e.message));
-     return await loadNodePage(0,null,request);
+     return await loadNodePage(0,null,request,true);
     }
     nodeError=e.message;message(uiText(e.message));renderNodes();
    }

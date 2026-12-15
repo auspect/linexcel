@@ -672,6 +672,9 @@ def test_search_503_shows_failure_and_retry_without_selecting_stale_row(
 
         retry = page.locator("#node-retry")
         playwright.expect(retry).to_be_visible()
+        playwright.expect(page.locator("#message")).to_contain_text(
+            "Service temporarily unavailable"
+        )
         playwright.expect(page.locator("#node-count")).not_to_contain_text(
             "Loading nodes"
         )
@@ -688,7 +691,8 @@ def test_search_503_shows_failure_and_retry_without_selecting_stale_row(
         page.locator("#tab-nodes").click()
         playwright.expect(retry).to_be_visible()
 
-        # Once the server recovers, clicking Retry loads page 1 and enables results.
+        # Once the server recovers, clicking Retry loads page 1, enables results
+        # and clears the top error banner.
         fail_nodes["active"] = False
         retry.click()
         playwright.expect(
@@ -696,6 +700,7 @@ def test_search_503_shows_failure_and_retry_without_selecting_stale_row(
         ).to_have_attribute("data-node", "Exec_Summary!B6")
         playwright.expect(page.locator("#node-list [data-node]").first).to_be_enabled()
         playwright.expect(retry).to_be_hidden()
+        playwright.expect(page.locator("#message")).to_have_text("")
         page.locator("#node-list [data-node='Exec_Summary!B6']").click()
         playwright.expect(page.locator("#node-detail h2")).to_contain_text(
             "Exec_Summary · B6"
