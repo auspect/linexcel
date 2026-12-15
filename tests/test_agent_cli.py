@@ -804,6 +804,17 @@ def test_a_damaged_index_is_built_again(agent):
     assert agent.run("cell", "book.xlsx", "Data!B2")["items"][0]["formula"] == "=A2*2"
 
 
+def test_an_index_whose_note_is_damaged_is_built_again(agent):
+    agent.run("index", "book.xlsx")
+    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
+    with closing(sqlite3.connect(index)) as db:
+        changed = db.execute("UPDATE metadata SET value='{' WHERE key='fileBuild'")
+        assert changed.rowcount == 1
+        db.commit()
+    assert agent.run("cell", "book.xlsx", "Data!B2")["items"][0]["formula"] == "=A2*2"
+    assert agent.run("index", "book.xlsx")["items"][0]["reused"] is True
+
+
 def test_a_rebuild_that_meets_damage_does_not_offer_itself(
     agent, small_disk, monkeypatch
 ):

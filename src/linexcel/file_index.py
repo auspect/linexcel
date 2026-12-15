@@ -320,13 +320,14 @@ class FileIndexes:
         path = self._index_path(snapshot)
         if not path.is_file():
             return None
-        try:
+        store, note = None, {}
+        # Deleted since, or damaged: as if it was never built.
+        with suppress(sqlite3.DatabaseError, ValueError):
             store = WorkbookIndex(path)
-        except (sqlite3.DatabaseError, ValueError):
-            return None  # Deleted since, or damaged: as if it was never built.
-        note = json.loads(store.note(_BUILD_NOTE) or "{}")
-        if note.get("snapshot") != snapshot:
-            store.close()
+            note = json.loads(store.note(_BUILD_NOTE) or "{}")
+        if store is None or note.get("snapshot") != snapshot:
+            if store is not None:
+                store.close()
             return None
         index = Index(snapshot, store, True, None)
         if note["stopped"]:
