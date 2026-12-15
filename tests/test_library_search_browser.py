@@ -370,77 +370,33 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
             assert "0 synthetic links" in english_counts
             page.locator("#ui-language").select_option("fr")
             # Changing the language remounts the graph: its cards are drawn one
-            # animation frame later and fitted one frame after that. Reading
-            # the minimap before then found no node, skipped the zoom and
-            # dragged a viewport that the first fit then replaced.
+            # animation frame later and fitted one frame after that.
             page.wait_for_function(
                 """() => {
                   const canvas = document.querySelector('.library-graph-canvas');
-                  const minimap = canvas?.querySelector('.react-flow__minimap');
-                  if (!minimap) return false;
-                  const drawn = minimap.querySelectorAll(
-                    '.react-flow__minimap-node').length;
-                  return minimap.querySelector('title')?.textContent
-                      === 'Carte du graphe'
-                    && drawn > 0
-                    && drawn === canvas.querySelectorAll('.react-flow__node').length
+                  if (!canvas) return false;
+                  const zoom = canvas.querySelector(
+                    '.react-flow__controls button[aria-label="Agrandir"]'
+                  );
+                  return !!zoom
+                    && canvas.querySelectorAll('.react-flow__node').length > 0
                     && canvas.querySelector('.react-flow__viewport').style.transform
                       !== 'translate(0px, 0px) scale(1)';
                 }"""
+            )
+            assert (
+                page.locator(".library-graph-canvas .react-flow__minimap").count() == 0
             )
             assert (
                 page.locator(".library-graph-canvas .flow-card.is-selected").count()
                 == 0
             )
             if viewport[0] == 390:
-                minimap = page.locator(".library-graph-canvas .react-flow__minimap")
-                for node in minimap.locator(".react-flow__minimap-node").all():
-                    node_box = node.bounding_box()
-                    minimap_box = minimap.bounding_box()
-                    assert node_box["x"] >= minimap_box["x"]
-                    assert node_box["x"] + node_box["width"] <= (
-                        minimap_box["x"] + minimap_box["width"] + 1
-                    )
-                    assert node_box["y"] >= minimap_box["y"]
-                    assert node_box["y"] + node_box["height"] <= (
-                        minimap_box["y"] + minimap_box["height"] + 1
-                    )
-                    zoom = page.locator(
-                        ".library-graph-canvas .react-flow__controls"
-                    ).get_by_role("button", name="Agrandir")
-                    for _ in range(3):
-                        zoom.click()
-                svg = minimap.locator("svg")
-                drag_state = svg.evaluate(
-                    """element => {
-                      const path = element.querySelector('.react-flow__minimap-mask');
-                      const match = [...path.getAttribute('d').matchAll(
-                        /M([-\\d.]+),([-\\d.]+)h([-\\d.]+)v([-\\d.]+)/g
-                      )][1];
-                      const point = element.createSVGPoint();
-                      point.x = Number(match[1]) + Number(match[3]) / 2;
-                      point.y = Number(match[2]) + Number(match[4]) / 2;
-                      const center = point.matrixTransform(element.getScreenCTM());
-                      return { x: center.x, y: center.y, maskX: Number(match[1]),
-                        svgWidth: element.getBoundingClientRect().width,
-                        viewBoxWidth: element.viewBox.baseVal.width };
-                    }"""
-                )
-                page.mouse.move(drag_state["x"], drag_state["y"])
-                page.mouse.down()
-                page.mouse.move(drag_state["x"] + 20, drag_state["y"], steps=4)
-                page.mouse.up()
-                after_mask_x = svg.evaluate(
-                    """element => Number([...element.querySelector(
-                      '.react-flow__minimap-mask'
-                    ).getAttribute('d').matchAll(/M([-\\d.]+),([-\\d.]+)h/g)][1][1])"""
-                )
-                moved_pixels = (
-                    (after_mask_x - drag_state["maskX"])
-                    * drag_state["svgWidth"]
-                    / drag_state["viewBoxWidth"]
-                )
-                assert 15 <= moved_pixels <= 25
+                zoom = page.locator(
+                    ".library-graph-canvas .react-flow__controls"
+                ).get_by_role("button", name="Agrandir")
+                for _ in range(3):
+                    zoom.click()
                 label = page.locator(
                     ".library-graph-canvas .react-flow__edge-text"
                 ).first.bounding_box()
