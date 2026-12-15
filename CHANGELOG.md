@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping readers on the docs site and resolving every internal link, and
   `README.md` and `docs/index.md` link to
   `https://auspect.github.io/linexcel/llms.txt`.
+- On Windows, `linexcel analyze --diagnostics FILE` and the graph's
+  `meta.execution` give the analysis worker's peak memory, `memoryPeakMiB`, as
+  `linexcel serve` already did.
 
 ### Changed
 

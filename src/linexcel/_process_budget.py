@@ -128,10 +128,17 @@ class MemoryMonitor:
         self.peak = max(self.peak or 0, resident)
         return resident > self.limit
 
-    def evidence(self) -> dict:
+    def evidence(self, job=None) -> dict:
+        """The limit's kind and, where it is known, the worker's peak memory.
+
+        On Windows the peak is the commit of ``job``, a closed ``WorkerJob``
+        that held the worker and its descendants. Linux enforces its limit per
+        process and reports no peak here.
+        """
         result: dict = {"memoryLimitKind": self.kind}
-        if self.kind == "process_group_sampled_rss":
+        peak = self.peak if job is None else job.peak_bytes
+        if job is not None or self.kind == "process_group_sampled_rss":
             result["memoryPeakMiB"] = (
-                round(self.peak / 1048576, 3) if self.peak is not None else None
+                round(peak / 1048576, 3) if peak is not None else None
             )
         return result

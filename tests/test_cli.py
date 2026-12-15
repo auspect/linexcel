@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -23,6 +24,15 @@ def test_analyze_json_output(workbook_path, tmp_path):
     assert main(["analyze", str(workbook_path), "--no-html", "--json", str(out)]) == 0
     graph = json.loads(out.read_text(encoding="utf-8"))
     assert graph["nodes"] and graph["edges"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="The Windows Job reports the peak")
+def test_diagnostics_record_the_peak_memory_of_the_worker(workbook_path, tmp_path):
+    diagnostics = tmp_path / "execution.json"
+    argv = ["analyze", str(workbook_path), "--no-html", "--diagnostics"]
+    assert main([*argv, str(diagnostics)]) == 0
+    execution = json.loads(diagnostics.read_text(encoding="utf-8"))
+    assert 10 < execution["memoryPeakMiB"] < execution["memoryLimitMiB"]
 
 
 def test_deterministic_only_is_the_default(workbook_path, tmp_path, monkeypatch):
