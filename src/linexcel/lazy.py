@@ -11,7 +11,7 @@ import datetime as dt
 import hashlib
 import math
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -647,6 +647,23 @@ def _evaluate_index(
                 "Circular external dependencies use different iteration settings."
             )
 
+    # Breadth-first order from the target gives direct (hop-1) sources first,
+    # keeping them inside the 200-step presentation cap even on deep closures.
+    hop_distance: dict[str, int] = {node_id: 0}
+    bfs_order: list[str] = [node_id]
+    bfs_queue: deque[str] = deque([node_id])
+    while bfs_queue:
+        current = bfs_queue.popleft()
+        next_hop = hop_distance[current] + 1
+        for dep in reachable_deps.get(current, ()):
+            if dep in closure and dep not in hop_distance:
+                hop_distance[dep] = next_hop
+                bfs_order.append(dep)
+                bfs_queue.append(dep)
+    for nid in sorted(closure):
+        if nid not in hop_distance:
+            bfs_order.append(nid)
+
     def make_step(nid):
         node = nodes[nid]
         dependencies = reachable_deps.get(nid, [])
@@ -680,6 +697,8 @@ def _evaluate_index(
             ),
             "diagnostics": list(node.get("diagnostics", [])),
         }
+        if nid in hop_distance:
+            step["hop"] = hop_distance[nid]
         for key in (
             "sourceFormula",
             "canonicalFormula",
@@ -695,14 +714,16 @@ def _evaluate_index(
         return step
 
     # A bounded presentation is independent from exact calculation coverage.
-    # Always include the target; keep small closures complete for inspection.
-    step_ids = list(dict.fromkeys([node_id, *sorted(closure)]))[:200]
+    # Always include the target and its direct dependencies first.
+    step_ids = bfs_order[:200]
+    seen_steps = set(step_ids)
     for nid in nodes.selected_input_sample(200):
         if len(step_ids) >= 200:
             break
-        if nid not in step_ids:
+        if nid not in seen_steps:
+            seen_steps.add(nid)
             step_ids.append(nid)
-    steps: list[dict[str, Any]] = [make_step(nid) for nid in sorted(step_ids)]
+    steps: list[dict[str, Any]] = [make_step(nid) for nid in step_ids]
     result["steps"] = steps
     result["stepTotal"] = total_nodes
     result["omittedSteps"] = total_nodes - len(steps)
