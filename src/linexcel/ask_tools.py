@@ -12,6 +12,7 @@ from dataclasses import replace
 from itertools import islice
 
 from linexcel.catalog import Catalog, cell_handle, parse_handle, revision
+from linexcel.facts import library_facts
 from linexcel.lazy_store import WorkbookIndex
 from linexcel.refs import parse_ref
 
@@ -269,10 +270,7 @@ class QuestionTools:
             "address": raw.get("cell") or raw.get("reference"),
             "kind": raw["kind"],
             "labels": raw.get("cellLabels", []),
-            "value": raw.get("value"),
-            "valueProvenance": raw.get("provenance", "unknown"),
-            "formula": raw.get("formula"),
-            "cacheStatus": raw.get("cache_status"),
+            **library_facts(raw),
             **(
                 {"sourceValueProvenance": raw["sourceValueProvenance"]}
                 if "sourceValueProvenance" in raw
