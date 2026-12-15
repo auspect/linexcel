@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a formula builds a range from local names that `serve` cannot resolve,
   the graph still shows the known sources and the calculation explains
   which reference it could not follow.
+- After upgrading, `linexcel serve` asks you to reimport each existing project
+  once to rebuild its dependencies. The original workbook is kept.
 - `linexcel analyze` links referenced array results to the formula that owns
   them. Targeted reports retain the owner, and saved results of legacy arrays
   and dynamic spills are identified as formula caches.

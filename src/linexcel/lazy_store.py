@@ -51,15 +51,13 @@ from linexcel.formula_source import cell_source_fields
 from linexcel.refs import a1, parse_ref, quote_sheet, split_sheet_prefix
 from linexcel.structured_refs import formula_tokens
 
-#: Schema 5 keeps literal input cells in per-sheet grids (``cell_grid``).
-SCHEMA_VERSION = 5
-#: The file name carries the schema: an older linexcel, which does not check
-#: the schema, finds no index and asks for an import instead of reading a
-#: grid index as if its literal cells were blank.
-INDEX_FILENAME = "index-v5.sqlite"
+#: Schema 6 rebuilds dependency edges with lexical LET and LAMBDA bindings.
+SCHEMA_VERSION = 6
+#: Distinct file names also keep older versions from reading a newer index.
+INDEX_FILENAME = "index-v6.sqlite"
 #: Index files of earlier schemas, left in place until the project is
 #: reimported.
-LEGACY_INDEX_FILENAMES = ("index.sqlite",)
+LEGACY_INDEX_FILENAMES = ("index.sqlite", "index-v5.sqlite")
 MAX_PAGE_SIZE = 200
 #: The node kinds that stand for one worksheet cell.
 _CELL_KINDS = "kind IN ('cell','input','array_result')"
