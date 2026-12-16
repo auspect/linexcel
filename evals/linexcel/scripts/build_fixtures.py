@@ -367,7 +367,9 @@ def build(out: Path, rows: int = 60_000) -> dict[str, dict]:
         "10-large-impact": {"answer": plant["impact"]},
         "11-large-risks": {"answer": plant["risks"]},
         "12-version-diff": {
-            "answer": build_versions(out / "plan_v1.xlsx", out / "plan_v2.xlsx")
+            "answer": build_versions(
+                out / "plan_v1.xlsx", out / "plan_v2.xlsx", rows // 5
+            )
         },
         "13-stale-results": {"answer": build_stale_model(out / "stale_model.xlsx")},
     }

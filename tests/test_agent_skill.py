@@ -32,6 +32,9 @@ import build_fixtures  # noqa: E402
 import grade_task  # noqa: E402
 import json_answers  # noqa: E402
 
+#: No answer here depends on the speed of the machine.
+PATIENCE = ("--seconds", "3600")
+
 # The skill ------------------------------------------------------------------
 
 
@@ -75,7 +78,7 @@ def test_each_example_of_the_skill_runs_as_written(
     program, *arguments = shlex.split(example, comments=True)
     assert program == "linexcel"
     if arguments[0] != "macros":
-        arguments += ["--data-dir", "index"]
+        arguments += ["--data-dir", "index", *PATIENCE]
     assert linexcel(arguments) == 0, capsys.readouterr()
     reply = json.loads(capsys.readouterr().out)
     assert reply["procedures"] if arguments[0] == "macros" else reply["ok"]
@@ -88,7 +91,7 @@ def test_the_replies_have_the_fields_the_skill_names(
     monkeypatch.chdir(example_folder)
     replies = []
     for arguments in (["cell", "book.xlsx", "S!B2"], ["cell", "book.xlsx", "No!B2"]):
-        linexcel([*arguments, "--data-dir", "index"])
+        linexcel([*arguments, "--data-dir", "index", *PATIENCE])
         replies.append(json.loads(capsys.readouterr().out))
     _, body = _skill()
     named = {name for name in re.findall(r"`([a-z]+\.[a-z]+)`", body)}
@@ -194,7 +197,7 @@ WRONG_BLOCKS = {
 def fixtures(tmp_path_factory):
     """The workbooks of the tasks, with fewer rows, and the expected answers."""
     folder = tmp_path_factory.mktemp("fixtures")
-    truth = build_fixtures.build(folder, rows=1_500)
+    truth = build_fixtures.build(folder, rows=6_000)
     path = folder / "ground_truth.json"
     path.write_text(json.dumps(truth), encoding="utf-8")
     with pytest.MonkeyPatch.context() as patch:
@@ -320,7 +323,7 @@ def test_linexcel_finds_the_answers_the_large_tasks_expect(fixtures, tmp_path, c
         files = [str(folder / a) if a.endswith(".xlsx") else a for a in arguments]
         status = linexcel(
             [op, *files, "--limit", "200", "--bytes", "200000", "--data-dir"]
-            + [str(tmp_path / "data")]
+            + [str(tmp_path / "data"), *PATIENCE]
         )
         reply = json.loads(capsys.readouterr().out)
         assert status == 0, reply

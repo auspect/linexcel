@@ -571,7 +571,10 @@ def build_stale_model(path: Path, lines: int = 90) -> dict:
 def build_versions(old: Path, new: Path, rows: int = 12_000) -> dict:
     """Two versions of a plan: rows inserted and deleted, four cells edited."""
     regions = ["North", "South", "East", "West"]
-    inserted, gone = range(5_001, 5_007), range(9_200, 9_202)
+    added_at, gone_at, units_row, formula_row = (
+        rows * share // 12_000 for share in (5_001, 9_200, 7_777, 3_210)
+    )
+    inserted, gone = range(added_at, added_at + 6), range(gone_at, gone_at + 2)
     items = [
         (f"SKU-{r:05d}", regions[r * 7 % 4], (r * 31) % 97 + 3, (r * 17) % 60 + 4.5)
         for r in range(2, rows + 2)
@@ -589,7 +592,7 @@ def build_versions(old: Path, new: Path, rows: int = 12_000) -> dict:
                 net = F(
                     f"ROUND(E{r}*(1-Inputs!$B$3),2)", round(gross * (1 - discount), 2)
                 )
-                if v2 and sku == "SKU-03210":
+                if v2 and sku == f"SKU-{formula_row:05d}":
                     net = F(f"E{r}*0.9", gross * 0.9)
                 yield r, {"A": sku, "B": region, "C": units, "D": price,
                           "E": F(f"C{r}*D{r}", gross), "F": net}  # fmt: skip
@@ -622,7 +625,6 @@ def build_versions(old: Path, new: Path, rows: int = 12_000) -> dict:
 
     write(old, items, 0.07, v2=False)
     edited = list(items)
-    units_row = 7_777
     sku, region, units, price = edited[units_row - 2]
     edited[units_row - 2] = (sku, region, units + 55, price)
     del edited[gone.start - 2 : gone.stop - 2]
@@ -637,5 +639,5 @@ def build_versions(old: Path, new: Path, rows: int = 12_000) -> dict:
             "Inputs!B3": [0.07, 0.085],
             f"Plan!C{units_row + len(inserted)}": [units, units + 55],
         },
-        "changed_formulas": ["Plan!F3210", "Summary!B4"],
+        "changed_formulas": [f"Plan!F{formula_row}", "Summary!B4"],
     }
