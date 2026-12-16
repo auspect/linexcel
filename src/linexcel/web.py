@@ -40,6 +40,7 @@ from linexcel.web_limits import (
     STORAGE_REFUSED,
     MiB,
     TaskDefaults,
+    directory_bytes,
     import_timeout_remedy,
     limit_message,
     storage_quota_message,
@@ -238,17 +239,6 @@ OUTDATED_INDEX_MESSAGE = (
 )
 #: Files derived from an index, rebuilt from the new one after a reimport.
 _INDEX_DERIVED = ("hierarchy.sqlite", "source-data.sqlite")
-
-
-def _disk_usage(root: Path) -> int:
-    size = 0
-    for path in root.rglob("*"):
-        try:
-            if path.is_file():
-                size += path.stat().st_size
-        except FileNotFoundError:
-            pass  # Another task atomically published its result.
-    return size
 
 
 def outdated_index(path: Path) -> bool:
@@ -540,7 +530,7 @@ class TaskStore:
             )
 
     def _storage_bytes(self) -> int:
-        return _disk_usage(self.root)
+        return directory_bytes(self.root)
 
     def storage_shown_bytes(self) -> int:
         """Storage in use, for display only.
@@ -1612,7 +1602,7 @@ class TaskStore:
             request.update(
                 seconds=task["budget"]["seconds"],
                 storageBytes=max(
-                    0, self.config.max_storage_mb * 1048576 - _disk_usage(self.root)
+                    0, self.config.max_storage_mb * 1048576 - directory_bytes(self.root)
                 ),
                 startedAt=wall_clock(),
             )

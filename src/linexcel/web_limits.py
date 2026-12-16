@@ -11,6 +11,7 @@ import ctypes
 import os
 import shutil
 import sys
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -86,13 +87,14 @@ def launcher_storage_mb(used_bytes: int, free_bytes: int, total_bytes: int) -> i
 
 
 def directory_bytes(root: Path) -> int:
+    """What a folder holds, while other tasks write and delete in it."""
     total = 0
-    for path in root.rglob("*"):
-        try:
-            if path.is_file():
-                total += path.stat().st_size
-        except OSError:
-            pass  # A file can be replaced or removed while it is counted.
+    # Unlike ``Path.rglob`` before Python 3.13, ``os.walk`` goes past a folder
+    # deleted between the listing of its parent and its own.
+    for folder, _, files in os.walk(root):
+        for name in files:
+            with suppress(OSError):
+                total += os.stat(os.path.join(folder, name)).st_size
     return total
 
 

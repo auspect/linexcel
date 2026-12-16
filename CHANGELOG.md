@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Install `linexcel[mcp]` to use `linexcel mcp` over standard input and output.
+  Coding agents can ask the same seven bounded questions as the CLI, from
+  `inspect` to `trace`, `links` and `calc`, follow a cursor and retry a failed
+  call with the arguments in the error. Index builds and calculations in one
+  data directory wait their turn, from the CLI as well, so they share one
+  worker memory budget. Existing indexes stay readable.
+  [Configure Copilot, Claude Code or Codex](docs/guide/mcp.md).
 - `linexcel inspect`, `index`, `sheets` and `cell`: four commands for scripts
   and coding agents. Each answers one question about a workbook path with one
   JSON line of at most 25 items and 16 KiB, with a cursor for the rest. An
@@ -84,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Python 3.11 and 3.12, an operation of `linexcel serve` or a question of
+  the CLI no longer fails with `FileNotFoundError` when another one deletes its
+  temporary files at that moment.
 - Recalculating a cell in `linexcel serve` no longer gives `#NAME?` as a result
   when the calculation calls a function the engine does not have, such as
   `MMULT`, `VDB` or `FILTERXML`, in the formula itself or behind a defined

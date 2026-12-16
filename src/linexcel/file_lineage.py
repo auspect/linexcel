@@ -11,6 +11,7 @@ are as far apart from either end.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
 from itertools import islice
 from typing import Any
@@ -35,9 +36,11 @@ class LocalTraversal(Traversal):
     # A cycle is closed, not cut, by the edge that returns to a nearer node.
     closes_at_depth = True
 
-    def __init__(self, store: WorkbookIndex, **limits: Any):
+    def __init__(
+        self, store: WorkbookIndex, *, cancelled: threading.Event, **limits: Any
+    ):
         super().__init__(**limits)
-        self.store = store
+        self.store, self.cancelled = store, cancelled
 
     def walk(self, rect: Rect) -> None:
         """Walk from a cell or a range of the workbook, stored or not."""
@@ -49,6 +52,9 @@ class LocalTraversal(Traversal):
             root = range_node(rect.sheet, (rect.r1, rect.c1, rect.r2, rect.c2))
         self.add(None, nid, 0, synthetic=root)
         self.run(nid)
+
+    def expired(self):
+        return self.cancelled.is_set() or super().expired()
 
     def key(self, pid, nid):
         return nid

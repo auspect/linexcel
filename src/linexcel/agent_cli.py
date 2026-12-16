@@ -22,33 +22,24 @@ from linexcel.contract import (
     MAX_BYTES,
     MAX_ITEMS,
     MAX_NODES,
+    MEANINGS,
     Code,
     QueryError,
     Reply,
     Request,
     encode,
 )
+from linexcel.queries import OPERATIONS, answer
 from linexcel.web_limits import MAX_TASK_SECONDS
-
-COMMANDS = {
-    "inspect": "Read what a workbook declares, without indexing it.",
-    "index": "Index a workbook now, rather than at its first question.",
-    "sheets": "List the sheets, with what the index holds of each.",
-    "cell": "Read the formulas and saved values of cells and ranges.",
-    "trace": "List what a cell reads, or what depends on it, nearest first.",
-    "links": "List the links to other workbooks and between sheets.",
-    "calc": "Calculate one cell and compare the result with the saved value.",
-}
 
 
 def add_commands(commands: Any) -> None:
     """Add the questions to a parser's commands."""
-    from linexcel.queries import FIELDS
-
-    for op, summary in COMMANDS.items():
+    for op, operation in OPERATIONS.items():
+        summary = operation.summary
         source = (
             "Calculates this cell and what it depends on, in an isolated process;"
-            if op == "calc"
+            if operation.calculates
             else "Reads saved facts only: nothing is calculated,"
         )
         parser = commands.add_parser(
@@ -61,11 +52,11 @@ def add_commands(commands: Any) -> None:
         path = "Path of the workbook"
         parser.add_argument(
             "workbook",
-            help=f"{path}."
-            if op == "inspect"
-            else f"{path}, or @SNAPSHOT for an index already built.",
+            help=f"{path}, or @SNAPSHOT for an index already built."
+            if operation.snapshots
+            else f"{path}.",
         )
-        if op == "cell":
+        if "refs" in operation.parameters and not operation.one_ref:
             parser.add_argument(
                 "refs",
                 nargs="+",
@@ -73,45 +64,43 @@ def add_commands(commands: Any) -> None:
                 help="A cell or a range with its sheet: Sheet1!B2, "
                 "\"'My sheet'!A1:C9\", Sheet1!A:A.",
             )
-        elif op in {"trace", "calc"}:
+        elif operation.one_ref:
             parser.add_argument(
                 "refs",
                 nargs=1,
                 metavar="SHEET!A1",
                 help="A cell with its sheet: Sheet1!B2, \"'My sheet'!A1\"."
-                + (" A range asks for all its cells." if op == "trace" else ""),
+                + ("" if operation.calculates else " A range asks for all its cells."),
             )
-        if op == "trace":
+        if "direction" in operation.parameters:
             parser.add_argument(
                 "--direction",
                 choices=DIRECTIONS,
                 default=DIRECTIONS[0],
-                help="What the cell reads, or what reads it (default "
-                f"{DIRECTIONS[0]}).",
+                help=f"{MEANINGS['direction']} (default {DIRECTIONS[0]}).",
             )
             parser.add_argument(
                 "--depth",
                 type=int,
                 default=DEFAULT_DEPTH,
-                help="How many cells away to go; ranges and names do not count "
+                help=f"{MEANINGS['depth']} "
                 f"(default {DEFAULT_DEPTH}, at most {MAX_NODES}).",
             )
             parser.add_argument(
                 "--nodes",
                 type=int,
                 default=DEFAULT_NODES,
-                help="Most cells, ranges and names to visit, over all pages "
+                help=f"{MEANINGS['nodes']} "
                 f"(default {DEFAULT_NODES}, at most {MAX_NODES}).",
             )
-        if op == "links":
+        if "source" in operation.parameters:
             parser.add_argument(
                 "--from",
                 dest="source",
                 metavar="NAME",
-                help="List the formulas that read this workbook or this sheet, "
-                "instead of a summary.",
+                help=MEANINGS["source"],
             )
-        shown, others = FIELDS[op]
+        shown, others = operation.shown, operation.others
         listed = ", ".join(shown) + ("; also " + ", ".join(others) if others else "")
         parser.add_argument(
             "--fields",
@@ -120,7 +109,7 @@ def add_commands(commands: Any) -> None:
             help=f"Comma-separated facts to show for each item ({listed}). "
             "Identifiers, warnings, coverage and paging always stay.",
         )
-        if op != "index":
+        if "limit" in operation.parameters:
             parser.add_argument(
                 "--limit",
                 type=int,
@@ -128,6 +117,7 @@ def add_commands(commands: Any) -> None:
                 help=f"Most items in a reply (default {DEFAULT_ITEMS}, "
                 f"at most {MAX_ITEMS}).",
             )
+        if "cursor" in operation.parameters:
             parser.add_argument(
                 "--cursor", help="Continue after a reply, with its page.cursor."
             )
@@ -139,7 +129,7 @@ def add_commands(commands: Any) -> None:
             help=f"Most bytes in a reply (default {DEFAULT_BYTES}, "
             f"at most {MAX_BYTES}).",
         )
-        if op == "index":
+        if "rebuild" in operation.parameters:
             parser.add_argument(
                 "--rebuild",
                 action="store_true",
@@ -200,8 +190,6 @@ def main(argv: list[str]) -> int:
                 f"See: linexcel {argv[0]} --help",
                 "request",
             )
-        from linexcel.queries import answer
-
         values = {k: v for k, v in vars(arguments).items() if v is not None}
         values["refs"] = tuple(values.get("refs", ()))
         outcome = answer(Request(**values))
@@ -215,9 +203,7 @@ def main(argv: list[str]) -> int:
             "command",
         )
     except Exception as exc:
-        outcome = QueryError(
-            argv[0], Code.INTERNAL, f"{type(exc).__name__}: {exc}", "command"
-        )
+        outcome = QueryError.internal(argv[0], exc)
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)

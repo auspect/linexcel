@@ -6,13 +6,16 @@ from dataclasses import replace
 import pytest
 
 from linexcel.contract import (
+    ARGUMENTS,
     MAX_BYTES,
+    Advice,
     Code,
     Coverage,
     Cursors,
     Draft,
     Exit,
     QueryError,
+    Reply,
     Request,
     encode,
 )
@@ -93,7 +96,8 @@ def test_a_cursor_survives_another_page_size_and_nothing_else():
         with pytest.raises(QueryError) as caught:
             page(changed, revision=revision)
         assert caught.value.code == code and caught.value.exit == Exit.USAGE
-        assert caught.value.retry == replace(changed, cursor=None).argv()
+        retry = caught.value.to_dict()["error"]["retry"]
+        assert retry == list(replace(changed, cursor=None).argv())
 
 
 def test_text_that_utf8_cannot_write_stays_valid_json():
@@ -101,3 +105,21 @@ def test_text_that_utf8_cannot_write_stays_valid_json():
     line = encode(item)
     assert line.count(b"\n") == 1
     assert json.loads(line.decode("utf-8")) == item
+
+
+def test_a_transport_spells_options_its_way_and_quotes_names_as_they_are():
+    sheet = "'--depth {0}'!A1"
+    reason = Advice("Beyond --depth {}, past {} (see --refs-dir).", 2, sheet)
+    coverage = Coverage(False, "precedents", (reason, "Read --depth."))
+    reply = Reply("trace", None, (), coverage, warnings=(Advice("--seconds was 5."),))
+    plain, spelled = reply.to_dict(), reply.to_dict(ARGUMENTS.__getitem__)
+    assert plain["coverage"]["reasons"] == [
+        f"Beyond --depth 2, past {sheet} (see --refs-dir).",
+        "Read --depth.",
+    ]
+    assert plain["warnings"] == ["--seconds was 5."]
+    assert spelled["coverage"]["reasons"] == [
+        f"Beyond depth 2, past {sheet} (see refs_dir).",
+        "Read --depth.",
+    ]
+    assert spelled["warnings"] == ["seconds was 5."]

@@ -9,6 +9,7 @@ Under the data directory, beside the workspaces of ``serve``::
 
     cli/indexes/<key>/                  one index for each snapshot
     cli/paths/<key>.json                the snapshot last read for each path
+    cli/builds/any.lock                 one worker at a time in this directory
     cli/builds/<key>.lock, <key>.*/     the build running for a path
 
 An index lives as long as one path still names its snapshot.
@@ -20,10 +21,8 @@ import hashlib
 import json
 import os
 import secrets
-import shlex
 import sqlite3
 import tempfile
-import threading
 import time
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
@@ -33,7 +32,7 @@ from typing import Any
 
 from linexcel._files import delete_released, long_path, once_released, try_lock
 from linexcel._process_budget import WorkerRun, supervise, wall_clock
-from linexcel.contract import DEFAULT_SECONDS, Code, QueryError, Request
+from linexcel.contract import DEFAULT_SECONDS, Advice, Code, QueryError, Request
 from linexcel.lazy_store import INDEX_FILENAME, SCHEMA_VERSION, WorkbookIndex
 from linexcel.macros import valid_excel_header
 from linexcel.web_limits import (
@@ -73,6 +72,10 @@ _LIMIT_OPTIONS = {
 #: index built with another one is built again, and never read.
 _CONTENT = 2
 _BUILD_NOTE = "fileBuild"
+#: The phase of a command that a build or a calculation keeps waiting.
+_WAITING = "waiting"
+#: The lock of whoever runs a worker: its memory is then the memory of all.
+_ONE_WORKER = "any.lock"
 #: Beside a partial index: the limits of a later build that held no more.
 _ATTEMPT = "attempt.json"
 
@@ -198,12 +201,13 @@ def _key(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
 
-def _hashed(path: Path, copy_to: Path | None = None) -> tuple[str, int]:
+def _hashed(request: Request, path: Path, copy_to: Path | None) -> tuple[str, int]:
     """SHA-256 and size of a file, copied on the way when asked."""
     digest, size = hashlib.sha256(), 0
     with path.open("rb") as source:
         with copy_to.open("xb") if copy_to else open(os.devnull, "wb") as target:
             while chunk := source.read(MiB):
+                request.check_cancelled()
                 digest.update(chunk)
                 target.write(chunk)
                 size += len(chunk)
@@ -239,6 +243,8 @@ class FileIndexes:
         # One for the whole command, whatever it has to build first.
         seconds = DEFAULT_SECONDS if request.seconds is None else request.seconds
         self.seconds, self.deadline = seconds, time.monotonic() + seconds
+        # What it may wait for others, all told, besides that time.
+        self.patience = seconds
         self.data_dir = long_path(data_dir(request))
         self.root = self.data_dir / "cli"
 
@@ -313,11 +319,13 @@ class FileIndexes:
                     raise self._error(
                         Code.UNREADABLE, f"{path} is not an Excel workbook.", "source"
                     )
-            digest, size = _hashed(path, copy_to and copy_to / "workbook.xlsx")
+            digest, size = _hashed(
+                self.request, path, copy_to and copy_to / "workbook.xlsx"
+            )
             hashes = []
             for current in references:
                 target = copy_to and copy_to / "references" / current.name
-                hashes.append((current.name, _hashed(current, target)[0]))
+                hashes.append((current.name, _hashed(self.request, current, target)[0]))
         except OSError as exc:
             raise self._unreadable(current, exc) from None
         return Source(path, digest, size, tuple(hashes))
@@ -360,20 +368,23 @@ class FileIndexes:
 
     def _build(self, source: Source) -> Index:
         limits = Limits.of(self.request)
-        if limits.storage_used + source.size > limits.storage_mb * MiB:
-            stop = Stop("--storage-mb", limits.storage_mb, limits.room())
-            raise self.limit(stop, "storage")
-        builds = self.root / "builds"
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        builds.mkdir(exist_ok=True)
         key = self._record().stem
-        with self._locked(builds / f"{key}.lock", limits) as waited:
-            if waited:
-                # Whoever held the lock has just built what this request wants,
-                # or at least changed what the data directory holds.
+        # The path lock protects staging from cleanup and coalesces rebuilds.
+        # The directory lock keeps the worker memory budget shared across
+        # workbooks, even across CLI processes and MCP sessions.
+        with (
+            self._locked(f"{key}.lock") as waited,
+            self._locked(_ONE_WORKER) as queued,
+        ):
+            if waited or not self.request.rebuild:
                 if index := self._sufficient(source.snapshot):
                     return index
+            if waited or queued:
                 limits = Limits.of(self.request)
+            if limits.storage_used + source.size > limits.storage_mb * MiB:
+                stop = Stop("--storage-mb", limits.storage_mb, limits.room())
+                raise self.limit(stop, "storage")
             # Measured at once, as ``gets_further`` will compare it.
             replaced = 0
             if existing := self._open(source.snapshot):
@@ -386,26 +397,42 @@ class FileIndexes:
                     "--storage-mb", limits.storage_mb, limits.room(replaced), replaced
                 ),
             }
-            staging = builds / f"{key}.{secrets.token_hex(4)}"
+            staging = self.root / "builds" / f"{key}.{secrets.token_hex(4)}"
             try:
                 return self._import(source, staging, limits, stops)
             finally:
                 delete_released([staging], 10)
 
     @contextmanager
-    def _locked(self, path: Path, limits: Limits) -> Generator[bool]:
-        """Hold the build for one path; says whether another held it first.
+    def _locked(self, name: str, index: Index | None = None) -> Generator[bool]:
+        """Hold a lock of the data directory; say whether another held it first.
 
-        Waiting may last as long as a build, and takes nothing from the next.
+        Waiting may last as long as a build, and takes nothing from the time
+        of what follows. An ``index`` open here is closed meanwhile, for the
+        one awaited may have to replace it, and opened again.
         """
-        waited, deadline = False, time.monotonic() + limits.seconds
-        with path.open("a+b") as stream:
+        builds = self.root / "builds"
+        builds.mkdir(parents=True, exist_ok=True)
+        with (builds / name).open("a+b") as stream:
+            asked, waited = time.monotonic(), False
             while not try_lock(stream):
+                if index and not waited:
+                    index.store.close()
                 waited = True
-                if time.monotonic() >= deadline:
-                    stop = Stop("--seconds", limits.seconds)
-                    raise self.limit(stop, "waiting for another build")
-                time.sleep(0.05)
+                left = asked + self.patience - time.monotonic()
+                if left <= 0:
+                    snapshot = index.snapshot if index else None
+                    raise self.out_of_time(_WAITING, snapshot)
+                self.request.cancelled.wait(min(0.05, left))
+                self.request.check_cancelled()
+            spent = time.monotonic() - asked
+            self.patience -= spent
+            self.deadline += spent
+            if index and waited:
+                again = self._open(index.snapshot)
+                if again is None:
+                    raise self._replaced("calculation")
+                index.store, index.stopped = again.store, again.stopped
             yield waited
 
     def _import(
@@ -437,8 +464,9 @@ class FileIndexes:
             seconds=limits.seconds,
             memory_mb=limits.memory_mb,
             over_storage=lambda: directory_bytes(self.data_dir) > quota,
-            cancelled=threading.Event(),
+            cancelled=self.request.cancelled,
         )
+        self.request.check_cancelled()
         failure = run.failure(task)
         if failure is None:
             result = task / "result.json"
@@ -455,10 +483,13 @@ class FileIndexes:
         return self._publish(source.snapshot, task / INDEX_FILENAME, stops)
 
     def calculate(self, index: Index, node_id: str) -> dict[str, Any]:
-        """One cell, calculated in the isolated worker of ``linexcel serve``.
+        """One cell, calculated in the isolated worker of ``linexcel serve``."""
+        with self._locked(_ONE_WORKER, index):
+            return self._calculate(index, node_id)
 
-        The index stays open here meanwhile: nothing replaces it under the
-        worker. What the worker writes leaves with its folder.
+    def _calculate(self, index: Index, node_id: str) -> dict[str, Any]:
+        """The calculation, with the index open here: nothing replaces it under
+        the worker. What the worker writes leaves with its folder.
         """
         memory_mb = Limits.of(self.request).memory_mb
         if time.monotonic() >= self.deadline:
@@ -478,8 +509,9 @@ class FileIndexes:
                 seconds=self.deadline - time.monotonic(),
                 memory_mb=memory_mb,
                 over_storage=lambda: False,
-                cancelled=threading.Event(),
+                cancelled=self.request.cancelled,
             )
+            self.request.check_cancelled()
             result, failure = None, run.failure(task)
             if failure is None:
                 result, failure = _read_result(run, task / "result.json")
@@ -539,12 +571,7 @@ class FileIndexes:
         self._prune()
         index = self._open(snapshot)
         if index is None:
-            raise self._error(
-                Code.BUSY,
-                "Another command replaced the index as soon as it was built. Run "
-                "this one again.",
-                "publish",
-            )
+            raise self._replaced("publish")
         return replace(index, reused=False)
 
     # Which path holds which snapshot ----------------------------------------
@@ -586,6 +613,9 @@ class FileIndexes:
         that is not plugged in: it keeps its index. While one record cannot
         be read, nothing says which index it names, and none is deleted.
         """
+        # Publication writes the path record before creating its index folder.
+        # Only consider folders already present when we start reading records.
+        folders = list((self.root / "indexes").glob("*"))
         named = set()
         for record in (self.root / "paths").glob("*.json"):
             try:
@@ -603,7 +633,7 @@ class FileIndexes:
                         (self.root / "builds" / f"{record.stem}.lock").unlink()
                 else:
                     named.add(_key(value["snapshot"]))
-        for folder in (self.root / "indexes").glob("*"):
+        for folder in folders:
             if folder.name not in named:
                 # One still being read goes the next time.
                 with suppress(OSError):
@@ -619,6 +649,13 @@ class FileIndexes:
 
     def _error(self, code: Code, message: str, phase: str, **details) -> QueryError:
         return QueryError(self.request.op, code, message, phase, **details)
+
+    def _replaced(self, phase: str) -> QueryError:
+        return self._error(
+            Code.BUSY,
+            "Another command has just replaced the index. Run this one again.",
+            phase,
+        )
 
     def _unreadable(self, path: object, exc: OSError) -> QueryError:
         reason = exc.strerror or type(exc).__name__
@@ -637,15 +674,15 @@ class FileIndexes:
             message += "\n" + diagnostic[-1_000:]
         return self._error(Code.INTERNAL, message, phase)
 
-    def out_of_time(self, phase: str, snapshot: str) -> QueryError:
-        """The question itself met the deadline, the index being there."""
+    def out_of_time(self, phase: str, snapshot: str | None) -> QueryError:
+        """The command ran out of time, other than in a build."""
         return self.limit(Stop("--seconds", self.seconds), phase, snapshot)
 
     def incomplete(self, index: Index) -> QueryError:
         """Why this index misses what the request needs, and how to get it."""
         assert index.stopped is not None
-        error = self.limit(index.stopped, "import", index.snapshot)
-        if error.retry and index.stopped.option == "--seconds":
+        more = ""
+        if index.stopped.option == "--seconds":
             estimate = index.store.meta.get("importEstimate")
             if estimate is None:
                 time_needed = f"it can take up to {MAX_TASK_SECONDS} s"
@@ -656,19 +693,31 @@ class FileIndexes:
                 )
             else:
                 time_needed = f"allow it about {estimate['seconds']} s"
-            error.message += (
+            more = (
                 " What was read is kept, but a build starts from the beginning: "
                 f"{time_needed}, with a tool that waits as long or in the background."
             )
-        return error
+        return self.limit(index.stopped, "import", index.snapshot, more)
 
-    def limit(self, stop: Stop, phase: str, snapshot: str | None = None) -> QueryError:
-        """What a limit stopped, and the same command with more when there is more."""
+    def limit(
+        self, stop: Stop, phase: str, snapshot: str | None = None, more: str = ""
+    ) -> QueryError:
+        """What a limit stopped, and the same command with more when there is more.
+
+        ``more`` says what that command takes.
+        """
         request, unit = self.request, "MiB"
+        after_cleanup = None
         if stop.option == "--seconds":
             unit, message = "s", "The time allowed ran out"
             larger = [replace(request, seconds=MAX_TASK_SECONDS)]
             otherwise = "This is the longest allowed."
+            if phase == _WAITING:
+                message = (
+                    "Another build or calculation holds the data directory, and the "
+                    "time allowed to wait for it ran out"
+                )
+                otherwise += " Run this one again once the other has ended."
         elif stop.option == "--memory-mb":
             message = f"The {phase} needed more memory than allowed"
             ceiling = launcher_memory_mb(physical_memory_mb())
@@ -680,13 +729,11 @@ class FileIndexes:
         else:
             message = "The data directory would hold more than allowed"
             larger = [replace(request, storage_mb=None)]
-            rebuild = replace(request.rebuilding(), storage_mb=None)
-            otherwise = (
-                "Free some space on its disk first, then run: "
-                f"{shlex.join(rebuild.argv())}"
-            )
+            after_cleanup = replace(request.rebuilding(), storage_mb=None)
+            otherwise = "Free some space on its disk first."
         if phase == "import" and request.workbook.startswith("@"):
             larger = []
+            after_cleanup = None
             otherwise = "Give the path of the workbook to index it again."
         ask = next(
             (r for r in larger if r != request and gets_further(r, stop)),
@@ -694,14 +741,17 @@ class FileIndexes:
         )
         return self._error(
             Code.LIMIT,
-            f"{message}: {stop.option} is {stop.at:g} {unit}."
-            + ("" if ask else f" {otherwise}"),
+            Advice(
+                f"{message}: {stop.option} is {stop.at:g} {unit}."
+                + (more if ask else f" {otherwise}")
+            ),
             phase,
             limit=stop.option,
             value=stop.at,
             unit=unit,
-            retry=ask and ask.argv(),
+            retry=ask,
             snapshot=snapshot,
+            after_cleanup=None if ask else after_cleanup,
         )
 
 
