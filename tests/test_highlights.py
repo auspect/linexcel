@@ -198,6 +198,56 @@ def test_the_results_of_all_sheets_share_one_budget(index, monkeypatch):
         module._surveys.clear()
 
 
+@pytest.mark.parametrize("source", ["Rates", "Export"])
+def test_a_small_sheet_read_by_many_lines_does_not_hide_the_summary(
+    index, monkeypatch, source
+):
+    """It comes before the summary, and its links alone pass the budget."""
+    book = Workbook()
+    sheet = book.active
+    sheet.title = source
+    sheet["A1"], sheet["B1"] = "Rate", 2
+    # Rates has one formula, Export none.
+    sheet["A2"], sheet["B2"] = "Uplift", "=B1*1.1" if source == "Rates" else 3
+    calc = book.create_sheet("Calc")
+    for row in range(1, 56):
+        calc.cell(row, 1, f"Line {row}")
+        calc.cell(row, 2, f"={source}!$B$1*{source}!$B$2+{row}")
+    summary = book.create_sheet("Summary")
+    for row, formula in enumerate(["=SUM(Calc!B1:B55)", "=Calc!B1", "=Calc!B55"], 1):
+        summary.cell(row, 1, f"Total {row}")
+        summary.cell(row, 2, formula)
+    path = index(book)
+    monkeypatch.setattr(module, "MAX_SCANNED", 100)
+    module._surveys.clear()
+    try:
+        results = workbook_highlights(path, limit=200)["results"]
+        listed = [node_id for node_id in ids(results) if node_id.startswith("Summary!")]
+        assert listed == ["Summary!B1", "Summary!B2", "Summary!B3"]
+        assert results["partial"]
+    finally:
+        module._surveys.clear()
+
+
+def test_the_last_sheet_read_may_use_all_that_is_left_of_the_budget(index, monkeypatch):
+    """Nothing comes after it: a half kept back would hide a lone long ledger."""
+    book = Workbook()
+    ledger = book.active
+    ledger.title = "Ledger"
+    for row in range(1, 31):
+        ledger.cell(row, 1, f"Line {row}")
+        ledger.cell(row, 2, row)
+        ledger.cell(row, 3, f"=B{row}*2+{row}")
+    path = index(book)
+    monkeypatch.setattr(module, "MAX_SCANNED", 100)
+    module._surveys.clear()
+    try:
+        results = workbook_highlights(path, limit=200)["results"]
+        assert (results["total"], results["partial"]) == (30, False)
+    finally:
+        module._surveys.clear()
+
+
 def test_the_route_serves_one_owner_and_learns_from_a_recalculation(tmp_path):
     app = create_app(tmp_path / "data", resolve_user=lambda env: env["user"])
     try:

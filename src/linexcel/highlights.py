@@ -135,14 +135,18 @@ def _results(
         detail.get("name"): detail.get("formulas") or 0
         for detail in store.meta.get("sheetDetails") or []
     }
+    # A sheet known to have no formula has no result to list.
+    queue = [item for item in enumerate(sheets) if formulas.get(item[1]) != 0]
     # The short sheets first: a ledger must not use up what a summary needs.
+    queue.sort(key=lambda item: (formulas.get(item[1], 0), item[0]))
     left = MAX_SCANNED
-    for rank, sheet in sorted(
-        enumerate(sheets), key=lambda item: (formulas.get(item[1], 0), item[0])
-    ):
+    for place, (rank, sheet) in enumerate(queue, 1):
         check()
-        output, read = _is_output(store, sheet, left)
-        left -= read
+        # Nor must the many links of a few rates: half is kept for the sheets
+        # that come after, if any.
+        share = left if place == len(queue) else left // 2
+        output, read = _is_output(store, sheet, share)
+        left -= min(read, left)
         if output:
             rows = store.formula_cells(sheet=sheet, limit=left + 1).fetchall()
             partial = partial or len(rows) > left
@@ -153,9 +157,7 @@ def _results(
                 for node_id, _, row, column, value, members in rows
                 if row is not None and (value is None or _is_number(value))
             ]
-        if output is None:
-            partial = True
-            break
+        partial = partial or output is None
     candidates.sort(key=lambda item: item[:4])
     found: list[dict] = []
     named = set()
