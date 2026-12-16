@@ -18,6 +18,8 @@ import sys
 
 #: INTERACTIVE, CONSOLE LOGON and Administrators.
 GROUPS = ("S-1-5-4", "S-1-2-1", "S-1-5-32-544")
+#: What GetTokenInformation and SetTokenInformation read and write.
+TOKEN_USER, TOKEN_OWNER, TOKEN_DEFAULT_DACL = 1, 4, 6
 
 
 def run(command: list[str]) -> int:
@@ -63,6 +65,34 @@ def run(command: list[str]) -> int:
             w.HANDLE(kernel.GetCurrentProcess()), 0x8B, ctypes.byref(own)
         )
     )
+    # What an administrator's process creates belongs to the group Administrators
+    # and is open to it alone: without that group, the command could not even open
+    # its own token. From here on it belongs to the user, and so it does for the
+    # command, whose token is a copy of this one.
+    size = w.DWORD()
+    advapi.GetTokenInformation(own, TOKEN_USER, None, 0, ctypes.byref(size))
+    user = ctypes.create_string_buffer(size.value)
+    checked(advapi.GetTokenInformation(own, TOKEN_USER, user, size, ctypes.byref(size)))
+    owner = ctypes.c_void_p.from_buffer(user)
+    name = w.LPWSTR()
+    checked(advapi.ConvertSidToStringSidW(owner, ctypes.byref(name)))
+    access, acl, flag = ctypes.c_void_p(), ctypes.c_void_p(), w.BOOL()
+    checked(
+        advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            w.LPCWSTR(f"D:(A;;GA;;;{name.value})(A;;GA;;;SY)"),
+            1,
+            ctypes.byref(access),
+            None,
+        )
+    )
+    checked(
+        advapi.GetSecurityDescriptorDacl(
+            access, ctypes.byref(flag), ctypes.byref(acl), ctypes.byref(flag)
+        )
+    )
+    for kind, value in ((TOKEN_OWNER, owner), (TOKEN_DEFAULT_DACL, acl)):
+        pointer = ctypes.byref(value)
+        checked(advapi.SetTokenInformation(own, kind, pointer, ctypes.sizeof(value)))
     denied = (SidAndAttributes * len(GROUPS))()
     for entry, name in zip(denied, GROUPS, strict=True):
         sid = ctypes.c_void_p()
