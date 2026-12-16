@@ -613,8 +613,11 @@ def test_workspace_search_usable_at_390px_en_and_fr(browser, live_search_app, la
         search.fill("EBITDA")
         first = page.locator("#node-list [data-node]").first
         playwright.expect(first).to_have_attribute("data-node", "Exec_Summary!B6")
-        first_box = first.bounding_box()
-        assert first_box and first_box["height"] >= 44
+        # A task that ends draws the list again: find and measure in one step.
+        page.wait_for_function(
+            "document.querySelector('#node-list [data-node]')"
+            "?.getBoundingClientRect().height >= 44"
+        )
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
         # Graph search at 390px
