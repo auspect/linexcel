@@ -893,6 +893,8 @@ def test_server_budget_truncation_remains_visible_when_missing_nodes_are_not_sen
 ):
     page, _, _, errors, state = graph_app
     state["truncated"] = True
+    # Opening the workbook asked for the neighborhood already: ask again.
+    page.reload()
     page.locator("#tab-graph").click()
     playwright.expect(page.locator("#graph-notice")).to_contain_text(
         "Limite d’affichage atteinte"
