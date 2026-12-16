@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-12-16T09:51:38.354920+00:00",
+  "capturedAt": "2026-12-16T15:45:41.444152+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -17,7 +17,7 @@
   "sources": {
     "src/linexcel/assets/app.html": "d3cbb83e948449c0347dbdbfac4ea09ca4e63a464309f829aabefe5127698195",
     "src/linexcel/assets/app-graph.js": "b4cf528cb3bf03980d19cd345d66e7d85628c14f67c31f939788cc2837228c6b",
-    "src/linexcel/assets/app-graph.css": "bf2056e6880dcd08505e4d32cf4f9ec4115512c12112a904afea5a9777469841",
+    "src/linexcel/assets/app-graph.css": "0a9fe46af09e0434214fb97cbfd4ec16cd51071a9c9e7ffafece696a1ae68b19",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "scripts/capture_app.py": "73aff86bc627312d82caec0484a4107a31dcff3d2ea8958addf47b36a36fd835"
   },
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "2aa14d91deb26af35bcc6eda6af7568b37b67e71fc05e6a669e202fab0b6669e",
+      "sha256": "d4564d0384d20042dfb26e42b963b564882377b50f5d95f535bd34dd7fdeae97",
       "pixels": [
         2880,
         1800
@@ -63,7 +63,7 @@
     },
     "app_import.png": {
       "caption": "Workbook dialog with main-workbook and reference-file selection",
-      "sha256": "abc7d1908253aaa1c4c5ca0ce3b92ece537dee5ad3fbaaf1d7efe9b6bd351260",
+      "sha256": "6b03c242efba94cc53bb886e70110345cb85d50671cbc23056d82f1730203d4f",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "6883f73a3b36427a9ff59f3c9efb84ac",
+    "taskId": "b2775b79b6ed4227b47f138ac03fd75f",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0

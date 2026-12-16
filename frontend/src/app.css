@@ -866,11 +866,11 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
 }
 @media (max-width: 650px) {
   header.top { gap: 6px; padding: 2px 8px; }
-  .workspace-active .brand { display: none; }
   .workspace-active .workbook-title { flex: 1; }
   .workspace-active #workbook-switch { width: 100%; justify-content: space-between; }
-  /* The mark alone: the system font decides how much room the name would take. */
-  .brand h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* The mark alone, as the system font decides how much room the name would take;
+     with a workbook open, neither. Screen readers keep the heading. */
+  .brand h1, .workspace-active .brand { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .header-actions { gap: 4px; }
   #workbook-switch { gap: 4px; padding-inline: 10px 8px; }
   #settings-open, .workspace-active .project-utilities > summary { width: var(--tap); padding: 0; font-size: 0; gap: 0; }

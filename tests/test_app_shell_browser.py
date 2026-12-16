@@ -270,6 +270,34 @@ def test_welcome_shows_one_primary_button_above_the_fold(
         page.close()
 
 
+def test_a_phone_keeps_the_heading_of_the_page_with_a_workbook_open(browser, live):
+    """Screen readers find it as on Welcome; on screen the workbook takes its room."""
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    page = open_page(browser, url, PHONE, f"lang=en&project={project['id']}")
+    try:
+        reads(page.locator("#project-title"), "model")
+        # A role is read from the accessibility tree: hidden elements have none.
+        heading = page.get_by_role("heading", name="Linexcel", level=1, exact=True)
+        playwright.expect(heading).to_have_count(1)
+        shown = page.locator(".brand, .brand *").evaluate_all(
+            """elements => elements.filter(element => {
+              const box = element.getBoundingClientRect();
+              const style = getComputedStyle(element.closest('.brand'));
+              return style.clipPath !== 'inset(50%)' && box.width * box.height > 0;
+            }).length"""
+        )
+        assert shown == 0, "the mark or the name shows beside the workbook"
+        left = page.locator("#workbook-switch").evaluate(
+            "e => e.getBoundingClientRect().left"
+        )
+        assert left == 8, "the hidden heading takes room in the header"
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not page.failures
+    finally:
+        page.close()
+
+
 # ---------------------------------------------------------------- three views
 
 
