@@ -258,8 +258,13 @@ def test_welcome_shows_one_primary_button_above_the_fold(
         assert primary["top"] >= 0 and primary["bottom"] <= size[1], primary
         assert primary["left"] >= 0 and primary["right"] <= size[0], primary
         assert primary["hit"], "something covers the primary button"
-        cut = page.locator("#project-title").evaluate("e=>e.scrollWidth-e.clientWidth")
-        assert cut <= 0, "the header cuts the name of the workbook dialog"
+        # The font is the system's: wider on Linux and Android than on Windows.
+        for spacing in ("normal", "0.1em"):
+            page.add_style_tag(content=f"* {{ letter-spacing: {spacing} }}")
+            cut = page.locator("#project-title").evaluate(
+                "e => e.scrollWidth - e.clientWidth"
+            )
+            assert cut <= 0, f"the header cuts the workbook button, {spacing} letters"
         assert not page.failures
     finally:
         page.close()
