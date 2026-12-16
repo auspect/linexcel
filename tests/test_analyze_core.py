@@ -4,10 +4,14 @@ Same index, same limits, same errors, and the same facts as ``cell``, ``trace``
 and ``calc`` for each cell of its graph.
 """
 
+import io
 import json
+import runpy
+from pathlib import Path
 
+import formualizer as fz
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.workbook.defined_name import DefinedName
 from test_agent_cli import (  # noqa: F401  (fixtures)
     SPENT,
@@ -19,6 +23,8 @@ from test_agent_cli import (  # noqa: F401  (fixtures)
 )
 from test_calculation_oracle import CASES, OPERATORS, write_books
 
+from linexcel import ExecutionPolicy
+from linexcel.analyzer import analyze_workbook
 from linexcel.cli import main
 from linexcel.contract import Request
 from linexcel.queries import answer
@@ -292,3 +298,51 @@ def test_a_name_kept_by_a_sheet_does_not_hide_the_one_of_the_workbook(tmp_path):
     assert ("n:Other!Rate", "c:Other!B1") in edges
     values = {node["id"]: node.get("value") for node in graph["nodes"]}
     assert (values["c:Sheet!B1"], values["c:Other!B1"]) == (20, 50)
+
+
+def _steps(step):
+    if step is not None:
+        yield step
+        for child in step["children"]:
+            yield from _steps(child)
+
+
+@pytest.mark.parametrize("book", ["sales", "stress"])
+def test_each_step_is_what_the_engine_gives_for_its_expression(book):
+    """Read from the file by the engine alone, with no index in between.
+
+    A formula and its sources are calculated together: a source is never taken
+    for a blank because it is a formula of the same report.
+    """
+    root = Path(__file__).parents[1]
+    built = runpy.run_path(str(root / "validation_workbooks.py"))
+    data = built[f"build_{book}_workbook"]()
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    alone = load_workbook(io.BytesIO(data))
+    for sheet in alone.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type == "f" and ".xlsx]" in str(cell.value):
+                    cell.value = None  # The engine takes no file with a link.
+    stream = io.BytesIO()
+    alone.save(stream)
+    engine = fz.Workbook.from_bytes(stream.getvalue())
+    compared, wrong = 0, []
+    for node in graph["nodes"]:
+        for step in _steps(node.get("steps")):
+            value, expression = step["value"], step["expr"]
+            if not step["evaluated"] or not isinstance(value, (int, float)):
+                continue
+            if "[" in expression:
+                continue  # A table or another workbook: the index reads them.
+            # A place of its own, on the sheet the expression is written for.
+            place = node["sheet"], 9_999, 99
+            engine.set_formula(*place, "=" + expression)
+            found = engine.evaluate_cell(*place)
+            if not isinstance(found, (int, float)):
+                continue  # A date, or what only the index resolves.
+            compared += 1
+            if found != pytest.approx(value):
+                wrong.append((node["label"], expression, value, found))
+    assert not wrong
+    assert compared > {"sales": 15, "stress": 25}[book]

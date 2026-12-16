@@ -426,10 +426,17 @@ class Results:
                     )
                 )
 
-    def _loaded(self, chunk: list[str]) -> tuple[Any, Any, dict[str, str], Any]:
-        """An engine with all that some formulas read, but not the formulas."""
+    def _loaded(
+        self, chunk: list[str], *, known_too: bool = False
+    ) -> tuple[Any, Any, dict[str, str], Any]:
+        """An engine with all that some formulas read, but not the formulas.
+
+        They often read each other. ``known_too`` gives those their results, for
+        a caller that does not set their formulas: they would be blank.
+        """
         engine, epoch = lazy._open_engine(self.nodes, self.context)
-        members, seen = set(chunk), set(chunk)
+        members = set(chunk)
+        seen = set() if known_too else set(chunk)
         known: dict[str, list[tuple[int, int, Any]]] = {}
         ranges: list[tuple[str, Bounds]] = []
         self.store.prepare_input_selection()
@@ -496,7 +503,7 @@ class Results:
             chunk = pending[start : start + 200]
             if self.out_of_time():
                 return
-            engine, _, aliases, missing = self._loaded(chunk)
+            engine, _, aliases, missing = self._loaded(chunk, known_too=True)
             if engine is None:
                 continue
             engine.add_sheet(_SCRATCH)
