@@ -218,6 +218,7 @@ def evidence(
                         "comparison",
                         "provenance",
                         "volatile",
+                        "linkCache",
                         "diagnostics",
                     )
                 },
@@ -340,6 +341,7 @@ def evidence(
                                 "comparison",
                                 "provenance",
                                 "volatile",
+                                "linkCache",
                             )
                         },
                         1000,

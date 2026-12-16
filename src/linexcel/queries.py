@@ -356,6 +356,16 @@ def _calc(request: Request) -> Reply:
             complete = result["coverage"]["status"] == "complete"
             if not complete:
                 reasons = ["Some cells it depends on gave no value to check."]
+            if kept := result.get("linkCache"):
+                item["linkCache"] = _books(kept)
+                complete = False
+                reasons.append(
+                    Advice(
+                        "In place of a workbook not supplied (see --refs-dir), the "
+                        "values Excel kept of it: {}.",
+                        ", ".join(item["linkCache"]),
+                    )
+                )
         cursors = Cursors(request, (node_id, request.fields), index.revision)
         sheet = [index.store.meta["sheetDetails"][number]]
         draft = _draft(cursors, index, "target_closure", sheet)
@@ -616,7 +626,16 @@ OPERATIONS = {
     "calc": Operation(
         _calc,
         "Calculate one cell and compare the result with the saved value.",
-        ("formula", "saved", "calculated", "comparison", "volatile", "array", "notes"),
+        (
+            "formula",
+            "saved",
+            "calculated",
+            "comparison",
+            "volatile",
+            "linkCache",
+            "array",
+            "notes",
+        ),
         ("numberFormat",),
         parameters=("refs", "limit", "cursor"),
         one_ref=True,
@@ -635,6 +654,7 @@ OPERATIONS = {
             "functions",
             "workbooks",
             "calculated",
+            "linkCache",
             "notes",
         ),
         ("array", "numberFormat"),
@@ -929,6 +949,12 @@ def _readers(request: Request, index: Index, after: int) -> Iterator[Reader]:
 
 
 # Calculations ---------------------------------------------------------------
+
+
+def _books(names: list[str]) -> list[str]:
+    """The first of the workbooks, and how many more there are."""
+    more = len(names) - MAX_LISTED_BOOKS
+    return names[:MAX_LISTED_BOOKS] + ([f"{more} more"] if more > 0 else [])
 
 
 def _relabelled(index: Index, note: str) -> str:

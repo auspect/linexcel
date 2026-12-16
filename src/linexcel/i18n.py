@@ -227,6 +227,10 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "the analyzed file: the reference was replaced by the value before "
             "the formula was evaluated."
         ),
+        "value_external_cache_desc": (
+            "Rests on the values Excel kept when it last read: {books}. linexcel "
+            "was not given that file, which may have changed since."
+        ),
         "external_hint": (
             "Pass the folder holding these files (--refs-dir) so linexcel can "
             "read them."
@@ -462,6 +466,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "Cette valeur provient d'un classeur vers lequel linexcel a été "
             "pointé, pas du fichier analysé : la référence a été remplacée par "
             "la valeur avant l'évaluation de la formule."
+        ),
+        "value_external_cache_desc": (
+            "Repose sur les valeurs qu'Excel a gardées à sa dernière lecture de "
+            ": {books}. linexcel n'a pas reçu ce fichier, qui a pu changer "
+            "depuis."
         ),
         "external_hint": (
             "Indiquez le dossier contenant ces fichiers (--refs-dir) pour que "
@@ -706,6 +715,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "archivo analizado: la referencia se sustituyó por el valor antes "
             "de evaluar la fórmula."
         ),
+        "value_external_cache_desc": (
+            "Se basa en los valores que Excel guardó la última vez que leyó: "
+            "{books}. linexcel no recibió ese archivo, que puede haber cambiado "
+            "desde entonces."
+        ),
         "external_hint": (
             "Indique la carpeta que contiene estos archivos (--refs-dir) para "
             "que linexcel pueda leerlos."
@@ -949,6 +963,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "verwiesen wurde, nicht aus der analysierten Datei: der Bezug wurde "
             "vor der Auswertung durch den Wert ersetzt."
         ),
+        "value_external_cache_desc": (
+            "Beruht auf den Werten, die Excel beim letzten Lesen behalten hat: "
+            "{books}. linexcel hat diese Datei nicht erhalten; sie kann sich "
+            "geändert haben."
+        ),
         "external_hint": (
             "Geben Sie den Ordner mit diesen Dateien an (--refs-dir), damit "
             "linexcel sie lesen kann."
@@ -1191,6 +1210,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "linexcel, non dal file analizzato: il riferimento è stato "
             "sostituito dal valore prima di valutare la formula."
         ),
+        "value_external_cache_desc": (
+            "Si basa sui valori che Excel ha conservato all'ultima lettura di: "
+            "{books}. linexcel non ha ricevuto quel file, che può essere "
+            "cambiato nel frattempo."
+        ),
         "external_hint": (
             "Indica la cartella che contiene questi file (--refs-dir) perché "
             "linexcel possa leggerli."
@@ -1424,6 +1448,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "Este valor vem de um livro para o qual o linexcel foi apontado, "
             "não do ficheiro analisado: a referência foi substituída pelo valor "
             "antes de a fórmula ser avaliada."
+        ),
+        "value_external_cache_desc": (
+            "Baseia-se nos valores que o Excel guardou na última leitura de: "
+            "{books}. O linexcel não recebeu esse ficheiro, que pode ter mudado "
+            "desde então."
         ),
         "external_hint": (
             "Indique a pasta com estes ficheiros (--refs-dir) para que o "
@@ -1667,6 +1696,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "niet uit het geanalyseerde bestand: de verwijzing werd door de "
             "waarde vervangen voordat de formule werd berekend."
         ),
+        "value_external_cache_desc": (
+            "Berust op de waarden die Excel bewaarde toen het dit voor het "
+            "laatst las: {books}. linexcel kreeg dat bestand niet; het kan "
+            "sindsdien gewijzigd zijn."
+        ),
         "external_hint": (
             "Geef de map met deze bestanden op (--refs-dir) zodat linexcel ze "
             "kan lezen."
@@ -1889,6 +1923,11 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "ファイルのものではありません。数式の評価前に、参照そのものが値に"
             "置き換えられています。"
         ),
+        "value_external_cache_desc": (
+            "Excel が最後に読み取ったときに保持した値に基づきます："
+            "{books}。linexcel にこのファイルは渡されてお"
+            "らず、その後変更された可能性があります。"
+        ),
         "external_hint": (
             "これらのファイルを含むフォルダーを --refs-dir で指定すると、"
             "linexcel が読み取れます。"
@@ -2098,6 +2137,10 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "value_external_desc": (
             "该值来自指定给 linexcel 的另一个工作簿，而非被分析的文件："
             "公式求值前，引用本身已被替换为该值。"
+        ),
+        "value_external_cache_desc": (
+            "基于 Excel 上次读取时保留的值：{books}。lin"
+            "excel 未收到该文件，其内容此后可能已更改。"
         ),
         "external_hint": (
             "使用 --refs-dir 指定包含这些文件的文件夹，linexcel 即可读取。"

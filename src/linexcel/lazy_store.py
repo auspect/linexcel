@@ -1589,6 +1589,21 @@ class WorkbookIndex(Mapping):
         ):
             yield node_id, _unpack(data)
 
+    def kept_cells(self, place, bounds):
+        """The values this file keeps of a place in a workbook not supplied."""
+        r1, c1, r2, c2 = bounds
+        for row, column, kind, value in self.db.execute(
+            "SELECT row,col,type,value FROM link_cells WHERE place=? "
+            "AND row BETWEEN ? AND ? AND col BETWEEN ? AND ?",
+            (place, r1, r2, c1, c2),
+        ):
+            yield {
+                "row": row,
+                "column": column,
+                "cached_comparison_value": bool(value) if kind == "b" else value,
+                "sourceDataType": kind,
+            }
+
     def stored_inputs(self):
         """The literal cells kept as nodes: those with more to say than a value."""
         for (data,) in self.db.execute("SELECT data FROM nodes WHERE kind='input'"):
@@ -3330,7 +3345,7 @@ def _reads_unknown(node) -> bool:
     )
 
 
-def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
+def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=None):
     """Extract each formula's sources, in reading order, within ``budget``.
 
     At the budget's deadline the analysis stops after the node in hand: the
@@ -3354,7 +3369,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
         prefix="linexcel-refs-", dir=store.path.parent
     ) as temporary:
         external_sources = ExternalSources(
-            store, refs_dir, temporary, links, metadata["dateSystem"]
+            path, store, refs_dir, temporary, links, metadata["dateSystem"]
         )
 
         def dependency(text, sheet, source_node):
@@ -3867,7 +3882,9 @@ def build_index(
                 metadata, names, links = _read_source(path, store, budget)
                 timings = metadata.pop("importTimings")
                 now = mark("reading", started)
-                _index_dependencies(store, metadata, names, links, refs_dir, budget)
+                _index_dependencies(
+                    path, store, metadata, names, links, refs_dir, budget
+                )
                 now = mark("dependencies", now)
             from linexcel.link_facts import index_facts
 

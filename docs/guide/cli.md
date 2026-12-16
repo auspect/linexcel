@@ -280,11 +280,18 @@ changes each time, as with `RAND` or `TODAY`.
 
 An Excel error such as `#DIV/0!` is a result like another, with status 0. When
 the cell cannot be calculated, because of a function the engine does not have,
-a workbook that was not supplied, a circular reference without iteration, or
+a missing sheet or name, a circular reference without iteration, or
 more than 20,000 formulas to calculate, the command exits with status 3 and the
 code `unsupported`. The message says what is missing, and `known` gives the
 formula and the saved value. When only a build that ran out of time is in the
 way, the error is the `limit` of that build, and its `retry` reads the rest.
+
+A formula that reads a workbook that was not supplied is calculated from the values
+Excel kept of it in the file. `linkCache` then names the workbooks, and
+`coverage.complete` is false: those values can be older than the workbook. Supply it
+with `--refs-dir` to calculate from its present content. When the file does not keep
+every cell the formula reads, the result is refused and the message names the first
+one that is missing.
 
 ### Pages
 

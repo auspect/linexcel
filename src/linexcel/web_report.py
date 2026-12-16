@@ -466,6 +466,18 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                     + _escape(calculation["id"])
                     + "</code></p>"
                 )
+                if kept := result.get("linkCache"):
+                    emit(
+                        "<p>"
+                        + tr(
+                            "Classeur non fourni. Calculé avec les valeurs "
+                            "qu’Excel en a gardées : ",
+                            "Workbook not supplied. Calculated from the values "
+                            "Excel kept of it: ",
+                        )
+                        + _escape(", ".join(kept))
+                        + "</p>"
+                    )
                 for diagnostic in result.get("diagnostics", []):
                     emit("<p>" + _escape(diagnostic) + "</p>")
             else:

@@ -93,7 +93,10 @@ def test_a_result_is_the_one_that_calc_gives(asked, name, case):
         assert node["notCalculated"].split(": ")[-1][:40] in refusal.message
         return
     assert node["value"] == found["calculated"]["value"]
-    assert node["valueSource"] in {"engine", "external"}
+    # Both say whose kept values a result rests on.
+    assert node.get("linkCache") == found.get("linkCache")
+    sources = {"external-cache"} if "linkCache" in found else {"engine", "external"}
+    assert node["valueSource"] in sources
     verdict = {"same": "equal", "differ": "different", None: "unknown"}
     assert verdict[node.get("cachedAgreement")] == found["comparison"]
 

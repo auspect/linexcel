@@ -97,11 +97,11 @@ def value_graph():
     }
 
 
-def open_values(browser, tmp_path, language, *, width=1440, fallback=False):
+def open_values(browser, tmp_path, language, *, width=1440, fallback=False, graph=None):
     page = browser.new_page(viewport={"width": width, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    html = render_html(value_graph(), language=language)
+    html = render_html(graph or value_graph(), language=language)
     if fallback:
         html = html.replace(
             "function boot() {", "function boot() { window.cytoscape = undefined;"
@@ -220,6 +220,38 @@ def test_named_reading_and_formula_keep_distinct_labels_in_the_live_graph(
         ].format(compared=1, shown=2)
         assert text["value_match"] not in panel.text_content()
         assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_result_resting_on_kept_values_names_their_workbook(
+    browser, tmp_path, language
+):
+    """Not only beside the link: the cells far from it have the same limit."""
+    from test_external import _link, linked_workbook
+
+    from linexcel import ExecutionPolicy
+    from linexcel.analyzer import analyze_workbook
+
+    data = linked_workbook(
+        {"A1": "='[1]Data'!B1+1", "A2": "=A1*2", "A3": "=1+1"},
+        [_link("Rates <b>.xlsx", "Data", {"B1": 7})],
+    )
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    page, errors = open_values(browser, tmp_path, language, graph=graph)
+    try:
+        said = UI_STRINGS[language]["value_external_cache_desc"].replace(
+            "{books}", "Rates <b>.xlsx"
+        )
+        for node, kept in {
+            "c:S!A2": True,
+            "c:S!A3": False,
+        }.items():
+            panel = select(page, node, fallback=False)
+            hints = panel.locator(".lin-hint").all_text_contents()
+            assert (said in hints) is kept, (node, hints)
         assert not errors
     finally:
         page.close()

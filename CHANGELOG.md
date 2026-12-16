@@ -109,10 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `OFFSET` and `INDIRECT` are linked to the cells they lead to, and an unrelated
     link to another workbook no longer keeps them from being calculated.
   - A formula that `calc` refuses keeps its saved value, where `analyze` gave a
-    result of its own. That is one that reads a workbook that was not supplied, even
-    when Excel kept a value of it; a sheet or a name that does not exist; a function
-    the engine lacks, which was `#NAME?`; an implicit intersection that does not give
-    the saved result; a circular reference that does not converge.
+    result of its own. That is one that reads a sheet or a name that does not exist;
+    a function the engine lacks, which was `#NAME?`; an implicit intersection that
+    does not give the saved result; a circular reference that does not converge.
   - Typed values have the `valueSource` `file`, not `engine`: they are read, not
     calculated. `formula` is spelled as in the file, not as the engine rewrites it.
   - What a copied formula reads in another workbook is one node for all its cells,
@@ -127,6 +126,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for `--seconds`.
 - A second `linexcel analyze` of the same workbook reuses its index, as do the
   questions that follow.
+- `linexcel calc` and `linexcel serve` calculate a formula that reads a workbook that
+  was not supplied from the values Excel kept of it, as `linexcel analyze` does, and
+  say so: `linkCache` names the workbooks, the coverage of `calc` is not complete,
+  and the report and the application tell it beside the result. Such a result has
+  the `valueSource` `external-cache` in the graph. Without a kept value for every
+  cell that is read, the formula is still refused, and the first missing cell named.
+  This also holds for a link through a defined name, which can now be calculated
+  from a supplied workbook too.
 - Continuous integration no longer runs the tests on macOS, and the browser
   tests, the layout invariants and the validation scripts no longer check phone
   sizes (390 px and narrower). Linux (Python 3.11 to 3.14) and Windows are

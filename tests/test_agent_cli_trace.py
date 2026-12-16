@@ -741,7 +741,6 @@ def test_calc_says_when_a_result_changes_at_each_calculation(reader):
     "ref, formula, saved, said",
     [
         ("Out put!A7", '=FILTERXML(A8,"//a")', "absent", "FILTERXML"),
-        ("Out put!A3", "='[1]Rates'!A1+1", "present", "rates.xlsx"),
         ("Out put!A4", "=NoSheet!A1", "absent", "NoSheet!A1"),
         ("Data!C1", "=C2+1", "absent", "Circular"),
     ],

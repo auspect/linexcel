@@ -114,6 +114,8 @@ def with_results(
             key = (number, row, column, _NUMBERS["stale"])
             if after is None or key > after:
                 facts = {"calculated": calculated_value(result)}
+                if kept := result.get("linkCache"):
+                    facts["linkCache"] = _listed(kept)
                 yield key, _item(store, store[result["nodeId"]], "stale", facts)
         if compared["reached"]:
             yield (*compared["reached"], len(KINDS)), None

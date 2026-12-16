@@ -354,6 +354,47 @@ def test_inspector_keeps_formula_values_verdict_and_chips_visible(
         page.close()
 
 
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_inspector_names_the_workbook_whose_kept_values_it_used(
+    browser, tmp_path, language
+):
+    from test_external import _link, linked_workbook
+
+    from linexcel.lazy_store import build_index
+
+    xlsx, index = tmp_path / "linked.xlsx", tmp_path / "index.sqlite"
+    xlsx.write_bytes(
+        linked_workbook(
+            {"A1": "='[1]Data'!B1+1", "A2": "=A1*2", "A3": "=1+1"},
+            [_link("Rates & co.xlsx", "Data", {"B1": 7})],
+        )
+    )
+    build_index(xlsx, index)
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_indexed_workbook(page, xlsx, index, "Linked")
+    said = {
+        "en": "Workbook not supplied. Calculated from the values Excel kept of it: ",
+        "fr": "Classeur non fourni. Calculé avec les valeurs qu’Excel en a gardées : ",
+    }[language]
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_project(page, "p1")
+        open_cell_list(page)
+        detail = page.locator("#graph-preview")
+        for cell, value, kept in (("S!A2", "16", True), ("S!A3", "2", False)):
+            page.locator(f"[data-node='{cell}']").click()
+            playwright.expect(detail.locator(".inspector-values")).to_contain_text(
+                f" · {value}"
+            )
+            notice = detail.locator("p.notice", has_text=said + "Rates & co.xlsx")
+            playwright.expect(notice).to_have_count(int(kept))
+        assert not errors
+    finally:
+        page.close()
+
+
 def test_evaluate_node_keeps_hop_one_dependencies_first_in_large_closure(tmp_path):
     """Direct hop-1 sources must stay ahead of 200+ deep leaves in step order."""
     from openpyxl import Workbook

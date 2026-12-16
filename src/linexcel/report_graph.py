@@ -921,6 +921,9 @@ class _Report:
         elif reading is not None:
             source, kind = "engine", reading.kind
             fields["value"] = _scalar(reading.value)
+            if kept := self._results.kept.get(node["id"]):
+                source = "external-cache"
+                fields["linkCache"] = sorted(kept)
         else:
             source = "file"
             if calculated and (why := self._results.refused.get(node["id"])):
@@ -1011,7 +1014,7 @@ class _Report:
         wanted: dict[str, tuple[str, dict[str, Any], list[str]]] = {}
         for group in self.kept:
             node = self.nodes[group.id]
-            if node.get("valueSource") not in {"engine", "external"}:
+            if node.get("valueSource") not in {"engine", "external-cache"}:
                 continue
             try:
                 tree = typed_ast_dict(fz.parse(node["formula"]))
@@ -1065,6 +1068,13 @@ class _Report:
         if node.get("kind") == "range":
             rect = Rect(node["sheet"], *node["bounds"])
             return {"range": rect.to_a1(), "n": rect.ncells}, None
+        if place := node.get("linkCache"):
+            sheet = f"[{node['sourceFile']}]{node['sourceSheet']}"
+            rect = Rect(sheet, *node["bounds"])
+            if rect.ncells > 1:
+                return {"range": rect.to_a1(), "n": rect.ncells}, None
+            (kept,) = self.store.kept_cells(place, node["bounds"])
+            return kept["cached_comparison_value"], None
         if node.get("kind") not in {"cell", "input", "array_result"}:
             return None, None
         value = self._value(node)
@@ -1529,7 +1539,10 @@ def _books_warning(books: list[dict[str, str]]) -> str:
     said = [f"This workbook reads {len(books)} external workbook(s)."]
     for read, text in (
         ("folder", "Read from the reference folder"),
-        ("cache", "Not supplied, only the values Excel kept of them are known"),
+        (
+            "cache",
+            "Not supplied: formulas are calculated from the values Excel kept of them",
+        ),
         ("none", "Neither supplied nor kept in the file"),
     ):
         if names := sorted(
@@ -1542,7 +1555,7 @@ def _books_warning(books: list[dict[str, str]]) -> str:
                 f"{book['name']} is there but could not be read: {book['why']}."
             )
     if any(book["read"] != "folder" for book in books):
-        said.append("Formulas that read them are not calculated.")
+        said.append("A formula is not calculated when a value it reads is missing.")
         if any(book["read"] != "folder" and "why" not in book for book in books):
             said.append(
                 "Pass refs_dir= (CLI: --refs-dir DIR) to read the referenced files."
