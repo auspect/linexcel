@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-12-16T05:59:07.477506+00:00",
+  "capturedAt": "2026-12-16T08:05:23.428361+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -15,9 +15,9 @@
     "scale": 2
   },
   "sources": {
-    "src/linexcel/assets/app.html": "c51d5e63db7311e58bd1bc39aff74a3d11d6021ce12793ff6d042c693cfb4443",
+    "src/linexcel/assets/app.html": "d3cbb83e948449c0347dbdbfac4ea09ca4e63a464309f829aabefe5127698195",
     "src/linexcel/assets/app-graph.js": "b4cf528cb3bf03980d19cd345d66e7d85628c14f67c31f939788cc2837228c6b",
-    "src/linexcel/assets/app-graph.css": "560143461d6894b2bbf18de658465533ebb7e75197d9e85e43fd0387ddf0713e",
+    "src/linexcel/assets/app-graph.css": "9cdd77a15667b1d25b4056cb0c87b941afb4bca688070929c1be823244827243",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "scripts/capture_app.py": "73aff86bc627312d82caec0484a4107a31dcff3d2ea8958addf47b36a36fd835"
   },
@@ -47,7 +47,7 @@
     },
     "app_node_documented.png": {
       "caption": "List of cells and the record of one: source formula, saved value and targeted calculation; AI documentation skipped",
-      "sha256": "8fd66799a2e8f36a29573ed8944a4460d0354a78b31a4c236ce681677bdb188e",
+      "sha256": "e0694abdc3f5d6fedb486403b20d4f447eeb28a5135e46d2d2cfe06dbfa430c8",
       "pixels": [
         2880,
         1800
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "fa8ac6672df77ea6a8817681977a45cf1d0efe64ef006328406eed4ec90128ac",
+      "sha256": "60ba8fede1e49aa1b373df2838b974d4e1c03730092e984fa9b18373aaf10c42",
       "pixels": [
         2880,
         1800
@@ -63,7 +63,7 @@
     },
     "app_import.png": {
       "caption": "Workbook dialog with main-workbook and reference-file selection",
-      "sha256": "6b03c242efba94cc53bb886e70110345cb85d50671cbc23056d82f1730203d4f",
+      "sha256": "ed4aaea8d14c8080e87424bc1e6a39a5478ffbe385d3f9c101e3aaeb3c66ed04",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "64574eb03c0f47deab8cd2c7f10ec4dc",
+    "taskId": "c1cfbec6d297476792f189e08e00b6ac",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0

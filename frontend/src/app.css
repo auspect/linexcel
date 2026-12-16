@@ -360,9 +360,7 @@ header.top {
 .rail-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 6px; min-height: 32px; padding: 3px 6px 3px 12px; }
 .rail-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-cell { font-family: var(--font-mono); }
-.rail-row > small { grid-column: 1 / -1; display: flex; gap: 4px; min-width: 0; font-weight: 400; white-space: nowrap; }
-.rail-row > small > span:not(.rail-sheet) { flex: none; }
-.rail-sheet { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rail-row > small { grid-column: 1 / -1; min-width: 0; font-weight: 400; overflow-wrap: anywhere; }
 .rail-cell[data-reason="mismatch"] { background: var(--warn-tint); color: var(--warn); }
 .rail-cell:is([data-reason="error"], [data-reason="unresolved"]) { background: var(--danger-tint); color: var(--danger); }
 

@@ -354,6 +354,88 @@ def test_the_rail_lists_problems_and_labelled_results_and_opens_each(
         page.close()
 
 
+def choose_in_rail(page, cell, result):
+    """Open a labelled result from the rail, and wait until no task is left.
+
+    The page is rendered as a whole when a task ends, and that marks any cell.
+    """
+    page.locator(f"#rail-results [data-rail-node='{cell}']").click()
+    reader = page.locator("#graph-preview")
+    reads(reader, f"Selected cell · {cell}")
+    reads(reader, f"Linexcel result · {result}", timeout=20000)
+    reads(page.locator("#stats"), "0 active operation(s)", timeout=20000)
+
+
+def marks_only(page, cell):
+    marked = page.locator("#rail-results [aria-current]")
+    playwright.expect(marked).to_have_count(1)
+    playwright.expect(marked).to_have_attribute("data-rail-node", cell)
+
+
+def test_the_rail_marks_a_cell_chosen_again(browser, live):
+    """Its neighbourhood and its result are kept: no task renders the page."""
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    page = open_page(browser, url, query=f"lang=en&project={project['id']}")
+    try:
+        choose_in_rail(page, "Summary!B2", 350)
+        marks_only(page, "Summary!B2")
+        choose_in_rail(page, "Summary!B3", 210)
+        # The difference found is the last thing that this calculation renders.
+        found = page.locator("#rail-discrepancies [data-rail-node='Summary!B3']")
+        playwright.expect(found).to_be_visible(timeout=20000)
+        marks_only(page, "Summary!B3")
+        choose_in_rail(page, "Summary!B2", 350)
+        marks_only(page, "Summary!B2")
+        assert not page.failures
+    finally:
+        page.close()
+
+
+def test_the_rail_marks_a_calculated_cell_after_a_reload(browser, live):
+    """The cell the workbook opens on: its neighbourhood comes with the page."""
+    _, url, upload = live
+    book = Workbook()
+    book.active.title = "Data"
+    book.active["A1"] = 2
+    summary = book.create_sheet("Summary")
+    summary["A1"], summary["B1"] = "Total", "=Data!A1*2"
+    raw = io.BytesIO()
+    book.save(raw)
+    project = upload("total.xlsx", raw.getvalue())
+    page = open_page(browser, url, query=f"lang=en&project={project['id']}")
+    try:
+        choose_in_rail(page, "Summary!B1", 4)
+        page.reload()
+        # The sheet map is the last thing that opening a workbook renders.
+        sheets = page.locator(".react-flow__node")
+        playwright.expect(sheets).to_have_count(2, timeout=20000)
+        reads(page.locator("#stats"), "0 active operation(s)")
+        choose_in_rail(page, "Summary!B1", 4)
+        marks_only(page, "Summary!B1")
+        assert not page.failures
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_a_rail_line_shows_the_whole_reason_and_sheet(browser, live, language):
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    page = open_page(browser, url, query=f"lang={language}&project={project['id']}")
+    try:
+        line = page.locator("#rail-discrepancies [data-rail-node='Summary!B5'] small")
+        reads(line, {"en": "No saved value", "fr": "Sans valeur enregistrée"}[language])
+        reads(line, "Summary")
+        cut = """root => [root, ...root.querySelectorAll('*')]
+            .filter(e => e.scrollWidth > e.clientWidth && e.clientWidth)
+            .map(e => e.textContent)"""
+        assert line.evaluate(cut) == []
+        assert not page.failures
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("size", VIEWPORTS)
 def test_the_rail_says_how_many_problems_it_leaves_out(browser, live, size):
     _, url, upload = live
