@@ -501,9 +501,46 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
 .library-occurrences button {
   min-height: var(--tap);
 }
+.library-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.library-section-heading {
+  flex-wrap: wrap;
+}
+.library-lineage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  margin-inline-start: auto;
+}
+.library-open-workspace {
+  min-height: var(--tap);
+  font-size: var(--fs-label);
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.library-open-workspace:hover {
+  background: var(--accent-tint);
+}
 .library-section-heading label {
   flex: 0 1 200px;
+  margin: 0;
   font-size: var(--fs-meta);
+}
+.library-lineage-controls label {
+  flex: 0 0 auto;
+  min-width: 150px;
+  margin: 0;
+}
+.library-lineage-controls .library-open-workspace {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 .library-verdict {
   margin: 0;
@@ -792,6 +829,19 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   }
   .library-section-heading label {
     flex-basis: auto;
+  }
+  .library-lineage-controls {
+    width: 100%;
+    margin-inline-start: 0;
+    justify-content: stretch;
+  }
+  .library-lineage-controls label {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .library-result-actions .library-open-workspace,
+  .library-lineage-controls .library-open-workspace {
+    width: 100%;
   }
   .library-trace-summary {
     grid-template-columns: minmax(0, 1fr) auto;
