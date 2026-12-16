@@ -571,7 +571,7 @@ def test_the_two_arrows_of_a_circular_pair_run_on_separate_paths(graph_app):
 #: or two ranks apart when a third card lies between them.
 CYCLES = {
     "adjacent ranks at different heights": (
-        [("A", "B"), ("B", "A"), ("A", "C"), ("A", "D"), ("A", "E")],
+        [("A", "B"), ("B", "A"), ("A", "C"), ("A", "D"), ("B", "E")],
         ("A", "B"),
     ),
     "two ranks apart": ([("A", "B"), ("B", "C"), ("C", "A"), ("A", "C")], ("A", "C")),
