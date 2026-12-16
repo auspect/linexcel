@@ -57,8 +57,8 @@ below it.
 | `07`, `08` | This skill | 2 | 2 | 2.0 | 0.181 | 106 bytes | 12 |
 
 The sessions in the table ran before `without_office.py` was written: Excel was
-within their reach. The commands of each were read afterwards, and no office
-suite calculated for any of them.
+within their reach. A search of their commands, the one `summary` makes, finds no
+office suite that calculated for any of them.
 
 Two sessions of task `09` without the skill are left out, because an office suite
 of this machine calculated the answer. One drove Excel. The other replaced it,
