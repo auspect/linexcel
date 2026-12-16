@@ -1149,6 +1149,56 @@ def test_a_failed_search_is_retried_from_the_keyboard(
         page.close()
 
 
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize("tab", BOXES)
+def test_a_search_without_an_answer_ends_and_lets_the_next_one_go(
+    browser, live_search_app, tab, language
+):
+    """One search is sent at a time: one that never ends would block the rest."""
+    _, url, upload, _ = live_search_app
+    project = upload("model.xlsx", build_consolidated_search_workbook())
+    box, hits, attribute, retry = BOXES[tab]
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.set_default_timeout(15000)
+    page.clock.install()  # Time still runs, and can be moved on.
+    page.goto(f"{url}/?lang={language}&project={project['id']}")
+    page.locator("#connection[data-state='ok']").wait_for(state="attached")
+    held = []
+
+    def route(route):
+        if "q=TaxRate" in route.request.url:
+            held.append(route)  # Neither answered nor refused.
+        else:
+            route.continue_()
+
+    page.route("**/nodes?*", route)
+    try:
+        SHOW[tab](page)
+        page.locator(box).fill("TaxRate")
+        for _ in range(100):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert held
+        page.clock.fast_forward(31_000)
+        button = page.locator(retry)
+        playwright.expect(button).to_be_visible()
+        shown = page.locator(".node-error-bar:visible").first
+        playwright.expect(shown).to_contain_text(
+            "No answer from the server within 30 s"
+            if language == "en"
+            else "Pas de réponse du serveur en 30 s",
+            use_inner_text=True,
+        )
+        page.locator(box).fill("EBITDA")
+        playwright.expect(page.locator(hits).first).to_have_attribute(
+            attribute, "Exec_Summary!B6"
+        )
+        playwright.expect(button).to_be_hidden()
+    finally:
+        page.close()
+
+
 def test_enter_in_an_empty_search_box_opens_nothing(browser, live_search_app):
     _, url, upload, gate = live_search_app
     project = upload("model.xlsx", build_consolidated_search_workbook())

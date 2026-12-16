@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-12-16T00:38:03.650809+00:00",
+  "capturedAt": "2026-12-16T01:50:18.061751+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -15,7 +15,7 @@
     "scale": 2
   },
   "sources": {
-    "src/linexcel/assets/app.html": "59aab3b42595f26d267478edca3146b0b3b47c9e8de33ca4b1739e96e0881e78",
+    "src/linexcel/assets/app.html": "ecf4bf3da5722b04d57f5f240441213b84246768a88926fdc11992354c6580dd",
     "src/linexcel/assets/app-graph.js": "b4cf528cb3bf03980d19cd345d66e7d85628c14f67c31f939788cc2837228c6b",
     "src/linexcel/assets/app-graph.css": "c556b0107b4068cfb29d124f2a8bb68e7d3295de6320997bb577ac55bf827c82",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "c52dc83b441a5141447b03d1842ece2abf84718f111d3b9e2c3fbac5bbb14b32",
+      "sha256": "72fceb146739caf08a289f827dece6dad3832ebdd8c86051829d31abe21b1105",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "d82aa8bf55ad47ae98951f944193f9ff",
+    "taskId": "ed9804c561cc4cef96482a32edd6adcb",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0

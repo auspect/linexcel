@@ -555,6 +555,7 @@ Object.assign(UI_EN,{
 Object.assign(UI_EN,{'dépendances affichées':'dependencies shown','Cache':'Cache','Moteur':'Engine','Couverture et limites':'Coverage and limits','autres dépendances dans le résultat JSON':'more dependencies in the JSON result','Retour à la liste':'Back to list','Sources indexées · valeurs enregistrées, sans résultat moteur':'Indexed sources · saved values, no engine result','Classeur':'Workbook','Mode concentration':'Focus mode','La sélection décompose la formule ; le résultat est conservé. Recalculer lance un nouveau calcul.':'Selection decomposes the formula and keeps its result. Recalculate starts a new calculation.','La sélection décompose la formule et réutilise le résultat enregistré. Recalculer lance un nouveau calcul ciblé.':'Selection decomposes the formula and reuses the saved result. Recalculate starts a new targeted calculation.'});
 // Studio shell: views, rail, workbook dialog, lineage modes.
 Object.assign(UI_EN,{
+ 'Pas de réponse du serveur en 30 s.':'No answer from the server within 30 s.',
  'Classeurs':'Workbooks','Classeurs importés':'Imported workbooks','Ouvrir ou importer un classeur':'Open or import a workbook','Fermer les classeurs':'Close workbooks','Rechercher un classeur…':'Search workbooks…','Rechercher un classeur':'Search workbooks',
  'Navigation dans le classeur':'Workbook navigation','Lignage':'Lineage','État':'Health','Index':'Index','Écarts, erreurs et chiffres clés':'Discrepancies, errors and key figures','Import incomplet':'Incomplete import','Opérations en cours':'Operations in progress',
  'Écarts et erreurs':'Discrepancies & errors','Chiffres clés':'Key figures','Erreur enregistrée':'Saved error','Sans valeur enregistrée':'No saved value','Aucune valeur enregistrée':'No saved value',
@@ -665,7 +666,7 @@ async function loadHighlights(limit=highlights.limit){
  const projectId=current.id,request=++highlightRequest,same=highlights.projectId===projectId;
  highlights={key:highlightKey(),projectId,limit:same?limit:RAIL_STEPS[0],data:same?highlights.data:null,error:''};renderRail();
  let data=highlights.data,error='';
- try{data=await api('projects/'+encodeURIComponent(projectId)+'/highlights?limit='+highlights.limit)}catch(e){error=e.message}
+ try{data=await answered(signal=>api('projects/'+encodeURIComponent(projectId)+'/highlights?limit='+highlights.limit,{signal}))}catch(e){error=e.message}
  if(request!==highlightRequest||current?.id!==projectId)return;
  highlights={...highlights,data,error};renderRail();
 }
@@ -995,8 +996,11 @@ function setProjectGraph(value){cancelAutoCalculation();clearTimeout(searchTimer
 function mergeLazyNodes(extra=[]){if(!graph?.lazy)return;graph.nodes=[...new Map([...(nodePage?.nodes||[]),...nodes().filter(n=>n.id===selected),...(neighborhood?.nodes||[]),...extra].map(n=>[n.id,n])).values()];graph.edges=neighborhood?.edges||[];graph.formulaPatterns=[...new Map([...(nodePage?.formulaPatterns||[]),...(neighborhood?.formulaPatterns||[])].map(p=>[p.id,p])).values()];}
 // The server runs a search to its end even when the page gives up on it. So one is
 // sent at a time: a request made meanwhile waits for its answer, and is dropped
-// when a later one has replaced it.
-function oneAtATime(){let running=null;return async(wanted,send)=>{while(running)await running;if(!wanted())return null;const sent=send();running=sent.then(()=>{},()=>{}).then(()=>{running=null});return sent}}
+// when a later one has replaced it. One without an answer ends as a failure, or it
+// would keep every later search waiting.
+const ANSWER_SECONDS=30;
+async function answered(send){const wait=new AbortController(),timer=setTimeout(()=>wait.abort(),ANSWER_SECONDS*1000);try{return await send(wait.signal)}catch(error){throw wait.signal.aborted?Error('Pas de réponse du serveur en '+ANSWER_SECONDS+' s.'):error}finally{clearTimeout(timer)}}
+function oneAtATime(){let running=null;return async(wanted,send)=>{while(running)await running;if(!wanted())return null;const sent=answered(send);running=sent.then(()=>{},()=>{}).then(()=>{running=null});return sent}}
 const sendNodeSearch=oneAtATime(),sendGraphSearch=oneAtATime();
 async function loadNodePage(offset=0,cursor=null,expectedRequest=null,keepNotice=false){
  if(!graph?.lazy){nodeError=null;nodeRequest++;nodeRenderedSeq=nodeRequest;renderNodes();return true}
@@ -1013,7 +1017,7 @@ async function loadNodePage(offset=0,cursor=null,expectedRequest=null,keepNotice
   let reloading=false;
   try{
    const wanted=()=>current?.id===id&&request===nodeRequest;
-   const data=await sendNodeSearch(wanted,()=>api('projects/'+encodeURIComponent(id)+'/nodes?'+params));
+   const data=await sendNodeSearch(wanted,signal=>api('projects/'+encodeURIComponent(id)+'/nodes?'+params,{signal}));
    if(!data||!wanted())return false;
    nodeError=null;
    if(!keepNotice)message();
@@ -1677,7 +1681,7 @@ async function runGraphSearch(request,q){
    let matches,total,partial=false;
    if(graph?.lazy){
     const wanted=()=>current?.id===projectId&&request===graphSearchRequest;
-    const data=await sendGraphSearch(wanted,()=>api('projects/'+encodeURIComponent(projectId)+'/nodes?'+new URLSearchParams({q,offset:'0',limit:'20'})));
+    const data=await sendGraphSearch(wanted,signal=>api('projects/'+encodeURIComponent(projectId)+'/nodes?'+new URLSearchParams({q,offset:'0',limit:'20'}),{signal}));
     if(!data||!wanted())return false;
     matches=data.nodes||[];total=data.pagination?.total??matches.length;partial=Boolean(data.pagination?.partial);mergeLazyNodes(matches);
    }else{

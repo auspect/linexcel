@@ -104,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without **Discard this upload**. An interrupted upload can still be resumed.
 - The Welcome screen has one filled button, above the fold, on a desktop and on
   a phone. The desktop showed only the one of the import form; a phone, none.
+- A workspace search that gets no answer within 30 seconds ends as a failure with
+  **Retry**. Searches are sent one at a time, so it kept every later one waiting.
 - `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
   and recalculating a formula. A local `Rate` can shadow a workbook name
   without adding a false dependency or returning `#VALUE!`. Both `serve` and
