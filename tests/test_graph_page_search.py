@@ -7,6 +7,7 @@ formula cells, then non-text inputs/names, and literal text labels last.
 """
 
 import os
+import random
 from datetime import datetime
 
 import pytest
@@ -14,6 +15,8 @@ from openpyxl import Workbook
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.table import Table
 
+from linexcel import lazy_store
+from linexcel.cell_grid import GridReader
 from linexcel.lazy_store import (
     InvalidCursorError,
     StaleCursorError,
@@ -760,3 +763,167 @@ def test_oversized_or_deeply_nested_cursor_raises_invalid_cursor(labelled_index)
     ).decode().rstrip("=")
     with pytest.raises(InvalidCursorError):
         graph_page(labelled_index, query="EBITDA", cursor=nested)
+
+
+def _index_of(book, tmp_path):
+    book.save(tmp_path / "book.xlsx")
+    build_index(tmp_path / "book.xlsx", tmp_path / "index.sqlite")
+    return tmp_path / "index.sqlite"
+
+
+@pytest.fixture
+def cells_read(monkeypatch):
+    """How many single grid cells a search reads, whatever the machine's speed."""
+    read = [0]
+    raw = GridReader.raw
+
+    def counted(self, *where):
+        read[0] += 1
+        return raw(self, *where)
+
+    monkeypatch.setattr(GridReader, "raw", counted)
+    return read
+
+
+def test_a_table_declared_to_the_last_row_costs_the_cells_it_holds(
+    tmp_path, cells_read
+):
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["Item", "BonusPool"])
+    for row in range(2, 12):
+        sheet.append([f"Unit {row}", row * 10])
+    sheet["B900000"] = 7
+    sheet.add_table(Table(displayName="tblTall", ref="A1:B1048576"))
+
+    page = graph_page(_index_of(book, tmp_path), query="BonusPool")
+
+    ids = {n["id"] for n in page["nodes"]}
+    assert {f"Sheet!B{row}" for row in range(2, 12)} < ids
+    assert "Sheet!B900000" in ids
+    assert page["pagination"]["partial"] is False
+    assert cells_read[0] < 1_000
+
+
+def test_a_label_merged_over_thousands_of_rows_costs_the_cells_it_names(
+    tmp_path, cells_read
+):
+    book = Workbook()
+    sheet = book.active
+    sheet["A1"] = "North"
+    sheet.merge_cells("A1:A5000")
+    for row in range(1, 5001):
+        sheet.cell(row, 2, row)
+
+    page = graph_page(_index_of(book, tmp_path), query="North")
+
+    # A label reaches eight cells from the top of its block, no further.
+    assert [n["id"] for n in page["nodes"]] == [
+        *(f"Sheet!B{row}" for row in range(1, 10)),
+        "Sheet!A1",
+    ]
+    assert cells_read[0] < 2_000
+
+
+def test_a_search_reads_each_neighbouring_cell_about_once(tmp_path, cells_read):
+    """Labels of 1,000 rows by 3 values: the same cells serve every neighbour."""
+    book = Workbook()
+    sheet = book.active
+    for row in range(1, 1001):
+        sheet.append([f"Revenue {row}", row, row * 2, row * 3])
+
+    page = graph_page(_index_of(book, tmp_path), query="Revenue")
+
+    assert page["pagination"]["total"] == 4000
+    assert page["pagination"]["partial"] is False
+    assert cells_read[0] < 4 * 4000
+
+
+def test_the_cells_checked_for_labels_are_capped_and_the_exact_label_still_found(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(lazy_store, "MAX_LABEL_CANDIDATES", 50)
+    book = Workbook()
+    ledger = book.active
+    ledger.append([f"Margin {column}" for column in range(1, 9)])
+    for row in range(2, 102):
+        ledger.append([row * column for column in range(1, 9)])
+    ledger.add_table(Table(displayName="tblMargins", ref="A1:H101"))
+    summary = book.create_sheet("Summary")
+    summary["A1"] = "Margin"
+    summary["B1"] = "=SUM(Sheet!A2:A101)"
+    index = _index_of(book, tmp_path)
+
+    page = graph_page(index, query="Margin")
+
+    assert page["nodes"][0]["id"] == "Summary!B1"
+    assert page["pagination"]["partial"] is True
+    assert page["pagination"]["total"] <= 50 + 9  # The cells and the label texts.
+
+
+def test_the_best_ranks_are_kept_without_sorting_them_again_at_each_improvement():
+    """Deep pages keep thousands of entries, and a label improves most of them."""
+    compared = [0]
+
+    class Rank(tuple):
+        def __gt__(self, other):
+            compared[0] += 1
+            return tuple(self) > tuple(other)
+
+    def rank(value, n):
+        return Rank((value, 0, 0, n))
+
+    size = 2_000
+    best = lazy_store._BoundedTopK(size)
+    for n in range(size):
+        best.offer(rank(9, n), f"n{n}", None)
+    for n in range(size):
+        best.offer(rank(1, n), f"n{n}", None)
+    assert [entry.node_id for entry in best.sorted_entries()] == [
+        f"n{n}" for n in range(size)
+    ]
+    assert compared[0] < 100 * size
+
+
+@pytest.mark.parametrize("limit", [0, 1, 7, 40, 500])
+def test_the_ranks_kept_are_the_best_of_all_those_offered(limit):
+    draw = random.Random(limit)
+    best, offered = lazy_store._BoundedTopK(limit), {}
+    direct = [(f"n{n}", draw.randrange(5, 9)) for n in range(200)]
+    # A label improves the rank of a cell already found, or finds a new one.
+    labels = [(f"n{n}", draw.randrange(0, 9)) for n in draw.sample(range(300), 150)]
+    for node_id, tier in direct + labels:
+        rank = (tier, 0, 0, int(node_id[1:]))
+        assert not best.would_reject_row(*rank) or limit <= len(offered)
+        best.offer(rank, node_id, None)
+        offered[node_id] = min(rank, offered.get(node_id, rank))
+    assert [entry.node_id for entry in best.sorted_entries()] == sorted(
+        offered, key=lambda node_id: offered[node_id]
+    )[:limit]
+
+
+@pytest.fixture(scope="module")
+def long_index(tmp_path_factory):
+    book = Workbook()
+    for row in range(1, 3001):
+        book.active.append([f"Revenue {row}", row, f"=B{row}*2"])
+    return _index_of(book, tmp_path_factory.mktemp("graph-page-long"))
+
+
+@pytest.mark.parametrize("query", ["Revenue", "nothing holds this", None])
+@pytest.mark.parametrize("asked", [0, 1, 3])
+def test_a_page_nobody_wants_any_more_stops_and_frees_its_file(
+    tmp_path, long_index, query, asked
+):
+    index = tmp_path / "index.sqlite"
+    index.write_bytes(long_index.read_bytes())
+    calls = iter(range(1_000_000))
+
+    with pytest.raises(lazy_store.ReadStoppedError):
+        graph_page(
+            index, query=query, offset=5_000, stopped=lambda: next(calls) >= asked
+        )
+    # Windows refuses to replace a file that is still open.
+    other = tmp_path / "next.sqlite"
+    other.write_bytes(index.read_bytes())
+    os.replace(other, index)

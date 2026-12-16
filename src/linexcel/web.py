@@ -276,6 +276,46 @@ class APIError(Exception):
         super().__init__(message)
 
 
+class IndexReaders:
+    """Who reads an index without holding the store lock.
+
+    Windows refuses to replace or delete a file that is open. Whoever is about
+    to do so calls ``release`` with the store lock held: it stops the readers
+    of that index and waits for them to close it. A reader registers under the
+    same lock, so none can start meanwhile, and ends without it.
+    """
+
+    def __init__(self):
+        self._ended = threading.Condition()
+        self._stops: dict[Path, set[threading.Event]] = {}
+
+    def begin(self, index: Path) -> threading.Event:
+        """Register a reader, the store lock held; the event says to stop."""
+        stop = threading.Event()
+        with self._ended:
+            self._stops.setdefault(index, set()).add(stop)
+        return stop
+
+    def end(self, index: Path, stop: threading.Event) -> None:
+        with self._ended:
+            readers = self._stops[index]
+            readers.discard(stop)
+            if not readers:
+                del self._stops[index]
+            self._ended.notify_all()
+
+    def release(self, index: Path | None = None) -> None:
+        """Stop the readers of one index, or of all, and wait for their end."""
+        with self._ended:
+            for path, readers in self._stops.items():
+                if index in {None, path}:
+                    for stop in readers:
+                        stop.set()
+            self._ended.wait_for(
+                lambda: not self._stops if index is None else index not in self._stops
+            )
+
+
 class TaskStore:
     """A single process owns scheduling; task results survive browser reconnects."""
 
@@ -292,6 +332,10 @@ class TaskStore:
         self.lock = threading.RLock()
         self.capacity = threading.Condition(self.lock)
         self.used_memory = 0
+        self.index_readers = IndexReaders()
+        # Searches take turns: each keeps one processor busy, and several at
+        # once would slow every other request without ending any sooner.
+        self._search_turn = threading.Lock()
         # Storage in use as the page shows it: (bytes, monotonic time until
         # which it is reused). Limits never read it; they measure.
         self._storage_shown: tuple[int, float] | None = None
@@ -428,6 +472,7 @@ class TaskStore:
             for event in self.events.values():
                 event.set()
             self.capacity.notify_all()
+            self.index_readers.release()
         self.executor.shutdown(wait=True)
         self.ask.tracing.close()
         self.library.close()
@@ -688,6 +733,8 @@ class TaskStore:
     def graph_query(self, owner: str, project_id: str, kind: str, query: dict) -> dict:
         from linexcel.web_library import project_revision
 
+        if kind == "nodes":
+            return self._nodes_page(owner, project_id, query)
         with self.lock:
             path = self.project_path(owner, project_id)
             result = self._graph_query(owner, project_id, kind, query)
@@ -695,6 +742,108 @@ class TaskStore:
                 _read(path / "project.json"), path
             )["workbookRevision"]
             return result
+
+    def _nodes_page(self, owner: str, project_id: str, query: dict) -> dict:
+        """A page of nodes or a search, read without holding the store lock.
+
+        A search reads the whole index, which takes seconds on a large one:
+        under the lock, every other request would wait for it. When an import
+        replaces the index meanwhile, the page is read again from the new one.
+        """
+        from linexcel.lazy_store import (
+            InvalidCursorError,
+            ReadStoppedError,
+            StaleCursorError,
+            graph_page,
+        )
+        from linexcel.web_library import project_revision
+
+        offset, limit, _ = self._pagination(query)
+        cursor = self._parameter(query, "cursor") or None
+        if cursor is not None and "offset" in query:
+            raise APIError(400, "Indiquez soit cursor, soit offset")
+        node_kind = self._parameter(query, "kind") or None
+        if node_kind not in {
+            None,
+            "cell",
+            "input",
+            "range",
+            "name",
+            "unresolved",
+            "vba",
+            "opaque",
+        }:
+            raise APIError(400, "Type de nœud invalide")
+        sheet = self._parameter(query, "sheet") or None
+        text = self._parameter(query, "q") or None
+        while True:
+            with self._search_turn if text else nullcontext():
+                with self.lock:
+                    if self.closed:
+                        raise APIError(503, "Serveur en cours d’arrêt")
+                    path = self.project_path(owner, project_id)
+                    index = self._published_index(owner, project_id)
+                    revision = project_revision(_read(path / "project.json"), path)
+                    stop = self.index_readers.begin(index)
+                try:
+                    page = graph_page(
+                        index,
+                        offset=offset,
+                        limit=limit,
+                        sheet=sheet,
+                        query=text,
+                        kind=node_kind,
+                        cursor=cursor,
+                        stopped=stop.is_set,
+                    )
+                except InvalidCursorError as exc:
+                    raise APIError(400, str(exc)) from None
+                except StaleCursorError as exc:
+                    raise APIError(409, str(exc)) from None
+                except ReadStoppedError:
+                    continue
+                finally:
+                    self.index_readers.end(index, stop)
+                return {**page, "workbookRevision": revision["workbookRevision"]}
+
+    def _published_index(self, owner: str, project_id: str) -> Path:
+        index = self.project_path(owner, project_id) / INDEX_FILENAME
+        if not index.is_file():
+            raise self.missing_index_error(
+                owner,
+                project_id,
+                "Actualisez la structure pour activer l’index sur disque",
+            )
+        return index
+
+    @staticmethod
+    def _parameter(query: dict, name: str, default: str = "") -> str:
+        values = query.get(name, [default])
+        if len(values) != 1 or len(values[0]) > 1024:
+            raise APIError(400, "Paramètre de recherche invalide")
+        return values[0]
+
+    @staticmethod
+    def _pagination(query: dict) -> tuple[int, int, int]:
+        """Offset, limit and depth of a request, each within its bounds."""
+        from linexcel.lazy_store import MAX_NEIGHBORHOOD_DEPTH
+
+        try:
+            offset = int(TaskStore._parameter(query, "offset", "0"))
+            limit = int(TaskStore._parameter(query, "limit", "200"))
+            depth = int(TaskStore._parameter(query, "depth", "1"))
+        except ValueError:
+            raise APIError(400, "Pagination invalide") from None
+        if (
+            offset < 0
+            or not 1 <= limit <= 200
+            or not 1 <= depth <= MAX_NEIGHBORHOOD_DEPTH
+        ):
+            raise APIError(
+                400,
+                f"Pagination : 1–200 éléments, profondeur 1–{MAX_NEIGHBORHOOD_DEPTH}",
+            )
+        return offset, limit, depth
 
     def missing_index_error(
         self, owner: str, project_id: str, fallback: str
@@ -722,46 +871,19 @@ class TaskStore:
 
     def _graph_query(self, owner: str, project_id: str, kind: str, query: dict) -> dict:
         """Read only bounded SQL results in the HTTP coordinator."""
+        from functools import partial
+
         from linexcel.lazy_store import (
-            MAX_NEIGHBORHOOD_DEPTH,
-            InvalidCursorError,
-            StaleCursorError,
             graph_neighborhood,
-            graph_page,
             patterns_page,
             structure_page,
         )
 
-        def value(name: str, default: str = "") -> str:
-            values = query.get(name, [default])
-            if len(values) != 1 or len(values[0]) > 1024:
-                raise APIError(400, "Paramètre de recherche invalide")
-            return values[0]
-
-        try:
-            offset = int(value("offset", "0"))
-            limit = int(value("limit", "200"))
-            depth = int(value("depth", "1"))
-        except ValueError:
-            raise APIError(400, "Pagination invalide") from None
-        if (
-            offset < 0
-            or not 1 <= limit <= 200
-            or not 1 <= depth <= MAX_NEIGHBORHOOD_DEPTH
-        ):
-            raise APIError(
-                400,
-                f"Pagination : 1–200 éléments, profondeur 1–{MAX_NEIGHBORHOOD_DEPTH}",
-            )
+        value = partial(self._parameter, query)
+        offset, limit, depth = self._pagination(query)
         with self.lock:
             path = self.project_path(owner, project_id)
-            index = path / INDEX_FILENAME
-            if not index.is_file():
-                raise self.missing_index_error(
-                    owner,
-                    project_id,
-                    "Actualisez la structure pour activer l’index sur disque",
-                )
+            index = self._published_index(owner, project_id)
             if kind == "graph-view":
                 from linexcel.graph_store import generation, read_view
 
@@ -813,36 +935,9 @@ class TaskStore:
                 if self._node(path, node_id) is None:
                     raise APIError(404, "Nœud introuvable")
                 return graph_neighborhood(index, node_id, limit=limit, depth=depth)
-            kwargs = {"offset": offset, "limit": limit, "sheet": value("sheet") or None}
-            if kind == "patterns":
-                return patterns_page(index, **kwargs)
-            cursor = value("cursor") or None
-            if cursor is not None and "offset" in query:
-                raise APIError(400, "Indiquez soit cursor, soit offset")
-            node_kind = value("kind") or None
-            if node_kind not in {
-                None,
-                "cell",
-                "input",
-                "range",
-                "name",
-                "unresolved",
-                "vba",
-                "opaque",
-            }:
-                raise APIError(400, "Type de nœud invalide")
-            try:
-                return graph_page(
-                    index,
-                    query=value("q") or None,
-                    kind=node_kind,
-                    cursor=cursor,
-                    **kwargs,
-                )
-            except InvalidCursorError as exc:
-                raise APIError(400, str(exc)) from None
-            except StaleCursorError as exc:
-                raise APIError(409, str(exc)) from None
+            return patterns_page(
+                index, offset=offset, limit=limit, sheet=value("sheet") or None
+            )
 
     @staticmethod
     def _save_result(root: Path, task: dict, result: dict) -> None:
@@ -1305,6 +1400,7 @@ class TaskStore:
                 raise APIError(409, "Annulation demandée ; réessayez après leur arrêt")
             # path uses server-generated IDs, verified against this owner's root.
             path.resolve().relative_to(self.root / owner / "projects")
+            self.index_readers.release(path / INDEX_FILENAME)
             shutil.rmtree(path)
             self.storage_changed()
             self._revisions.pop(str(path), None)
@@ -1378,6 +1474,7 @@ class TaskStore:
                     if task["operation"] == "import":
                         project = root.parent.parent
                         if (root / INDEX_FILENAME).is_file():
+                            self.index_readers.release(project / INDEX_FILENAME)
                             (root / INDEX_FILENAME).replace(project / INDEX_FILENAME)
                             (project / "graph.json").unlink(missing_ok=True)
                         else:

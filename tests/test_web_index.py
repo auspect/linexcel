@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import threading
 import time
 
 import pytest
@@ -410,3 +411,99 @@ def test_nodes_search_cursor_api_contract(indexed):
         ]
         == 409
     )
+
+
+class HeldSearch:
+    """Keeps the first search for "held" open on its index, as a long one is."""
+
+    def __init__(self, monkeypatch, app, project):
+        from linexcel import lazy_store
+
+        self.reading, self.finish = threading.Event(), threading.Event()
+        self.answer = []
+        real = lazy_store.graph_page
+
+        def graph_page(index, **kwargs):
+            if kwargs.get("query") != "held" or self.reading.is_set():
+                return real(index, **kwargs)
+            with lazy_store.WorkbookIndex(index):
+                self.reading.set()
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline and not self.finish.is_set():
+                    if kwargs["stopped"]():
+                        raise lazy_store.ReadStoppedError
+                    time.sleep(0.005)
+            return real(index, **kwargs)
+
+        monkeypatch.setattr(lazy_store, "graph_page", graph_page)
+        path = f"/api/projects/{project}/nodes"
+        self.thread = threading.Thread(
+            target=lambda: self.answer.extend(call(app, "GET", path, query="q=held"))
+        )
+
+    def __enter__(self):
+        self.thread.start()
+        assert self.reading.wait(10)
+        return self
+
+    def __exit__(self, *_):
+        self.finish.set()
+        self.thread.join(30)
+
+
+def test_a_search_holds_up_no_other_request(indexed, monkeypatch):
+    app, project = indexed
+    base = f"/api/projects/{project}"
+    answered = threading.Event()
+
+    def others():
+        assert call(app, "GET", base + "/node", query="nodeId=Sheet!A7")[0] == 200
+        assert (
+            call(app, "GET", base + "/neighborhood", query="nodeId=Sheet!B450")[0]
+            == 200
+        )
+        assert call(app, "GET", base + "/nodes", query="offset=200")[0] == 200
+        assert call(app, "GET", "/api/projects")[0] == 200
+        answered.set()
+
+    with HeldSearch(monkeypatch, app, project) as search:
+        threading.Thread(target=others, daemon=True).start()
+        waited = answered.wait(10)
+        assert search.thread.is_alive()
+    assert waited, "the requests waited for the search to end"
+    assert search.answer[0] == 200
+
+
+def test_an_import_replaces_the_index_a_search_reads_and_the_search_answers(
+    indexed, monkeypatch
+):
+    app, project = indexed
+    with HeldSearch(monkeypatch, app, project) as search:
+        code, imported = call(
+            app,
+            "POST",
+            f"/api/projects/{project}/tasks",
+            {"operation": "import", "force": True},
+        )
+        assert code == 200
+        finish(app.store, imported["task"]["id"])
+        search.thread.join(10)
+        # Read again from the new index, without being told to end.
+        assert search.answer[0] == 200
+        assert search.answer[1]["pagination"]["total"] == 0
+
+
+def test_a_workspace_is_deleted_while_a_search_reads_it(indexed, monkeypatch):
+    app, project = indexed
+    with HeldSearch(monkeypatch, app, project) as search:
+        assert call(app, "DELETE", f"/api/projects/{project}")[0] == 200
+        search.thread.join(10)
+        assert search.answer[0] == 404
+
+
+def test_the_server_stops_while_a_search_runs(indexed, monkeypatch):
+    app, project = indexed
+    with HeldSearch(monkeypatch, app, project) as search:
+        app.close()
+        search.thread.join(10)
+        assert search.answer[0] == 503

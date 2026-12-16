@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import threading
 import xml.etree.ElementTree as ET
 import zipfile
@@ -20,6 +21,7 @@ from openpyxl.workbook.defined_name import DefinedName
 from test_library_search_transitions import scope_ready
 from test_web import request, wait
 
+from linexcel import lazy_store
 from linexcel.catalog import CatalogLimits
 from linexcel.web import create_app
 
@@ -253,7 +255,7 @@ def _live_server(tmp_path):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
-    def upload(name: str, raw: bytes) -> dict:
+    def upload(name: str, raw: bytes, *, imported: bool = True) -> dict:
         code, body, _ = request(
             app,
             "POST",
@@ -275,7 +277,8 @@ def _live_server(tmp_path):
         code, body, _ = request(app, "POST", f"/api/uploads/{upload_id}/complete", {})
         assert code == 200, body
         result = json.loads(body)
-        assert wait(app.store, result["task"]["id"])["status"] == "succeeded"
+        if imported:
+            assert wait(app.store, result["task"]["id"])["status"] == "succeeded"
         return result["project"]
 
     return app, server, thread, f"http://127.0.0.1:{server.server_port}", upload, gate
@@ -870,5 +873,310 @@ def test_matched_column_label_displays_in_ink2_at_390px(browser, live_search_app
         assert label.evaluate("el => getComputedStyle(el).color") == "rgb(56, 74, 68)"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
+    finally:
+        page.close()
+
+
+def _open(browser, url, project, language="en", viewport=(1440, 900)):
+    page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
+    page.set_default_timeout(15000)
+    page.goto(f"{url}/?lang={language}&project={project['id']}")
+    page.locator("#project-title").wait_for()
+    page.locator("#connection[data-state='ok']").wait_for(state="attached")
+    return page
+
+
+#: Per tab: the search box, its results, what names their cell, its Retry.
+BOXES = {
+    "nodes": ("#search", "#node-list [data-node]", "data-node", "#node-retry"),
+    "graph": (
+        "#graph-search",
+        "#graph-results [data-related]",
+        "data-related",
+        "#graph-retry",
+    ),
+}
+
+
+@pytest.mark.parametrize("tab", BOXES)
+def test_text_typed_while_a_search_runs_is_sent_once_it_ends(
+    browser, live_search_app, tab
+):
+    """The server runs each search to its end: they must not pile up there."""
+    _, url, upload, gate = live_search_app
+    project = upload("model.xlsx", build_consolidated_search_workbook())
+    box, hits, attribute, _ = BOXES[tab]
+    page = _open(browser, url, project)
+    try:
+        page.locator(f"#tab-{tab}").click()
+        gate["requests"].clear()
+        gate["query"] = "E"
+        page.locator(box).press_sequentially("E")
+        assert gate["ready"].wait(10)
+        # Slower than the pause that sends a search, as a person types.
+        page.locator(box).press_sequentially("BITDA", delay=250)
+        page.locator(box).press("Shift")
+        sent = [parse_qs(qs).get("q") for _, p, qs in gate["requests"] if "/nodes" in p]
+        assert sent == [["E"]]
+        gate["release"].set()
+        playwright.expect(page.locator(hits).first).to_have_attribute(
+            attribute, "Exec_Summary!B6"
+        )
+        playwright.expect(page.locator(hits).first).to_be_enabled()
+        sent = [parse_qs(qs).get("q") for _, p, qs in gate["requests"] if "/nodes" in p]
+        assert sent == [["E"], ["EBITDA"]]
+    finally:
+        page.close()
+
+
+@pytest.fixture
+def held_import(live_search_app, monkeypatch):
+    """Imports wait for this event, as a large workbook's import takes minutes."""
+    app = live_search_app[0]
+    release, worker = threading.Event(), app.store._worker
+
+    def import_when_released(task, root, event):
+        if task["operation"] == "import":
+            release.wait(60)
+        return worker(task, root, event)
+
+    monkeypatch.setattr(app.store, "_worker", import_when_released)
+    yield release
+    release.set()
+
+
+def test_text_typed_during_the_first_import_is_searched_when_it_ends(
+    browser, live_search_app, held_import
+):
+    _, url, upload, _ = live_search_app
+    project = upload("model.xlsx", build_consolidated_search_workbook(), imported=False)
+    page = _open(browser, url, project)
+    try:
+        page.locator("#search").fill("EBITDA")
+        held_import.set()
+        playwright.expect(
+            page.locator("#node-list [data-node]").first
+        ).to_have_attribute("data-node", "Exec_Summary!B6", timeout=30_000)
+        page.locator("#search").press("Enter")
+        playwright.expect(page.locator("#node-detail h2")).to_contain_text(
+            "Exec_Summary · B6"
+        )
+    finally:
+        page.close()
+
+
+def test_graph_results_still_open_their_cell_after_a_new_import(
+    browser, live_search_app, held_import
+):
+    """The new index answers the search again: its results are not left inert."""
+    app, url, upload, _ = live_search_app
+    held_import.set()
+    project = upload("model.xlsx", build_consolidated_search_workbook())
+    held_import.clear()
+    again = {"operation": "import", "force": True}
+    path = f"/api/projects/{project['id']}/tasks"
+    assert request(app, "POST", path, again)[0] == 200
+    page = _open(browser, url, project)
+    try:
+        page.locator("#tab-graph").click()
+        page.locator("#graph-search").fill("EBITDA")
+        hit = page.locator("#graph-results [data-related='Exec_Summary!B6']")
+        hit.wait_for()
+        with page.expect_response(
+            lambda r: "/nodes?" in r.url and "q=EBITDA" in r.url, timeout=30_000
+        ):
+            held_import.set()
+        hit.click()
+        playwright.expect(page.locator("#graph-preview h3").first).to_contain_text(
+            "Exec_Summary · B6"
+        )
+    finally:
+        page.close()
+
+
+def test_a_number_typed_the_french_way_shows_the_value_it_found(
+    browser, live_search_app
+):
+    _, url, upload, _ = live_search_app
+    project = upload("model.xlsx", build_consolidated_search_workbook())
+    page = _open(browser, url, project, "fr")
+    try:
+        ebitda, margin = (
+            ("Exec_Summary!B6", "23053536.99"),
+            (
+                "Exec_Summary!D6",
+                "0.57633842475",
+            ),
+        )
+        for typed, (node_id, value) in {
+            "23 053 536,99": ebitda,
+            "23\u202f053\u202f536,99": ebitda,
+            "23053536,99": ebitda,
+            "23.053.536,99": ebitda,
+            "57,6 %": margin,
+            "57,6\u00a0%": margin,
+            "0,576": margin,
+        }.items():
+            page.locator("#tab-nodes").click()
+            page.locator("#search").fill(typed)
+            row = page.locator(f"#node-list [data-node='{node_id}']")
+            playwright.expect(row.locator("small")).to_contain_text(" · " + value)
+            page.locator("#tab-graph").click()
+            page.locator("#graph-search").fill(typed)
+            hit = page.locator(f"#graph-results [data-related='{node_id}']")
+            playwright.expect(hit.locator("small")).to_contain_text(" · " + value)
+    finally:
+        page.close()
+
+
+SPELLINGS = [
+    *("23 053 536,99", "23053536,99", "23.053.536,99", "23,053,536.99"),
+    *("23\u00a0053\u00a0536,99", "23\u202f053\u202f536,99 €", "€ 23'053'536.99"),
+    *(
+        "57,6 %",
+        "57,6%",
+        "57.6%",
+        "57,6\u00a0%",
+        "0,576",
+        "-12,5",
+        "+3",
+        "1,234",
+        "1.234",
+    ),
+    *(
+        "1,234,567",
+        "1.234.567",
+        "1.234,5",
+        "1e6",
+        ".5",
+        "5.",
+        "12 34",
+        "1,2,3",
+        "1.2.3",
+    ),
+    *("", "€", "%", "EBITDA", "B15", "-", "$1,200", "1200$", "12,345,67", "1,", "1-2"),
+]
+
+
+def test_the_page_reads_a_number_as_the_server_does(browser):
+    """The page shows the saved value of what a number found: both must agree."""
+    source = (Path(lazy_store.__file__).parent / "assets" / "app.html").read_text(
+        encoding="utf-8"
+    )
+    reader = re.search(r"^function displayedNumbers\(.*?^}$", source, re.M | re.S)
+    assert reader
+    page = browser.new_page()
+    read = page.evaluate(
+        "([source, queries]) => {"
+        " const read = new Function('return ' + source)();"
+        " return queries.map(q => read(q).map(n => [n.lo, n.hi])) }",
+        [reader[0], SPELLINGS],
+    )
+    page.close()
+    for query, bounds in zip(SPELLINGS, read, strict=True):
+        expected = lazy_store._search_numeric_ranges(query)
+        assert [pytest.approx(pair, rel=1e-12) for pair in expected] == [
+            tuple(pair) for pair in bounds
+        ], query
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize("tab", BOXES)
+def test_a_failed_search_is_retried_from_the_keyboard(
+    browser, live_search_app, tab, language
+):
+    """The failure stays with its search: nothing of it outlives a later result."""
+    _, url, upload, _ = live_search_app
+    project = upload("model.xlsx", build_consolidated_search_workbook())
+    box, hits, attribute, retry = BOXES[tab]
+    page = _open(browser, url, project, language)
+    failing = {"on": True}
+
+    def route(route):
+        if failing["on"] and "q=EBITDA" in route.request.url:
+            route.fulfill(
+                status=503,
+                content_type="application/json",
+                body='{"error":{"message":"Service temporairement indisponible"}}',
+            )
+        else:
+            route.continue_()
+
+    page.route("**/nodes?*", route)
+    try:
+        page.locator(f"#tab-{tab}").click()
+        page.locator(box).fill("EBITDA")
+        button = page.locator(retry)
+        playwright.expect(button).to_be_visible()
+        playwright.expect(button).to_have_text(
+            "Retry" if language == "en" else "Réessayer"
+        )
+        if tab == "graph":
+            playwright.expect(page.locator("#graph-results")).to_contain_text(
+                "Search failed. Service temporarily unavailable"
+                if language == "en"
+                else "La recherche a échoué. Service temporairement indisponible"
+            )
+        failing["on"] = False
+        button.focus()
+        playwright.expect(button).to_be_focused()
+        page.keyboard.press("Enter")
+        playwright.expect(page.locator(hits).first).to_have_attribute(
+            attribute, "Exec_Summary!B6"
+        )
+        playwright.expect(button).to_be_hidden()
+        playwright.expect(page.locator("#message")).to_have_text("")
+        playwright.expect(page.locator(box)).to_be_focused()
+    finally:
+        page.close()
+
+
+def test_enter_in_an_empty_search_box_opens_nothing(browser, live_search_app):
+    _, url, upload, gate = live_search_app
+    project = upload("model.xlsx", build_consolidated_search_workbook())
+    page = _open(browser, url, project)
+    try:
+        page.locator("#node-list [data-node]").first.wait_for()
+        gate["requests"].clear()
+        page.locator("#search").press("Enter")
+        page.locator("#search").fill("   ")
+        page.locator("#search").press("Enter")
+        # A search that does open its first result shows the page still answers.
+        page.locator("#search").fill("EBITDA")
+        page.locator("#search").press("Enter")
+        playwright.expect(page.locator("#node-detail h2")).to_contain_text(
+            "Exec_Summary · B6"
+        )
+        opened = [
+            parse_qs(qs)["nodeId"]
+            for _, path, qs in gate["requests"]
+            if path.endswith("/neighborhood")
+        ]
+        assert opened and set(map(tuple, opened)) == {("Exec_Summary!B6",)}
+    finally:
+        page.close()
+
+
+def test_a_jump_to_a_sheet_of_the_open_workspace_drops_the_former_search(
+    browser, live_search_app
+):
+    _, url, upload, _ = live_search_app
+    project = upload("model.xlsx", build_consolidated_search_workbook())
+    page = _open(browser, url, project)
+    try:
+        page.locator("#search").fill("TaxRate")
+        playwright.expect(
+            page.locator("#node-list [data-node='Assumptions!C2']")
+        ).to_be_enabled()
+        page.evaluate(
+            "project => window.linexcelOpenWorkspace("
+            "{projectId: project, sheet: 'Cashflow'})",
+            project["id"],
+        )
+        playwright.expect(
+            page.locator("#node-list [data-node='Cashflow!F7']")
+        ).to_be_enabled()
+        playwright.expect(page.locator("#search")).to_have_value("")
+        playwright.expect(page.locator("#sheet-filter")).to_have_value("Cashflow")
     finally:
         page.close()

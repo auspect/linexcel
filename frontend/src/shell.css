@@ -1053,6 +1053,14 @@ body.workspace-active #view-graph.graph-focus-mode {
   padding: 4px 10px;
   font-size: 12px;
 }
+/* The graph toolbar holds its results, and draws its own buttons without a frame. */
+.graph-results .node-error-bar {
+  margin: 0;
+}
+.graph-toolbar .node-error-bar > button {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
 
 @media (max-width: 650px) {
   .workspace > aside.workspace-picker:not(.is-open) { display: none !important; }

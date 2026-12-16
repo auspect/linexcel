@@ -20,9 +20,9 @@ import sqlite3
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path, PureWindowsPath
 from typing import Any
 from urllib.parse import quote, unquote
@@ -717,14 +717,26 @@ class WorkbookIndex(Mapping):
         from linexcel.cell_labels import NON_TEXT_CELL, CellLabelIndex
 
         if not hasattr(self, "_label_index"):
-
+            # Neighbouring cells look for their labels in the same places: a
+            # search reads each of them about eight times. Kept short, since a
+            # cell may hold 32,767 characters and reads stay close together.
+            @lru_cache(maxsize=2048)
             def literal(s, r, c):
                 hit = self.db.execute(
-                    "SELECT data FROM nodes WHERE sheet=? AND row=? AND col=? "
+                    "SELECT CASE WHEN kind='input' OR formula IS NULL THEN data END "
+                    "FROM nodes WHERE sheet=? AND row=? AND col=? "
                     "AND kind IN ('input','cell','array_result') LIMIT 1",
                     (s, r, c),
                 ).fetchone()
-                node = _unpack(hit[0]) if hit else self.grid.get(s, r, c)
+                if hit is None:
+                    raw = self.grid.raw(s, r, c)
+                    if raw is None:
+                        return None
+                    text = self.grid.formats[raw[1]][0] in _TEXT_STORAGE_TYPES
+                    return raw[0] if text else NON_TEXT_CELL
+                if hit[0] is None:
+                    return NON_TEXT_CELL  # A formula: no need to decode it.
+                node = _unpack(hit[0])
                 if node:
                     if node["kind"] == "array_result":
                         return NON_TEXT_CELL
@@ -3522,6 +3534,10 @@ class StaleCursorError(ValueError):
     """Raised when the workbook index changed after a pagination cursor was issued."""
 
 
+class ReadStoppedError(Exception):
+    """Raised when the caller of ``graph_page`` no longer wants its answer."""
+
+
 _CURRENCY_SYMBOLS = frozenset("€$£¥")
 _DIGIT_SIGN = re.compile(r"[0-9][+-]")
 _NUM_TEXT_CHARS = frozenset("0123456789.+-e")
@@ -3529,6 +3545,9 @@ _TEXT_STORAGE_TYPES = frozenset({"s", "str", "inlineStr"})
 _FORMULA_KINDS = frozenset({"cell", "array_result"})
 MAX_LABEL_SOURCES = 2000
 MAX_TABLE_LABEL_CELLS = 500
+#: Cells whose labels one search reads, over all the labels, tables and names
+#: it matches: about a second of work, however large the workbook is.
+MAX_LABEL_CANDIDATES = 10_000
 MAX_CURSOR_CHARS = 512
 
 
@@ -3621,19 +3640,25 @@ def _node_numeric_value(search_value: str | None) -> float | None:
 class _WorstFirst:
     """Heap element ordering the worst rank key at index 0 for bounded top-k."""
 
-    __slots__ = ("rank", "node_id", "loader")
+    __slots__ = ("rank", "node_id", "loader", "stale")
 
     def __init__(self, rank: tuple, node_id: str, loader):
         self.rank = rank
         self.node_id = node_id
         self.loader = loader
+        self.stale = False
 
     def __lt__(self, other: _WorstFirst) -> bool:
         return self.rank > other.rank
 
 
 class _BoundedTopK:
-    """Keep at most ``limit`` best-ranked unique node ids in O(limit) memory."""
+    """Keep at most ``limit`` best-ranked unique node ids in O(limit) memory.
+
+    A better rank for an id already kept adds an entry and marks the former
+    one stale; a stale entry leaves when it reaches the top. The top is never
+    stale between two calls, so it is the worst rank kept.
+    """
 
     def __init__(self, limit: int):
         self.limit = max(0, limit)
@@ -3645,29 +3670,27 @@ class _BoundedTopK:
             return
         existing = self._by_id.get(node_id)
         if existing is not None:
-            if rank < existing.rank:
-                existing.rank = rank
-                existing.loader = loader
-                heapq.heapify(self._heap)
-            return
-        entry = _WorstFirst(rank, node_id, loader)
-        if len(self._heap) < self.limit:
-            heapq.heappush(self._heap, entry)
-            self._by_id[node_id] = entry
-        elif rank < self._heap[0].rank:
-            evicted = heapq.heapreplace(self._heap, entry)
-            del self._by_id[evicted.node_id]
-            self._by_id[node_id] = entry
+            if rank >= existing.rank:
+                return
+            existing.stale = True
+        elif len(self._by_id) >= self.limit:
+            if rank >= self._heap[0].rank:
+                return
+            del self._by_id[heapq.heappop(self._heap).node_id]
+        entry = self._by_id[node_id] = _WorstFirst(rank, node_id, loader)
+        heapq.heappush(self._heap, entry)
+        while self._heap[0].stale:
+            heapq.heappop(self._heap)
 
     def would_reject_row(self, tier: int, sub: int, s_ord: int, row: int) -> bool:
         if self.limit <= 0:
             return True
-        if len(self._heap) < self.limit:
+        if len(self._by_id) < self.limit:
             return False
         return (tier, sub, s_ord, row) > self._heap[0].rank[:4]
 
     def sorted_entries(self) -> list[_WorstFirst]:
-        return sorted(self._heap, key=lambda item: item.rank)
+        return sorted(self._by_id.values(), key=lambda item: item.rank)
 
 
 def _filters(sheet=None, query=None, kind=None, reference=None, num_ranges=None):
@@ -3807,6 +3830,7 @@ def _search_ranked(
     kind: str | None,
     offset: int,
     limit: int,
+    check: Callable[[], None],
 ) -> tuple[list[dict], int, bool]:
     """Bounded, ranked workspace search over ids, formulas, values and nearbyLabels.
 
@@ -3915,6 +3939,8 @@ def _search_ranked(
     label_source_seen: set[tuple[str, int, int]] = set()
     label_cap_hit = False
     table_cap_hit = False
+    candidates = 0
+    candidate_cap_hit = False
 
     def _record_label_source(
         s: str | None, r: int | None, c: int | None, exact: bool = False
@@ -3944,11 +3970,14 @@ def _search_ranked(
         formula,
         search_value,
         input_blob,
-    ) in store.db.execute(
-        "SELECT seq,id,kind,sheet,row,col,formula,search_value,"
-        "CASE WHEN kind='input' THEN data ELSE NULL END "
-        "FROM nodes" + where,
-        args,
+    ) in _checked(
+        store.db.execute(
+            "SELECT seq,id,kind,sheet,row,col,formula,search_value,"
+            "CASE WHEN kind='input' THEN data ELSE NULL END "
+            "FROM nodes" + where,
+            args,
+        ),
+        check,
     ):
         is_text_input = False
         is_exact_text = False
@@ -4072,7 +4101,7 @@ def _search_ranked(
             if (sheet and name != sheet) or name not in store.grid.sheets:
                 continue
             s_ord = sheet_order.get(name, fallback_sheet_ord)
-            for r, c, *raw_list in store.grid.scan(name):
+            for r, c, *raw_list in _checked(store.grid.scan(name), check):
                 raw = tuple(raw_list)
                 value, fmt, _ = raw
                 fmt_kind, _, date_kind, _ = formats[fmt]
@@ -4206,12 +4235,17 @@ def _search_ranked(
             already_direct: bool,
             num_val: float | None,
         ) -> None:
-            nonlocal total
+            nonlocal total, candidates, candidate_cap_hit
             if nid in probed_ids:
                 return
             probed_ids.add(nid)
             if kind and nkind != kind:
                 return
+            check()
+            if candidates >= MAX_LABEL_CANDIDATES:
+                candidate_cap_hit = True
+                return
+            candidates += 1
             labels = store.cell_labels(nsheet, nrow, ncol)
             matched = [lbl for lbl in labels if like(lbl["text"])]
             if not matched:
@@ -4256,6 +4290,10 @@ def _search_ranked(
             *,
             cell_budget: int | None = None,
         ) -> None:
+            """Consider the cells of a small rectangle, or of one table column.
+
+            ``cell_budget`` goes with a table column (``c1 == c2``).
+            """
             nonlocal table_cap_hit
             if r1 > r2 or c1 > c2:
                 return
@@ -4319,7 +4357,14 @@ def _search_ranked(
                     table_cap_hit = True
                     return
             if include_grid_matches and s in store.grid.sheets:
-                for rr in range(r1, r2 + 1):
+                # A table may be declared down to the last row of the sheet:
+                # its column is read by the cells it holds, not row by row.
+                rows = (
+                    range(r1, r2 + 1)
+                    if cell_budget is None
+                    else store.grid.value_rows(s, c1, r1, r2)
+                )
+                for rr in rows:
                     for cc in range(c1, c2 + 1):
                         if (rr, cc) in seen_coords:
                             continue
@@ -4451,47 +4496,30 @@ def _search_ranked(
                         num_val=num_val,
                     )
 
-        if len(exact_sources) + len(sub_sources) > MAX_LABEL_SOURCES:
-            label_cap_hit = True
-        active_sources = (exact_sources + sub_sources)[:MAX_LABEL_SOURCES]
-        if active_sources:
+        def _expand_labels(sources: list[tuple[str, int, int]]) -> None:
+            if not sources:
+                return
             label_idx = store._ensure_label_index()
-            for s, r, c in active_sources:
+            for s, r, c in sources:
+                check()
+                if candidate_cap_hit:
+                    return
                 if not label_idx.has_merges(s):
                     _walk_unmerged_axis(s, r, c, 0, 1)
                     _walk_unmerged_axis(s, r, c, 1, 0)
                 else:
                     bounds = label_idx.merge_bounds(s, r, c) or (r, c, r, c)
                     r1, c1, r2, c2 = bounds
+                    # A label reaches cells at most SCAN_DISTANCE from its
+                    # anchor, however far its merged block extends.
+                    last_r, last_c = r1 + SCAN_DISTANCE, c1 + SCAN_DISTANCE
                     # Right of label (left_text / merged_heading)
-                    _probe_rect(s, r1, c2 + 1, r2, c1 + SCAN_DISTANCE)
+                    _probe_rect(s, r1, c2 + 1, min(r2, last_r), last_c)
                     # Below label (above_text / merged_heading)
-                    _probe_rect(s, r2 + 1, c1, r1 + SCAN_DISTANCE, c2)
+                    _probe_rect(s, r2 + 1, c1, last_r, min(c2, last_c))
 
-        # Table column headers matching query.
-        t_sql = "SELECT data FROM table_definitions"
-        t_args: tuple[Any, ...] = ()
-        if sheet:
-            t_sql += " WHERE sheet=?"
-            t_args = (sheet,)
-        for (blob,) in store.db.execute(t_sql, t_args):
-            table = json.loads(blob)
-            if table.get("headerRows") != 1:
-                continue
-            tr1, tc1, tr2, _ = table["bounds"]
-            tsheet = table["sheet"]
-            for i, header in enumerate(table.get("headers", [])):
-                if isinstance(header, str) and like(header):
-                    col = tc1 + i
-                    _probe_rect(
-                        tsheet,
-                        tr1 + 1,
-                        col,
-                        tr2,
-                        col,
-                        cell_budget=MAX_TABLE_LABEL_CELLS,
-                    )
-
+        # The caps leave out the least precise matches: a name stands for one
+        # cell, then come the labels that say exactly what was typed.
         # Single-cell defined names matching query.
         for (blob,) in store.db.execute(
             "SELECT data FROM nodes WHERE kind='name' AND id LIKE ? ESCAPE '\\'",
@@ -4509,9 +4537,41 @@ def _search_ranked(
                 continue
             _probe_rect(target_sheet, rect.r1, rect.c1, rect.r1, rect.c1)
 
+        if len(exact_sources) + len(sub_sources) > MAX_LABEL_SOURCES:
+            label_cap_hit = True
+        _expand_labels(exact_sources)
+
+        # Table column headers matching query.
+        t_sql = "SELECT data FROM table_definitions"
+        t_args: tuple[Any, ...] = ()
+        if sheet:
+            t_sql += " WHERE sheet=?"
+            t_args = (sheet,)
+        for (blob,) in store.db.execute(t_sql, t_args):
+            if candidate_cap_hit:
+                break
+            table = json.loads(blob)
+            if table.get("headerRows") != 1:
+                continue
+            tr1, tc1, tr2, _ = table["bounds"]
+            tsheet = table["sheet"]
+            for i, header in enumerate(table.get("headers", [])):
+                if isinstance(header, str) and like(header):
+                    col = tc1 + i
+                    _probe_rect(
+                        tsheet,
+                        tr1 + 1,
+                        col,
+                        tr2,
+                        col,
+                        cell_budget=MAX_TABLE_LABEL_CELLS,
+                    )
+
+        _expand_labels(sub_sources[: MAX_LABEL_SOURCES - len(exact_sources)])
+
     ranked = topk.sorted_entries()
     nodes = [entry.loader() for entry in ranked[offset : offset + limit]]
-    return nodes, total, (label_cap_hit or table_cap_hit)
+    return nodes, total, (label_cap_hit or table_cap_hit or candidate_cap_hit)
 
 
 def graph_page(
@@ -4523,8 +4583,41 @@ def graph_page(
     query=None,
     kind=None,
     cursor=None,
+    stopped: Callable[[], bool] | None = None,
+) -> dict:
+    """One page of nodes, all of them or those a search finds.
+
+    ``stopped`` is asked now and then whether the caller still wants the page;
+    once it says so, ``ReadStoppedError`` is raised and the index is closed.
+    """
+    if stopped is None:
+        return _graph_page(index_path, offset, limit, sheet, query, kind, cursor)
+    try:
+        return _graph_page(
+            index_path, offset, limit, sheet, query, kind, cursor, stopped
+        )
+    except sqlite3.OperationalError as error:
+        if stopped() and "interrupt" in str(error):
+            raise ReadStoppedError from None
+        raise
+
+
+def _checked(rows, check):
+    """``rows``, with ``check`` called every thousand of them."""
+    for number, row in enumerate(rows):
+        if not number & 1023:
+            check()
+        yield row
+
+
+def _graph_page(
+    index_path, offset, limit, sheet, query, kind, cursor, stopped=None
 ) -> dict:
     from itertools import islice
+
+    def check() -> None:
+        if stopped is not None and stopped():
+            raise ReadStoppedError
 
     limit = max(1, min(MAX_PAGE_SIZE, int(limit)))
     stat = index_path.stat()
@@ -4536,6 +4629,9 @@ def graph_page(
     else:
         offset = max(0, int(offset))
     with WorkbookIndex(index_path) as store:
+        if stopped is not None:
+            # A statement that returns no row is stopped by SQLite itself.
+            store.db.set_progress_handler(stopped, 10_000)
         # An exact Excel reference uses the unique id index, or the grid.
         # Substring/label/numeric search remains available when no exact node matches.
         exact = None
@@ -4579,6 +4675,7 @@ def graph_page(
                 kind=kind,
                 offset=offset,
                 limit=limit,
+                check=check,
             )
         else:
             where, args = _filters(sheet, None, kind, None)
@@ -4605,12 +4702,15 @@ def graph_page(
                     )
                 )
                 for source, *item in islice(
-                    store._import_order(
-                        data=True,
-                        sheet=sheet,
-                        where=condition,
-                        args=args,
-                        grid=grid,
+                    _checked(
+                        store._import_order(
+                            data=True,
+                            sheet=sheet,
+                            where=condition,
+                            args=args,
+                            grid=grid,
+                        ),
+                        check,
                     ),
                     offset + limit,
                 )

@@ -120,13 +120,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is omitted on phones and small graphs (< 15 nodes), and breadcrumb separators
   use `--muted` contrast (>= 4.5:1).
 - Workspace search in the Nodes and Graph views now disables stale result rows,
-  guards clicks by request sequence, aborts superseded `/nodes` requests, and
-  flushes the active query on IME-safe Enter so rapid typing followed by Enter
-  or a click never selects an earlier list entry. On a failed `/nodes` request
-  (e.g. HTTP 503), the Nodes view shows the failure message with a Retry action
-  without re-enabling stale rows and clears the error banner once a subsequent
-  load succeeds; on HTTP 409 for a stale pagination cursor, it automatically
+  guards clicks by request sequence, and flushes the active query on IME-safe
+  Enter so rapid typing followed by Enter or a click never selects an earlier
+  list entry. Enter in an empty box opens nothing. Text typed while the first
+  import runs is searched when it ends. On a failed `/nodes` request (e.g. HTTP
+  503), both views show the failure with a Retry action, which gives the focus
+  back to the search box, and nothing of it outlives the next result; on HTTP 409 for a stale pagination cursor, it automatically
   reloads page 1 and reports that results were reloaded from page one.
+- A search or a page of nodes no longer holds up the other requests of
+  `linexcel serve`: it reads the index without the lock of the server. An import
+  or a deletion that needs the index stops the search first, and the search then
+  answers from the new index. The page sends one search at a time, and only the
+  last text typed while one runs.
+- A workspace search checks the labels of at most 10,000 cells, reads each
+  neighbouring cell about once, and skips the blank rows of a table declared
+  down to the last row of its sheet. On a ledger of 20,000 rows, a page at offset
+  40,000 takes about a second.
+- A number typed the French way in the Nodes and Graph search (`23 053 536,99`,
+  `23.053.536,99`, `57,6 %`) shows the saved value it found, as its English
+  spelling does.
 - Removed a duplicate `refreshStatus` race during scoped Library Search file
   attachment and replaced fixed wall-clock waits in the Library Search browser
   tests with state-based checks, fixing the throttled-CPU flake in
