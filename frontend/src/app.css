@@ -360,7 +360,9 @@ header.top {
 .rail-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 6px; min-height: 32px; padding: 3px 6px 3px 12px; }
 .rail-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-cell { font-family: var(--font-mono); }
-.rail-row > small { grid-column: 1 / -1; font-weight: 400; }
+.rail-row > small { grid-column: 1 / -1; display: flex; gap: 4px; min-width: 0; font-weight: 400; white-space: nowrap; }
+.rail-row > small > span:not(.rail-sheet) { flex: none; }
+.rail-sheet { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rail-cell[data-reason="mismatch"] { background: var(--warn-tint); color: var(--warn); }
 .rail-cell:is([data-reason="error"], [data-reason="unresolved"]) { background: var(--danger-tint); color: var(--danger); }
 
@@ -401,7 +403,10 @@ header.top {
 
 /* ---------------------------------------------------------------- lineage: toolbar */
 #workspace-content > #view-graph { display: flex; flex-direction: column; overflow: hidden; padding: 0; position: relative; }
-#view-graph > .cell-actions, #view-graph > .notice { flex: none; margin: 8px; }
+#view-graph > .cell-actions, #view-graph > .notice, #view-graph > #pattern-refresh { flex: none; margin: 8px; }
+/* The notice of an index to rebuild says it, with its button: once is enough. */
+#view-graph:has(> #pattern-refresh > *) > #graph-notice { display: none; }
+#pattern-refresh > .notice { margin: 0; }
 .cell-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .graph-hud { position: relative; z-index: 10; flex: none; container-type: inline-size; }
 .graph-hud > .graph-docked-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
@@ -847,6 +852,7 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   #graph-breadcrumbs button,
   #graph-ancestors,
   .formula-chip,
+  .step-card > summary,
   .rail-row,
   .project,
   #workbook-switch,
@@ -867,6 +873,8 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   .workspace-active #workbook-switch { width: 100%; justify-content: space-between; }
   .brand h1 { font-size: var(--fs-body); }
   .header-actions { gap: 4px; }
+  .brand { gap: 6px; }
+  #workbook-switch { gap: 4px; padding-inline: 10px 8px; }
   #settings-open, .workspace-active .project-utilities > summary { width: var(--tap); padding: 0; font-size: 0; gap: 0; }
   #settings-open::before, .project-utilities > summary::after { content: ""; width: 16px; height: 16px; background: currentColor; mask: var(--m-sliders) center / contain no-repeat; }
   .project-utilities > summary::after { mask: radial-gradient(circle 1.6px, #000 98%, transparent) 0 0 / 33.3% 100%; }

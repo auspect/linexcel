@@ -138,6 +138,66 @@ def test_a_partial_import_never_passes_for_a_full_count(tmp_path):
     assert cut["problems"]["partial"] and cut["figures"]["partial"]
 
 
+def test_a_total_is_never_below_the_problems_already_known(index, monkeypatch):
+    path = index(model_bytes())
+    monkeypatch.setattr(module, "MAX_SCANNED", 1)
+    module._surveys.clear()
+    try:
+        # The scan stops before Model!B4, whose saved value is an error.
+        assert workbook_highlights(path)["problems"] == {
+            "items": [],
+            "total": 0,
+            "partial": True,
+        }
+        found = workbook_highlights(path, mismatches=["Model!B4"])["problems"]
+        assert ids(found) == ["Model!B4"]
+        assert (found["total"], found["partial"]) == (1, True)
+    finally:
+        module._surveys.clear()
+
+
+def test_the_figures_of_all_sheets_share_one_budget(index, monkeypatch):
+    """Ledgers come last: the short summary is read whatever their size."""
+    book = Workbook()
+    for number in range(5):
+        ledger = book.create_sheet(f"Ledger {number}")
+        for row in range(1, 41):
+            ledger.cell(row, 1, f"Line {row}")
+            ledger.cell(row, 2, f"={row}+1")
+    summary = book.create_sheet("Summary")
+    summary["A1"], summary["B1"] = "Total", "='Ledger 0'!B1"
+    path = index(book)
+    read = []
+    real = module.WorkbookIndex.formula_cells
+
+    class Counted:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def __iter__(self):
+            return iter(self.rows)
+
+        def fetchall(self):
+            return self.rows
+
+    def formula_cells(self, *, sheet=None, limit):
+        rows = real(self, sheet=sheet, limit=limit).fetchall()
+        if sheet is not None:
+            read.append(len(rows))
+        return Counted(rows)
+
+    monkeypatch.setattr(module.WorkbookIndex, "formula_cells", formula_cells)
+    monkeypatch.setattr(module, "MAX_SCANNED", 60)
+    module._surveys.clear()
+    try:
+        figures = workbook_highlights(path, limit=200)["figures"]
+        assert sum(read) <= 61
+        assert figures["partial"]
+        assert "Summary!B1" in ids(figures)
+    finally:
+        module._surveys.clear()
+
+
 def test_the_route_serves_one_owner_and_learns_from_a_recalculation(tmp_path):
     app = create_app(tmp_path / "data", resolve_user=lambda env: env["user"])
     try:

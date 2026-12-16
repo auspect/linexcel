@@ -225,6 +225,16 @@ def test_every_view_of_a_workbook_keeps_its_controls_reachable(
                     page.locator("#graph-canvas .react-flow__node").first.wait_for()
                 state = f"{view} {opener}" if opener else view
                 problems |= _problems(page, viewport, state, "body")
+        # A calculated cell, with a step and the evidence open.
+        page.locator("#tab-graph").click()
+        page.locator("#graph-neighborhood").click()
+        page.locator("#graph-search").fill("Summary!B2")
+        page.locator("#graph-results [data-related='Summary!B2']").click()
+        step = page.locator("#graph-calculation-steps .step-card")
+        step.first.wait_for()
+        step.first.locator("summary").click()
+        page.locator(".inspector-evidence > summary").click()
+        problems |= _problems(page, viewport, "calculated cell", "#graph-preview")
         assert problems == {}
         assert errors == []
     finally:

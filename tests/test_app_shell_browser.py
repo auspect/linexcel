@@ -14,6 +14,9 @@ from graph_test_helpers import french_words
 from openpyxl import Workbook
 from test_web import request, wait
 
+from linexcel import highlights
+from linexcel._files import once_released
+from linexcel.lazy_store import INDEX_FILENAME, LEGACY_INDEX_FILENAMES
 from linexcel.web import create_app
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -184,6 +187,40 @@ def test_an_interrupted_upload_can_still_be_resumed(browser, live):
         page.close()
 
 
+@pytest.mark.parametrize(
+    ("answer", "text"),
+    [
+        ("Connexion interrompue ; reprenez le transfert", "Connection interrupted"),
+        ("Transfert interrompu ; fragment incomplet", "Upload interrupted"),
+    ],
+)
+def test_an_upload_the_server_timed_out_is_kept_and_said_in_english(
+    browser, live, answer, text
+):
+    app, url, _ = live
+    page = open_page(browser, url)
+    try:
+        page.route(
+            "**/api/uploads/*/files/0",
+            lambda route: route.fulfill(
+                status=408, json={"error": {"message": answer}}
+            ),
+        )
+        choose_workbook(page, "model.xlsx", model_bytes())
+        page.locator("#import-button").click()
+        reads(shown_alert(page), text)
+        assert not french_words(shown_alert(page).inner_text())
+        playwright.expect(page.locator("#upload-resume")).to_be_visible()
+        assert len(app.store.uploads.sessions) == 1
+        page.unroute("**/api/uploads/*/files/0")
+        page.locator("#import-button").click()
+        playwright.expect(page.locator("#project-title")).to_have_text(
+            "model.xlsx", timeout=20000
+        )
+    finally:
+        page.close()
+
+
 # ---------------------------------------------------------------- Welcome
 
 # Visible buttons filled with the accent colour, whatever their class names.
@@ -221,6 +258,8 @@ def test_welcome_shows_one_primary_button_above_the_fold(
         assert primary["top"] >= 0 and primary["bottom"] <= size[1], primary
         assert primary["left"] >= 0 and primary["right"] <= size[0], primary
         assert primary["hit"], "something covers the primary button"
+        cut = page.locator("#project-title").evaluate("e=>e.scrollWidth-e.clientWidth")
+        assert cut <= 0, "the header cuts the name of the workbook dialog"
         assert not page.failures
     finally:
         page.close()
@@ -289,6 +328,11 @@ def test_the_rail_lists_problems_and_key_figures_and_opens_each(browser, live, s
         figures = page.locator("#rail-figures")
         reads(figures, "Net revenue")
         reads(figures, "EBITDA")
+        reads(figures, "at least as often as they are read")
+        # The same cell exists on every sheet: a line names its sheet, on screen.
+        growth = problems.locator("[data-rail-node='Model!B4']")
+        reads(growth, "Model")
+        reads(figures.locator("[data-rail-node='Summary!B3']"), "Summary")
         # Summary reads Model: its totals are steps, not key figures.
         assert "Total revenue" not in figures.inner_text()
 
@@ -330,6 +374,32 @@ def test_the_rail_says_how_many_problems_it_leaves_out(browser, live, size):
         playwright.expect(rows).to_have_count(30)
         assert not page.failures
     finally:
+        page.close()
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_a_scan_that_was_cut_is_never_an_all_clear(
+    browser, live, monkeypatch, language
+):
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    monkeypatch.setattr(highlights, "MAX_SCANNED", 1)
+    highlights._surveys.clear()
+    page = open_page(browser, url, query=f"lang={language}&project={project['id']}")
+    read = (
+        "None found in the part of the workbook that was read"
+        if language == "en"
+        else "Rien trouvé dans la partie lue du classeur"
+    )
+    try:
+        for part in ("#rail-discrepancies", "#rail-figures"):
+            reads(page.locator(part), read)
+            text = page.locator(part).inner_text()
+            for wrong in ("No saved error", "Aucune erreur", "No labelled", "Aucune f"):
+                assert wrong not in text
+            assert not re.search(r"\b0 (of|sur)\b", text), text
+    finally:
+        highlights._surveys.clear()
         page.close()
 
 
@@ -392,6 +462,35 @@ def test_the_workbook_dialog_switches_and_imports(browser, live, size):
         playwright.expect(alert).to_be_visible()
         playwright.expect(alert).to_be_in_viewport(ratio=1)
         playwright.expect(title).to_have_text("second.xlsx")
+        assert not page.failures
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_an_index_to_rebuild_says_so_once_with_its_button(browser, live, size):
+    app, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    owner = next(iter(app.store.tasks.values()))["owner"]
+    folder = app.store.project_path(owner, project["id"])
+    old = folder / LEGACY_INDEX_FILENAMES[0]
+    # The library catalog may still be reading the index that was published.
+    once_released(lambda: (folder / INDEX_FILENAME).rename(old), seconds=20)
+    page = open_page(browser, url, size, f"lang=en&project={project['id']}")
+    try:
+        said = page.get_by_text("Index created by an earlier version").filter(
+            visible=True
+        )
+        playwright.expect(said).to_have_count(1)
+        box = page.locator("#pattern-refresh .notice").bounding_box()
+        view = page.locator("#view-graph").bounding_box()
+        assert box and view
+        assert view["x"] + 8 <= box["x"]
+        assert box["x"] + box["width"] <= view["x"] + view["width"] - 8
+        page.locator("#refresh-structure").click()
+        open_rail(page)
+        reads(page.locator("#rail-figures"), "Net revenue", timeout=20000)
+        playwright.expect(said).to_have_count(0)
         assert not page.failures
     finally:
         page.close()

@@ -25,7 +25,7 @@ from linexcel.refs import quote_sheet
 
 #: Items of each list the index is read for; a request shows a part of them.
 MAX_ITEMS = 200
-#: Rows of the index one scan reads at most, for each list.
+#: Rows of the index read at most for each list, all sheets together.
 MAX_SCANNED = 100_000
 #: A formula stretched further than this is a column of detail, listed last.
 DETAIL_MEMBERS = 12
@@ -100,28 +100,30 @@ def _problems(
     return found[:MAX_ITEMS], len(found), partial
 
 
-def _is_output(store: WorkbookIndex, sheet: str) -> bool | None:
+def _is_output(store: WorkbookIndex, sheet: str, left: int) -> tuple[bool | None, int]:
     """Whether a sheet reads the others at least as often as they read it.
 
     A strict rule, a sheet that no other reads, loses the summary of every
     workbook with a sheet of checks on it. The ids of a sheet's cells and
     ranges start with its name, so both ends of an edge are found from the
-    indexes of ``edges``, and no other sheet is scanned. None past the bound.
+    indexes of ``edges``, and no other sheet is scanned. None past ``left``
+    rows; with the rows read.
     """
     prefix = quote_sheet(sheet) + "!"
     bounds = (prefix, prefix[:-1] + chr(ord("!") + 1))
-    crossing = []
+    crossing, read = [], 0
     for near, far in (("target", "source"), ("source", "target")):
         scanned, crosses = store.db.execute(
             f"SELECT count(*),coalesce(sum(NOT ({far}>=? AND {far}<?)),0) FROM "
             f"(SELECT {far} FROM edges WHERE {near}>=? AND {near}<? LIMIT ?)",
-            (*bounds, *bounds, MAX_SCANNED + 1),
+            (*bounds, *bounds, left - read + 1),
         ).fetchone()
-        if scanned > MAX_SCANNED:
-            return None
+        read += scanned
+        if read > left:
+            return None, read
         crossing.append(crosses)
-    reads, read = crossing
-    return reads >= read
+    reads, is_read = crossing
+    return reads >= is_read, read
 
 
 def _figures(
@@ -129,18 +131,31 @@ def _figures(
 ) -> tuple[list[dict], int, bool]:
     partial = False
     candidates = []
-    for rank, sheet in enumerate(sheets):
-        rows = store.formula_cells(sheet=sheet, limit=MAX_SCANNED + 1).fetchall()
-        if not rows:
-            continue
-        output = _is_output(store, sheet)
-        partial = partial or output is None or len(rows) > MAX_SCANNED
+    formulas = {
+        detail.get("name"): detail.get("formulas") or 0
+        for detail in store.meta.get("sheetDetails") or []
+    }
+    # The short sheets first: a ledger must not use up what a summary needs.
+    left = MAX_SCANNED
+    for rank, sheet in sorted(
+        enumerate(sheets), key=lambda item: (formulas.get(item[1], 0), item[0])
+    ):
+        check()
+        output, read = _is_output(store, sheet, left)
+        left -= read
         if output:
+            rows = store.formula_cells(sheet=sheet, limit=left + 1).fetchall()
+            partial = partial or len(rows) > left
+            rows = rows[:left]
+            left -= len(rows)
             candidates += [
                 (members > DETAIL_MEMBERS, rank, row, column, node_id, sheet, value)
                 for node_id, _, row, column, value, members in rows
                 if row is not None and (value is None or _is_number(value))
             ]
+        if output is None:
+            partial = True
+            break
     candidates.sort(key=lambda item: item[:4])
     found: list[dict] = []
     named = set()
@@ -262,10 +277,12 @@ def workbook_highlights(
     known = {item["id"] for item in differing}
     rest = [item for item in survey["problems"] if item["id"] not in known]
     listed = len(survey["problems"]) - len(rest)
+    # A cut scan may have missed the cells that differ: they count all the same.
+    counted = survey["total"] + len(differing) - max(listed, already)
     return {
         "problems": {
             "items": (differing + rest)[:limit],
-            "total": survey["total"] + len(differing) - max(listed, already),
+            "total": max(counted, len(differing) + len(rest)),
             "partial": survey["partial"] or len(ids) > MAX_ITEMS,
         },
         "figures": {

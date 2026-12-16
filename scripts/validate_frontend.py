@@ -305,6 +305,8 @@ def main():
                 capture("neighborhood-group-cells", width, height)
                 page.locator("#graph-neighborhood").click()
                 page.wait_for_timeout(350)
+            if page.locator("#graph-fullscreen").is_hidden():
+                page.locator("#graph-options>summary").click()
             page.locator("#graph-fullscreen").click()
             capture("focus", width, height)
             page.keyboard.press("Escape")
