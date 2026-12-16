@@ -142,7 +142,9 @@ up to 20,000 rows away: the fewer values a sheet has, the more rows have to
 match before they are said to have moved. Where they say too little, as rows
 that are alike or that hold nothing but formulas whose references all moved,
 inserted rows are not recognized and the cells are compared at their address.
-So are the cells of a sheet where columns were inserted or deleted: a warning
+Where neighbouring rows read alike, a block can be placed a row or two beside
+the real one, and a range that ends there is then listed as changed. Compared at
+their address too are the cells of a sheet where columns were inserted or deleted: a warning
 says when the changed cells hold what another cell of their row held.
 
 Sheets are matched by name. One found in a single version is one change,
