@@ -57,7 +57,8 @@ cancellation exits 130 without starting optional stages.
 Nine commands answer one question about a workbook with one bounded line of
 JSON. They are made for a script or a coding agent: no reply exceeds 16 KiB
 unless you ask for more, and a longer answer comes in pages.
-Coding agents can also call these operations through the [MCP server](mcp.md).
+A coding agent can learn them from the [linexcel skill](agent-skill.md), or
+call them through the [MCP server](mcp.md).
 
 | Command | Answers |
 |---|---|

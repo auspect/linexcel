@@ -58,11 +58,25 @@ plugins:
         documentation is strictly opt-in.
 
 
-        Key entry points: `linexcel analyze <file>` (static report / `--json` /
-        `--no-html` / `--dry-run` / `--target` / `--refs-dir`), `linexcel macros
-        <file>` (static VBA without execution), `linexcel serve` (lazy
-        disk-indexed web application), `linexcel library` (multi-workbook
-        search), and `from linexcel import analyze, read_macros`.
+        To answer a question about a workbook, run one command: each prints
+        one JSON line of at most 25 items and 16 KiB, with a cursor for the rest
+        and a command to retry after an error. `linexcel inspect <file>` (sheets,
+        hidden ones, linked files), `linexcel sheets <file>`, `linexcel cell
+        <file> 'Sheet1!B2'` (formulas and saved values), `linexcel calc <file>
+        'Sheet1!B2'` (recalculated beside saved), `linexcel trace <file>
+        'Sheet1!B2'` (what it reads, or what reads it with `--direction
+        dependents`), `linexcel links <file>`, `linexcel risks <file>` (breaks,
+        errors, unread inputs, stale results), `linexcel diff <old> <new>`, and
+        `linexcel index <file>` to build the index first. `linexcel mcp` serves
+        the same operations as MCP tools, and an installable agent skill says
+        when to use which.
+
+
+        Other entry points: `linexcel macros <file>` (static VBA without
+        execution), `linexcel analyze <file>` (standalone HTML report, or the
+        whole graph with `--json`), `linexcel serve` (lazy disk-indexed web
+        application), `linexcel library` (multi-workbook search), and `from
+        linexcel import analyze, read_macros`.
 
 
         Each link below points to a clean Markdown version (`.../index.md`)
@@ -71,8 +85,9 @@ plugins:
         Core Guides:
           - index.md: Project overview, install, and entry points for CLI, Python, and web app.
           - guide/quickstart.md: Python API quick start, targeted tracing, downstream impact, and limits.
-          - guide/cli.md: Complete CLI reference (analyze, serve, macros, doctor, session-link, disk index, AI flags).
-          - guide/mcp.md: Local MCP workbook tools, pagination, retries, and setup for Copilot, Claude Code and Codex.
+          - guide/cli.md: Complete CLI reference. Bounded questions (inspect, sheets, cell, trace, links, calc, risks, diff, index) with replies, cursors, limits and errors, then analyze, serve, macros, doctor and AI flags.
+          - guide/agent-skill.md: Install the linexcel skill in any coding agent that reads the Agent Skills format.
+          - guide/mcp.md: Local MCP server with nine workbook tools, from inspect to risks and diff, pagination, retries, and client setup.
           - guide/execution.md: Isolated execution budgets, memory/time limits, exit codes, and platform semantics.
           - guide/coverage.md: What goes into the lineage graph (formulas, ranges, names, VBA, Power Query, external links) and known limits.
           - guide/macros.md: Static VBA extraction for .xlsm, .xlam, and .xla files without executing macros.
@@ -130,6 +145,7 @@ nav:
       - Agent workflow proposals: guide/agent-workflows.md
       - Acceptance evidence: guide/acceptance.md
       - Command line: guide/cli.md
+      - Skill for coding agents: guide/agent-skill.md
       - MCP server: guide/mcp.md
       - Lineage coverage: guide/coverage.md
       - HTML export: guide/html.md

@@ -94,7 +94,7 @@ packages = ["src/linexcel"]
 
 [tool.hatch.build.targets.sdist]
 artifacts = ["src/linexcel/assets/*.js", "src/linexcel/assets/*.html", "src/linexcel/assets/*.css"]
-exclude = [".claude/", ".agents/", ".codex/", ".gnhf/", "validation_screenshots/", "prototypes/"]
+exclude = [".claude/", ".agents/", "skills/", "evals/", ".codex/", ".gnhf/", "validation_screenshots/", "prototypes/"]
 
 [tool.ruff]
 target-version = "py311"
@@ -108,6 +108,7 @@ select = ["E", "F", "I", "N", "W", "UP"]
 # spreadsheet; wrapping them would make that comparison harder, not easier.
 "validation_workbooks.py" = ["E501"]
 "scripts/*" = ["E501"]
+"evals/**" = ["E501"]
 
 [tool.ty]
 # Match the production-package scope used by CI. Optional extras (AI,

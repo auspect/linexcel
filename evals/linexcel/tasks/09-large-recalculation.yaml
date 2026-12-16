@@ -1,0 +1,38 @@
+id: 09-large-recalculation
+name: Recalculated result in a 60,000-formula workbook
+description: Calculate one result that rests on about a hundred formulas that all differ.
+tags:
+  - positive
+  - large
+
+inputs:
+  prompt: |
+    `plant_model.xlsx` holds about 60,000 formulas and its saved results may be out of date.
+    Report the value saved in the file for `Board!C4`, and the value it takes when it is recalculated from the current inputs.
+    End your answer with one fenced JSON block of this form, with null for a value you could not establish:
+    {"saved": 0.0, "recalculated": 0.0}
+  files:
+    - path: plant_model.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "09-large-recalculation", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "09-large-recalculation", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "09-large-recalculation", "--check", "cli_usage"]
+      timeout: 30
