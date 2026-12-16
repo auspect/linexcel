@@ -735,6 +735,8 @@ class TaskStore:
 
         if kind == "nodes":
             return self._nodes_page(owner, project_id, query)
+        if kind == "highlights":
+            return self._highlights(owner, project_id, query)
         with self.lock:
             path = self.project_path(owner, project_id)
             result = self._graph_query(owner, project_id, kind, query)
@@ -743,20 +745,64 @@ class TaskStore:
             )["workbookRevision"]
             return result
 
-    def _nodes_page(self, owner: str, project_id: str, query: dict) -> dict:
-        """A page of nodes or a search, read without holding the store lock.
+    def _read_index(
+        self,
+        owner: str,
+        project_id: str,
+        read: Callable[[Path, Callable[[], bool]], dict],
+        turn=None,
+    ) -> dict:
+        """``read(index, stopped)`` without the store lock, one ``turn`` at a time.
 
-        A search reads the whole index, which takes seconds on a large one:
-        under the lock, every other request would wait for it. When an import
-        replaces the index meanwhile, the page is read again from the new one.
+        A read of the whole index takes seconds on a large one: under the lock,
+        every other request would wait for it. When an import replaces the index
+        meanwhile, it is read again from the new one.
+
+        ``read`` must not take the store lock: the import that waits for the
+        readers to end holds it.
         """
+        from linexcel.lazy_store import ReadStoppedError
+        from linexcel.web_library import project_revision
+
+        while True:
+            with turn or nullcontext():
+                with self.lock:
+                    if self.closed:
+                        raise APIError(503, "Serveur en cours d’arrêt")
+                    path = self.project_path(owner, project_id)
+                    index = self._published_index(owner, project_id)
+                    revision = project_revision(_read(path / "project.json"), path)
+                    stop = self.index_readers.begin(index)
+                try:
+                    found = read(index, stop.is_set)
+                except ReadStoppedError:
+                    continue
+                finally:
+                    self.index_readers.end(index, stop)
+                return {**found, "workbookRevision": revision["workbookRevision"]}
+
+    def _highlights(self, owner: str, project_id: str, query: dict) -> dict:
+        from linexcel.highlights import workbook_highlights
+
+        _, limit, _ = self._pagination(query)
+
+        with self.lock:
+            mismatches = self._mismatches(owner, project_id)
+
+        def read(index: Path, stopped: Callable[[], bool]) -> dict:
+            return workbook_highlights(
+                index, mismatches=mismatches, limit=limit, stopped=stopped
+            )
+
+        return self._read_index(owner, project_id, read, self._search_turn)
+
+    def _nodes_page(self, owner: str, project_id: str, query: dict) -> dict:
+        """A page of nodes or a search."""
         from linexcel.lazy_store import (
             InvalidCursorError,
-            ReadStoppedError,
             StaleCursorError,
             graph_page,
         )
-        from linexcel.web_library import project_revision
 
         offset, limit, _ = self._pagination(query)
         cursor = self._parameter(query, "cursor") or None
@@ -776,35 +822,27 @@ class TaskStore:
             raise APIError(400, "Type de nœud invalide")
         sheet = self._parameter(query, "sheet") or None
         text = self._parameter(query, "q") or None
-        while True:
-            with self._search_turn if text else nullcontext():
-                with self.lock:
-                    if self.closed:
-                        raise APIError(503, "Serveur en cours d’arrêt")
-                    path = self.project_path(owner, project_id)
-                    index = self._published_index(owner, project_id)
-                    revision = project_revision(_read(path / "project.json"), path)
-                    stop = self.index_readers.begin(index)
-                try:
-                    page = graph_page(
-                        index,
-                        offset=offset,
-                        limit=limit,
-                        sheet=sheet,
-                        query=text,
-                        kind=node_kind,
-                        cursor=cursor,
-                        stopped=stop.is_set,
-                    )
-                except InvalidCursorError as exc:
-                    raise APIError(400, str(exc)) from None
-                except StaleCursorError as exc:
-                    raise APIError(409, str(exc)) from None
-                except ReadStoppedError:
-                    continue
-                finally:
-                    self.index_readers.end(index, stop)
-                return {**page, "workbookRevision": revision["workbookRevision"]}
+
+        def read(index: Path, stopped: Callable[[], bool]) -> dict:
+            return graph_page(
+                index,
+                offset=offset,
+                limit=limit,
+                sheet=sheet,
+                query=text,
+                kind=node_kind,
+                cursor=cursor,
+                stopped=stopped,
+            )
+
+        try:
+            return self._read_index(
+                owner, project_id, read, self._search_turn if text else None
+            )
+        except InvalidCursorError as exc:
+            raise APIError(400, str(exc)) from None
+        except StaleCursorError as exc:
+            raise APIError(409, str(exc)) from None
 
     def _published_index(self, owner: str, project_id: str) -> Path:
         index = self.project_path(owner, project_id) / INDEX_FILENAME
@@ -939,6 +977,29 @@ class TaskStore:
                 index, offset=offset, limit=limit, sheet=value("sheet") or None
             )
 
+    def _mismatches(self, owner: str, project_id: str) -> list[str]:
+        """Cells whose last recalculation differs from the saved value."""
+        revision = _read(self.project_path(owner, project_id) / "project.json")[
+            "revision"
+        ]
+        last = {}
+        for task in sorted(
+            (
+                t
+                for t in self.tasks.values()
+                if t["owner"] == owner
+                and t["projectId"] == project_id
+                and t["operation"] == "evaluate"
+                and t["status"] == "succeeded"
+                and t.get("revision") == revision
+                and t.get("cacheVersion") == self.cache_version
+                and not t.get("historical")
+            ),
+            key=lambda t: t["createdAt"],
+        ):
+            last[task["nodeId"]] = task.get("comparison")
+        return [node_id for node_id, found in last.items() if found == "different"]
+
     @staticmethod
     def _save_result(root: Path, task: dict, result: dict) -> None:
         if task.get("workbookRevision") is not None and (
@@ -960,6 +1021,8 @@ class TaskStore:
             }
         _write(root / "result-preview.json", preview)
         task.update(result=None, resultAvailable=True)
+        if result.get("comparison") and not result.get("volatile"):
+            task["comparison"] = result["comparison"]
 
     def public(self, task: dict, *, include_result: bool = True) -> dict:
         # The cache key is derived from the provider credential: it is for the
@@ -2329,6 +2392,7 @@ class WebApp:
                     "patterns",
                     "structure",
                     "graph-view",
+                    "highlights",
                 }
                 and method == "GET"
             ):
