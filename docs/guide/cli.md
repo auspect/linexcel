@@ -57,6 +57,7 @@ cancellation exits 130 without starting optional stages.
 Seven commands answer one question about a workbook with one bounded line of
 JSON. They are made for a script or a coding agent: no reply exceeds 16 KiB
 unless you ask for more, and a longer answer comes in pages.
+Coding agents can also call these operations through the [MCP server](mcp.md).
 
 | Command | Answers |
 |---|---|
@@ -195,7 +196,7 @@ refuses it with the code `stale_cursor`.
 An error is a JSON line too, on stdout:
 
 ```json
-{"v":1,"ok":false,"op":"cell","snapshot":"sha256:…","error":{"code":"limit","phase":"reply","message":"The next item needs a reply of 2391 bytes, over the limit of 2000.","limit":"--bytes","value":2000,"unit":"bytes","required":2391,"retry":["linexcel","cell","book.xlsx","Data!C1","--bytes","2391"]}}
+{"v":1,"ok":false,"op":"cell","snapshot":"sha256:…","error":{"code":"limit","phase":"reply","message":"The next item needs a reply of 2391 bytes, over the --bytes limit of 2000.","limit":"--bytes","value":2000,"unit":"bytes","required":2391,"retry":["linexcel","cell","book.xlsx","Data!C1","--bytes","2391"]}}
 ```
 
 `retry` is a command to run next. It is never the one that just failed: when no
@@ -229,6 +230,12 @@ a failed build, the error gives the previous `snapshot`, which
 
 An index is deleted when its workbook changes or is deleted, at the next build.
 `linexcel index book.xlsx --rebuild` builds it again.
+
+Builds and calculations that share a data directory take turns, across
+workbooks and processes, from the CLI and from the MCP server. Each command can
+wait up to `--seconds` for its turn, which takes nothing from the time of its
+own work. A wait that times out returns a limit error with a longer retry when
+possible. Reads of existing indexes can continue.
 
 The default time is short because the shell of a coding agent often kills a
 command after one or two minutes, and a build that is killed leaves nothing.

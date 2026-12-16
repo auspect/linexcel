@@ -17,10 +17,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from collections.abc import Iterator
-from dataclasses import dataclass, replace
+import re
+import shlex
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from enum import IntEnum, StrEnum
-from typing import Any
+from typing import Any, Literal, get_args
 
 VERSION = 1
 
@@ -34,7 +37,60 @@ DEFAULT_SECONDS = 50
 #: bounds its memory and its time; nothing more is gained by bounding the first
 #: apart from it.
 DEFAULT_DEPTH, DEFAULT_NODES, MAX_NODES = 2, 200, 5_000
-DIRECTIONS = ("precedents", "dependents")
+Direction = Literal["precedents", "dependents"]
+DIRECTIONS: tuple[Direction, ...] = get_args(Direction)
+#: What the inputs that only some questions have mean, for a person and a tool.
+MEANINGS = {
+    "direction": "What the cell reads, or what reads it",
+    "depth": "How many cells away to go; ranges and names do not count",
+    "nodes": "Most cells, ranges and names to visit, over all pages",
+    "source": "List the formulas that read this workbook or this sheet, instead of "
+    "a summary.",
+}
+
+#: How the command line spells the fields of a ``Request`` that have an option,
+#: in the order it writes them. A transport that takes the fields themselves
+#: spells them with ``ARGUMENTS``.
+OPTIONS = {
+    "direction": "--direction",
+    "depth": "--depth",
+    "nodes": "--nodes",
+    "source": "--from",
+    "refs_dir": "--refs-dir",
+    "data_dir": "--data-dir",
+    "fields": "--fields",
+    "limit": "--limit",
+    "max_bytes": "--bytes",
+    "seconds": "--seconds",
+    "memory_mb": "--memory-mb",
+    "storage_mb": "--storage-mb",
+    "cursor": "--cursor",
+}
+ARGUMENTS = {option: name for name, option in OPTIONS.items()}
+
+
+class Advice(str):
+    """A sentence that names options, spelled as the command line does.
+
+    ``values`` fill the ``{}`` of ``text``. They quote the workbook or the
+    request: a transport with another spelling rewrites the options of ``text``
+    alone, never a path or a sheet whose name looks like one.
+    """
+
+    text: str
+    values: tuple[object, ...]
+
+    def __new__(cls, text: str, *values: object) -> Advice:
+        advice = super().__new__(cls, text.format(*values))
+        advice.text, advice.values = text, values
+        return advice
+
+
+def _spelled(sentence: str, option: Callable[[str], str]) -> str:
+    if not isinstance(sentence, Advice):
+        return sentence
+    text = re.sub("--[a-z-]+", lambda found: option(found[0]), sentence.text)
+    return text.format(*sentence.values)
 
 
 class Exit(IntEnum):
@@ -85,7 +141,7 @@ class Request:
     #: A path, or ``@sha256:…`` for a snapshot already indexed.
     workbook: str
     refs: tuple[str, ...] = ()
-    direction: str = DIRECTIONS[0]
+    direction: Direction = DIRECTIONS[0]
     depth: int = DEFAULT_DEPTH
     nodes: int = DEFAULT_NODES
     #: The workbook or the sheet whose readers ``links`` lists.
@@ -100,26 +156,23 @@ class Request:
     seconds: float | None = None
     memory_mb: int | None = None
     storage_mb: int | None = None
+    #: A caller can stop its own work, including the isolated import.
+    cancelled: threading.Event = field(
+        default_factory=threading.Event, compare=False, repr=False, kw_only=True
+    )
+
+    def check_cancelled(self) -> None:
+        if self.cancelled.is_set():
+            raise QueryError(self.op, Code.CANCELLED, "Request cancelled.", "command")
 
     def argv(self) -> tuple[str, ...]:
         """The command line that asks this, leaving defaults out."""
         words = ["linexcel", self.op, self.workbook, *self.refs]
-        for option, value, default in (
-            ("--direction", self.direction, DIRECTIONS[0]),
-            ("--depth", self.depth, DEFAULT_DEPTH),
-            ("--nodes", self.nodes, DEFAULT_NODES),
-            ("--from", self.source, None),
-            ("--refs-dir", self.refs_dir, None),
-            ("--data-dir", self.data_dir, None),
-            ("--fields", ",".join(self.fields or ()) or None, None),
-            ("--limit", self.limit, DEFAULT_ITEMS),
-            ("--bytes", self.max_bytes, DEFAULT_BYTES),
-            ("--seconds", self.seconds, None),
-            ("--memory-mb", self.memory_mb, None),
-            ("--storage-mb", self.storage_mb, None),
-            ("--cursor", self.cursor, None),
-        ):
-            if value != default:
+        for name, option in OPTIONS.items():
+            value = getattr(self, name)
+            if value != self.__dataclass_fields__[name].default:
+                if name == "fields":
+                    value = ",".join(value)
                 text = f"{value:g}" if isinstance(value, float) else str(value)
                 words += [option, text]
         if self.rebuild:
@@ -177,7 +230,7 @@ class Reply:
     def exit(self) -> Exit:
         return Exit.OK
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, render_option: Callable[[str], str] = str) -> dict[str, Any]:
         return {
             "v": VERSION,
             "ok": True,
@@ -187,10 +240,10 @@ class Reply:
             "coverage": {
                 "complete": self.coverage.complete,
                 "scope": self.coverage.scope,
-                "reasons": list(self.coverage.reasons),
+                "reasons": [_spelled(r, render_option) for r in self.coverage.reasons],
             },
             "page": {"more": self.page.more, "cursor": self.page.cursor},
-            "warnings": list(self.warnings),
+            "warnings": [_spelled(w, render_option) for w in self.warnings],
             "untrusted": self.untrusted,
         }
 
@@ -213,11 +266,17 @@ class QueryError(Exception):
     value: float | None = None
     unit: str | None = None
     required: float | None = None
-    retry: tuple[str, ...] | None = None
+    retry: Request | None = None
     #: An index that can still be read, as ``@<snapshot>``.
     snapshot: str | None = None
     #: What the workbook says of the item that has no answer.
     known: dict[str, Any] | None = None
+    #: A build that can only work after the user has freed disk space.
+    after_cleanup: Request | None = None
+
+    @classmethod
+    def internal(cls, op: str, exc: Exception) -> QueryError:
+        return cls(op, Code.INTERNAL, f"{type(exc).__name__}: {exc}", "command")
 
     def __str__(self) -> str:
         return self.message
@@ -226,16 +285,28 @@ class QueryError(Exception):
     def exit(self) -> Exit:
         return self.code.exit
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(
+        self,
+        render_retry: Callable[[Request], object] = lambda r: list(r.argv()),
+        render_option: Callable[[str], str] = str,
+    ) -> dict[str, Any]:
         error: dict[str, Any] = {
             "code": self.code.value,
             "phase": self.phase,
-            "message": self.message,
+            "message": _spelled(self.message, render_option),
         }
-        for name in ("limit", "value", "unit", "required"):
+        if self.limit:
+            error["limit"] = render_option(self.limit)
+        if self.after_cleanup:
+            action = render_retry(self.after_cleanup)
+            text = (
+                shlex.join(action) if isinstance(action, list) else json.dumps(action)
+            )
+            error["message"] += f" Then run {text}"
+        for name in ("value", "unit", "required"):
             if (value := getattr(self, name)) is not None:
                 error[name] = value
-        error["retry"] = list(self.retry) if self.retry else None
+        error["retry"] = render_retry(self.retry) if self.retry else None
         if self.known is not None:
             error["known"] = self.known
         return {
@@ -299,8 +370,10 @@ class Cursors:
         if query != expected_query:
             raise self._refused(
                 Code.INVALID_CURSOR,
-                "This cursor belongs to another query: between two pages, only "
-                "--limit and --bytes may change.",
+                Advice(
+                    "This cursor belongs to another query: between two pages, only "
+                    "--limit and --bytes may change."
+                ),
             )
         if revision != expected_revision:
             raise self._refused(
@@ -315,9 +388,7 @@ class Cursors:
 
     def _refused(self, code: Code, message: str) -> QueryError:
         restart = replace(self.request, cursor=None)
-        return QueryError(
-            self.request.op, code, message, phase="cursor", retry=restart.argv()
-        )
+        return QueryError(self.request.op, code, message, phase="cursor", retry=restart)
 
 
 #: An item and its place in the order, which a cursor remembers.
@@ -347,6 +418,7 @@ class Draft:
         if row is None:
             self._require(len(encode(self._reply(kept, page).to_dict())))
         while row is not None and len(kept) < request.limit:
+            request.check_cancelled()
             key, item = row
             row = next(rows, None)
             following = Page(True, self.cursors.issue(key)) if row else Page()
@@ -379,14 +451,20 @@ class Draft:
         raise QueryError(
             request.op,
             Code.LIMIT,
-            f"The next item needs a reply of {size} bytes, over the limit of "
-            f"{request.max_bytes}."
-            + ("" if possible else f" The most allowed is {MAX_BYTES}: use --fields."),
+            Advice(
+                f"The next item needs a reply of {size} bytes, over the --bytes limit "
+                f"of {request.max_bytes}."
+                + (
+                    ""
+                    if possible
+                    else f" The most allowed is {MAX_BYTES}: use --fields."
+                )
+            ),
             phase="reply",
             limit="--bytes",
             value=request.max_bytes,
             unit="bytes",
             required=size,
-            retry=replace(request, max_bytes=size).argv() if possible else None,
+            retry=replace(request, max_bytes=size) if possible else None,
             snapshot=self.snapshot,
         )

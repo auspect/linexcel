@@ -72,6 +72,7 @@ plugins:
           - index.md: Project overview, install, and entry points for CLI, Python, and web app.
           - guide/quickstart.md: Python API quick start, targeted tracing, downstream impact, and limits.
           - guide/cli.md: Complete CLI reference (analyze, serve, macros, doctor, session-link, disk index, AI flags).
+          - guide/mcp.md: Local MCP workbook tools, pagination, retries, and setup for Copilot, Claude Code and Codex.
           - guide/execution.md: Isolated execution budgets, memory/time limits, exit codes, and platform semantics.
           - guide/coverage.md: What goes into the lineage graph (formulas, ranges, names, VBA, Power Query, external links) and known limits.
           - guide/macros.md: Static VBA extraction for .xlsm, .xlam, and .xla files without executing macros.
@@ -129,6 +130,7 @@ nav:
       - Agent workflow proposals: guide/agent-workflows.md
       - Acceptance evidence: guide/acceptance.md
       - Command line: guide/cli.md
+      - MCP server: guide/mcp.md
       - Lineage coverage: guide/coverage.md
       - HTML export: guide/html.md
       - Workbook context & screenshots: guide/context.md

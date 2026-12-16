@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import threading
 import time
 
@@ -494,6 +495,28 @@ def test_child_memory_error_names_the_budget_ceiling_and_flag(tmp_path, monkeypa
         assert "--memory-mb plus grande que 2048" in error["message"]
     finally:
         app.close()
+
+
+def test_a_folder_deleted_while_it_is_measured_counts_for_nothing(
+    tmp_path, monkeypatch
+):
+    """Another build removes its staging folder at any moment."""
+    from linexcel.web_limits import launcher_limits
+
+    (tmp_path / "staging" / "tasks" / "build").mkdir(parents=True)
+    (tmp_path / "staging" / "tasks" / "build" / "copy").write_bytes(bytes(1_000))
+    (tmp_path / "index").write_bytes(bytes(30))
+    scandir, deleted = os.scandir, []
+
+    def late(path="."):
+        if not deleted and os.path.basename(path) == "build":
+            deleted.append(path)
+            shutil.rmtree(path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", late)
+    assert launcher_limits(tmp_path, None, 1).storage_used_bytes == 30
+    assert deleted
 
 
 def test_supervision_does_not_scan_storage_on_every_pass(tmp_path, monkeypatch):

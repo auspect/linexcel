@@ -18,6 +18,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -145,8 +146,77 @@ def reader(tmp_path_factory):
     return Agent(folder)
 
 
+#: Five seconds of a build are kept to publish it. With 25 of these 30 gone
+#: before its worker starts, none are left to read a sheet in.
+SPENT = ("--seconds", 30)
+
+
+def lose_time(monkeypatch):
+    """Make the builds of this process start 25 seconds late.
+
+    A budget just short of those five seconds would do the same on a fast
+    machine, but leaves them alone to start the worker and publish: a slow one
+    takes longer, is killed and publishes nothing.
+    """
+    from linexcel import file_index
+
+    monkeypatch.setattr(file_index, "wall_clock", lambda: time.time() - 25)
+
+
+@pytest.fixture
+def out_of_time(agent, monkeypatch, capsysbinary):
+    """Runs a command whose build has no time left to read any sheet."""
+    from linexcel.cli import main
+
+    def run(*argv):
+        with monkeypatch.context() as late:
+            lose_time(late)
+            late.chdir(agent.folder)
+            assert main([*argv, *map(str, SPENT), *agent.data]) == 3
+        return json.loads(capsysbinary.readouterr().out)
+
+    return run
+
+
 def ids(*pages):
     return [item["id"] for page in pages for item in page["items"]]
+
+
+def test_every_input_of_a_question_survives_the_command_that_asks_it(monkeypatch):
+    """A retry is printed as a command: what it leaves out, or misspells, is lost."""
+    from linexcel import agent_cli
+    from linexcel.contract import Code, QueryError, Request
+    from linexcel.queries import OPERATIONS
+
+    asked = []
+
+    def answer(request):
+        asked.append(request)
+        raise QueryError(request.op, Code.USAGE, "", "request")
+
+    monkeypatch.setattr(agent_cli, "answer", answer)
+    values = {
+        "refs": ("'A b'!A1",),
+        "direction": "dependents",
+        "depth": 3,
+        "nodes": 4,
+        "source": "rates.xlsx",
+        "fields": ("a", "b"),
+        "limit": 5,
+        "max_bytes": 6,
+        "cursor": "c1.x",
+        "refs_dir": "refs",
+        "data_dir": "data",
+        "rebuild": True,
+        "seconds": 7.5,
+        "memory_mb": 800,
+        "storage_mb": 9,
+    }
+    for op, operation in OPERATIONS.items():
+        given = {k: values[k] for k in operation.inputs if k != "workbook"}
+        request = Request(op, "my book.xlsx", **given)
+        agent_cli.main(list(request.argv()[1:]))
+        assert asked.pop() == request
 
 
 # ---- bounds, order and cursors -------------------------------------------------
@@ -262,17 +332,15 @@ def test_a_first_question_ends_before_the_shell_of_an_agent_gives_up(agent):
     assert agent.retry(error)["items"][0]["formulas"] == ROWS + 4
 
 
-def test_sheets_the_time_limit_left_out_are_unknown_never_empty(agent):
-    # Five seconds are kept to publish an import, so none are left to read in.
-    few = ("--seconds", 4.9)
-    stopped = agent.run("index", "book.xlsx", *few, code=3)
+def test_sheets_the_time_limit_left_out_are_unknown_never_empty(agent, out_of_time):
+    stopped = out_of_time("index", "book.xlsx")
     assert stopped["error"]["limit"] == "--seconds" and stopped["snapshot"]
-    reply = agent.run("sheets", "book.xlsx", *few)
+    reply = agent.run("sheets", "book.xlsx", *SPENT)
     assert {sheet["status"] for sheet in reply["items"]} == {"not_imported"}
     assert {sheet["formulas"] for sheet in reply["items"]} == {None}
     assert reply["coverage"]["complete"] is False and reply["warnings"]
     for workbook in ("book.xlsx", "@" + stopped["snapshot"]):
-        error = agent.error("cell", workbook, "Data!B2", *few, code=3)
+        error = agent.error("cell", workbook, "Data!B2", *SPENT, code=3)
         assert error["limit"] == "--seconds"
     assert error["retry"] is None  # A snapshot alone cannot be imported again.
     # The default budget is larger: nothing incomplete satisfies it.
@@ -431,10 +499,9 @@ def test_a_rebuild_that_storage_kills_leaves_the_partial_index(
     [(420, False, "about 420 s"), (3600, True, "more than 3600 s")],
 )
 def test_a_stopped_build_says_how_long_the_whole_one_takes(
-    agent, estimate, beyond, said
+    agent, out_of_time, estimate, beyond, said
 ):
-    few = ("--seconds", 4.9)
-    agent.run("index", "book.xlsx", *few, code=3)
+    out_of_time("index", "book.xlsx")
     (index,) = (agent.folder / "data").rglob("index-*.sqlite")
     # The import of a workbook large enough to be measured writes this.
     measured = json.dumps({"seconds": estimate, "beyondMaximum": beyond})
@@ -445,7 +512,7 @@ def test_a_stopped_build_says_how_long_the_whole_one_takes(
             (measured,),
         )
         db.commit()
-    error = agent.error("cell", "book.xlsx", "Data!B2", *few, code=3)
+    error = agent.error("cell", "book.xlsx", "Data!B2", *SPENT, code=3)
     assert said in error["message"]
     assert error["retry"][-1] == "3600"
 
@@ -483,20 +550,22 @@ def test_a_memory_limit_is_named_and_its_retry_works(agent):
         (("--storage-mb", 12), 13, True, False),  # The disk holds hardly more.
         (("--storage-mb", 1), 500, False, True),  # Refused before any build.
         ((), 12, True, False),  # The disk itself is the limit.
-        (("--seconds", 4.9), 500, True, True),
+        (SPENT, 500, True, True),
         (("--seconds", 0.01), 500, False, True),  # Killed.
-        (("--storage-mb", 12, "--seconds", 4.9), 500, True, True),
+        (("--storage-mb", 12, *SPENT), 500, True, True),
         (("--memory-mb", 128), 500, False, True),
     ],
 )
 def test_a_retry_is_never_a_command_that_just_failed(
-    agent, small_disk, op, stop, capacity, partial, solved
+    agent, small_disk, monkeypatch, op, stop, capacity, partial, solved
 ):
     """Following every retry ends: in an answer, or in an error without one.
 
     ``partial``: the stopped build publishes what it read, which is an answer
     for the questions about the whole workbook.
     """
+    if "--seconds" in stop:
+        lose_time(monkeypatch)
     book = agent.folder / "wide.xlsx"
     save_wide(book)
     if "--memory-mb" in stop:
@@ -848,6 +917,62 @@ def test_commands_started_together_build_one_index(agent):
         replies = list(pool.map(lambda _: agent.run("index", "book.xlsx"), range(4)))
     assert len({reply["snapshot"] for reply in replies}) == 1
     assert [r["items"][0]["reused"] for r in replies].count(False) == 1
+
+
+def test_cleanup_cannot_lose_an_index_published_during_its_scan(agent, monkeypatch):
+    """A cache hit on a new path can clean up while another process builds."""
+    from linexcel.contract import Request
+    from linexcel.queries import answer
+
+    agent.run("index", "book.xlsx")
+    copy = agent.folder / "copy.xlsx"
+    copy.write_bytes((agent.folder / "book.xlsx").read_bytes())
+    save(agent.folder / "other.xlsx", cell_b2="=A2*3")
+    published = []
+    glob = Path.glob
+
+    def publish_during_cleanup(path, pattern):
+        yield from glob(path, pattern)
+        if path.name == "paths" and not published:
+            # The scan has seen all the old records. A separate process
+            # publishes a new workbook before cleanup can delete anything.
+            published.append(agent.run("index", "other.xlsx")["snapshot"])
+
+    monkeypatch.setattr(Path, "glob", publish_during_cleanup)
+    answer(Request("sheets", str(copy), data_dir=str(agent.folder / "data")))
+    (snapshot,) = published
+    cell = agent.run("cell", f"@{snapshot}", "Data!B2")
+    assert cell["items"][0]["formula"] == "=A2*3"
+
+
+def test_distinct_workbooks_share_one_build_budget_across_processes(agent, monkeypatch):
+    from linexcel import file_index
+    from linexcel.contract import Request
+    from linexcel.queries import answer
+
+    save(agent.folder / "other.xlsx", cell_b2="=A2*3")
+    supervise = file_index.supervise
+    waiting = []
+
+    def during_import(*args, **kwargs):
+        # Keep the first import in flight for the entire competing request.
+        waiting.append(agent.error("sheets", "other.xlsx", "--seconds", 0.1, code=3))
+        return supervise(*args, **kwargs)
+
+    monkeypatch.setattr(file_index, "supervise", during_import)
+    answer(
+        Request(
+            "index",
+            str(agent.folder / "book.xlsx"),
+            data_dir=str(agent.folder / "data"),
+        )
+    )
+    (error,) = waiting
+    assert error["phase"] == "waiting"
+    assert "Another build or calculation holds the data directory" in error["message"]
+    assert error["code"] == "limit" and error["limit"] == "--seconds"
+    assert float(error["retry"][error["retry"].index("--seconds") + 1]) > 0.1
+    assert agent.retry(error)["items"][0]["id"] == "Data"
 
 
 @pytest.mark.slow

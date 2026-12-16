@@ -114,12 +114,12 @@ jobs:
           enable-cache: true
           prune-cache: true
           python-version: ${{ matrix.python-version }}
-      # Required checks exercise the deterministic application without the AI SDK.
-      - run: uv sync --locked
+      # Drive the optional stdio server with its client, without the AI SDK.
+      - run: uv sync --locked --extra mcp
       # No path argument: testpaths (tests/ + src/ doctests) applies. The
       # memory gate has a job of its own.
       - run: >
-          uv run pytest -v -m "not ai" --ignore=tests/test_memory_gate.py
+          uv run --extra mcp pytest -v -m "not ai" --ignore=tests/test_memory_gate.py
           --cov=src/linexcel
           --cov-report=term-missing
           --cov-report=xml
