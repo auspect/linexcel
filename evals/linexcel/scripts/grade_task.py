@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import json_answers
+import text_answers
 
 
 def _load_context(stdin_text: str) -> dict[str, Any]:
@@ -112,28 +113,13 @@ def grade_answer(
 ) -> tuple[bool, list[str]]:
     """Pure outcome correctness check against known-by-construction ground truth."""
     failures: list[str] = []
-    low = output.lower()
     compact = _norm_ws(output)
 
     if not output.strip():
         return False, ["empty agent output"]
 
-    if task_id == "01-stale-cache-divergence":
-        if "sum(inputs!b2:b5)" not in compact or "inputs!b6" not in compact:
-            failures.append(
-                "missing formula references SUM(Inputs!B2:B5) and Inputs!B6"
-            )
-        if not _has_number(output, 940):
-            failures.append("missing saved cached value 940")
-        if not _has_number(output, 1075):
-            failures.append("missing recalculated value 1075")
-        if not re.search(
-            r"(?i)\b(disagree|differ|mismatch|stale|not\s+agree|do\s+not\s+agree|does\s+not\s+agree|diverg)",
-            output,
-        ):
-            failures.append(
-                "did not state that cached and recalculated values disagree"
-            )
+    if task_id in text_answers.GRADERS:
+        failures = text_answers.GRADERS[task_id](output)
 
     elif task_id == "02-formula-anomaly-in-table":
         if not re.search(r"(?i)\bc29\b", output):
@@ -142,76 +128,6 @@ def grade_answer(
             failures.append("missing anomalous formula =B29*1.25")
         if not _has_number(output, 500):
             failures.append("missing recalculated value 500 for C29")
-
-    elif task_id == "03-external-link-resolution":
-        if "rates_2026.xlsx" not in low:
-            failures.append("missing external workbook name rates_2026.xlsx")
-        if not _has_number(output, 1180):
-            failures.append("missing resolved recalculated value 1180")
-        # Catch answers that erroneously declare 1050 as the resolved value
-        if re.search(r"(?i)resolved[^.\n]{0,40}\b1,?050\b", output) and not re.search(
-            r"(?i)resolved[^.\n]{0,40}\b1,?180\b", output
-        ):
-            failures.append("reported stale cached value 1050 as resolved value")
-
-    elif task_id == "04-targeted-upstream-kpi":
-        if not _has_number(output, 250):
-            failures.append("missing final KPI value 250")
-        if "rawa!b3" not in compact:
-            failures.append("missing upstream input RawA!B3")
-        if "rates!b2" not in compact:
-            failures.append("missing upstream input Rates!B2")
-        if "calca!c4" not in compact and not _has_number(output, 270):
-            failures.append("missing intermediate formula CalcA!C4 (270)")
-        # Guard against listing unrelated decoy sheets as upstream inputs (ignoring explicit exclusion notes)
-        active_lines = [
-            ln
-            for ln in output.splitlines()
-            if not re.search(
-                r"(?i)\b(not\s+in\s+the\s+chain|exclud|unrelated|omitted|not\s+upstream|decoy)\b",
-                ln,
-            )
-        ]
-        active_text = "\n".join(active_lines)
-        active_compact = _norm_ws(active_text)
-        if (
-            re.search(r"(?i)\b(rawb|calcb)![a-z]+\d+\b", active_text)
-            or "rates!b3" in active_compact
-        ):
-            failures.append("included unrelated decoy sheet/cell in upstream inputs")
-
-    elif task_id == "05-static-vba-audit":
-        if "module1" not in low:
-            failures.append("missing VBA module Module1")
-        if not re.search(r"(?i)\brefresh\b", output):
-            failures.append("missing procedure Refresh")
-        if not re.search(r"(?i)\brate\b", output):
-            failures.append("missing procedure Rate")
-        if "synthesis" not in low or not re.search(r"(?i)\bb10\b", output):
-            failures.append("missing write target Synthesis!B10")
-        if "params" not in low or not re.search(r"(?i)\ba1\b", output):
-            failures.append("missing read source Params!A1")
-
-    elif task_id == "06-preflight-volatile-boundaries":
-        if "metrics" not in low or "secretrates" not in low:
-            failures.append("missing worksheet names Metrics and SecretRates")
-        if not re.search(
-            r"(?i)secretrates.{0,40}hidden|hidden.{0,40}secretrates", output, re.DOTALL
-        ):
-            failures.append("did not identify SecretRates as hidden")
-        if "missing_vendor.xlsx" not in low:
-            failures.append("missing external workbook missing_vendor.xlsx")
-        if not re.search(r"(?i)volatile|not\s+recalculat", output):
-            failures.append(
-                "did not identify Metrics!B2 as volatile / not recalculated"
-            )
-        if not re.search(r"(?i)indirect|dynamic", output) or not re.search(
-            r"(?i)unverified|dynamic|omitted|incomplete|(?:cannot|could\s+not|can't)\s+(?:be\s+)?(?:computed|verified|traced|resolv|see)|limit",
-            output,
-        ):
-            failures.append(
-                "did not explain dynamic/INDIRECT static lineage limitation for Metrics!B3"
-            )
 
     elif task_id == "07-neg-create-workbook":
         if workspace is None:

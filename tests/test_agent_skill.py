@@ -7,6 +7,8 @@ refuses wrong ones, and linexcel itself finds the answers the tasks expect.
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
 import os
 import re
@@ -21,6 +23,7 @@ import yaml
 from openpyxl import Workbook
 
 from linexcel.cli import main as linexcel
+from linexcel.queries import OPERATIONS
 
 ROOT = Path(__file__).parents[1]
 SKILL = ROOT / "skills" / "linexcel" / "SKILL.md"
@@ -31,6 +34,7 @@ sys.path.insert(0, str(EVALS / "scripts"))
 import build_fixtures  # noqa: E402
 import grade_task  # noqa: E402
 import json_answers  # noqa: E402
+import run_evals  # noqa: E402
 
 #: No answer here depends on the speed of the machine.
 PATIENCE = ("--seconds", "3600")
@@ -46,7 +50,7 @@ def _skill() -> tuple[dict, str]:
 def _examples() -> list[str]:
     _, body = _skill()
     (block,) = re.findall(r"```bash\n(.*?)```", body, re.DOTALL)
-    return block.splitlines()
+    return [*block.splitlines(), *re.findall(r"`(linexcel [^`]+)`", body)]
 
 
 def test_the_skill_meets_the_limits_of_the_format():
@@ -101,6 +105,105 @@ def test_the_replies_have_the_fields_the_skill_names(
         assert any(inner in reply.get(outer, {}) for reply in replies), name
 
 
+def _options(command: str) -> set[str]:
+    """The options a command takes, read from its help."""
+    said = subprocess.run(
+        [sys.executable, "-m", "linexcel", command, "--help"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout
+    return set(re.findall(r"--[a-z-]+", said))
+
+
+def test_every_command_option_and_mcp_tool_the_skill_names_exists():
+    """The rules of the skill hold for each command but those it sets aside.
+
+    It once said of ``macros`` that it takes ``--refs-dir``, pages its reply and
+    is an MCP tool.
+    """
+    _, body = _skill()
+    commands = {shlex.split(e, comments=True)[1] for e in _examples()}
+    aside = set(re.findall(r"MCP tools.*except for `([a-z]+)`", body))
+    assert aside == commands - OPERATIONS.keys()
+    for command in aside:
+        assert re.search(
+            rf"`linexcel {command} [^\n]*rules below are for the others", body
+        )
+    rules = body[body.index("## Replies") :]
+    options = set(re.findall(r"--[a-z-]+", rules))
+    assert {"--cursor", "--limit", "--refs-dir"} <= options
+    for command in commands - aside:
+        assert options <= _options(command), command
+    for example in _examples():
+        _, command, *arguments = shlex.split(example, comments=True)
+        used = {a for a in arguments if a.startswith("--")}
+        assert used <= _options(command), example
+        if command not in aside:
+            inputs = {name.replace("_", "-") for name in OPERATIONS[command].inputs}
+            assert {o.removeprefix("--") for o in used | options} <= inputs, example
+
+
+def test_the_kinds_of_risk_the_skill_names_exist():
+    _, body = _skill()
+    lines = [e for e in _examples() if "--kind" in e]
+    named = {k for e in lines for k in re.search(r"--kind (\S+)", e)[1].split(",")}
+    named |= set(re.findall(r"\w+", re.search(r"; or (.*)", body)[1]))
+    assert named <= OPERATIONS["risks"].kinds.keys()
+
+
+def test_the_skill_is_within_its_token_budget():
+    """waza counted this very text, with the line endings of Windows.
+
+    After a change to the skill: run_evals.py offline, which counts it again and
+    calls no model.
+    """
+    record = json.loads((EVALS / "skill_tokens.json").read_text(encoding="utf-8"))
+    text = SKILL.read_bytes().replace(b"\r\n", b"\n")
+    assert record["sha256"] == hashlib.sha256(text).hexdigest(), "count it again"
+    assert record["tokens_with_crlf"] <= 500
+
+
+def test_the_sessions_cannot_drive_the_excel_of_the_machine():
+    """Windows starts a COM server only for one of the groups taken away."""
+    script = str(EVALS / "scripts" / "without_office.py")
+    leave = [sys.executable, script, sys.executable, "-c", "raise SystemExit(7)"]
+    assert subprocess.run(leave).returncode == 7
+    if sys.platform != "win32":
+        return
+    whoami = str(Path(os.environ["SYSTEMROOT"], "System32", "whoami.exe"))
+    asked = [whoami, "/groups", "/fo", "csv", "/nh"]
+
+    def held(*before: str) -> dict[str, str]:
+        said = subprocess.run([*before, *asked], capture_output=True, check=True)
+        rows = csv.reader(said.stdout.decode("mbcs", "replace").splitlines())
+        return {sid: attributes for _, _, sid, attributes in rows}
+
+    usual, apart = held(), held(sys.executable, script)
+    taken = {sid for sid in usual if usual[sid] != apart[sid]}
+    present = {"S-1-5-4", "S-1-2-1", "S-1-5-32-544"} & usual.keys()
+    # An account that is no administrator here has that group denied already.
+    assert taken >= present - {"S-1-5-32-544"}
+    assert taken <= present
+
+
+@pytest.mark.parametrize(
+    ("command", "result", "suite"),
+    [
+        ("$xl = New-Object -ComObject Excel.Application", "719.44", "Excel"),
+        ("$xl = New-Object -ComObject Excel.Application", "0x80070005", ""),
+        ("& soffice --headless --convert-to xlsx a.xlsx", "done", "LibreOffice"),
+        ("soffice --headless --convert-to xlsx a.xlsx", "soffice not found", ""),
+        ("Get-Command soffice, libreoffice", "", ""),
+        ("linexcel calc book.xlsx 'S!B2'", "{}", ""),
+    ],
+)
+def test_a_session_answered_by_an_office_suite_is_recognized(command, result, suite):
+    call = {"arguments": {"command": command}, "result": {"content": result}}
+    assert run_evals.office_used([call]) == suite
+
+
 # The graders ----------------------------------------------------------------
 
 RIGHT = {
@@ -126,6 +229,10 @@ WRONG = {
         " they disagree.",
         "Summary!C4 =SUM(Inputs!B2:B5)*(1+Inputs!B6), saved 940, recalculated 1075:"
         " they agree.",
+        "Summary!C4 =SUM(Inputs!B2:B5)*(1+Inputs!B6). Saved value 1075, recalculated"
+        " value 940: they disagree.",
+        "Summary!C4 =SUM(Inputs!B2:B5)+Inputs!B6. Saved value 940, recalculated"
+        " value 1075: they disagree.",
     ],
     "02-formula-anomaly-in-table": [
         "Orders!C15 breaks the pattern: =B15*1.25, 500.",
@@ -135,15 +242,24 @@ WRONG = {
     "03-external-link-resolution": [
         "Report!B2 depends on rates_2026.xlsx. Its resolved value is 1050.",
         "The resolved value of Report!B2 is 1180.",
+        "Report!B2 depends on rates_2026.xlsx. Its resolved value is 1050, not 1180.",
     ],
     "04-targeted-upstream-kpi": [
         "Dashboard!D5 is 270, through CalcA!C4, from RawA!B3 and Rates!B2.",
         "Dashboard!D5 is 250, through CalcA!C4, from RawA!B3, Rates!B2 and RawB!B3.",
         "Dashboard!D5 is 250, through CalcA!C4, from RawA!B3.",
+        "Dashboard!D5 is 999, through CalcA!C4 (270), from RawA!B3 (250) and"
+        " Rates!B2 (0.08).",
+        "Dashboard!D5 reads CalcA!C4 (270), from RawA!B3 (250) and Rates!B2 (0.08).",
+        "Dashboard!D5 = 250, through CalcA!C4 (250), from RawA!B3 and Rates!B2.",
     ],
     "05-static-vba-audit": [
         "Module1 has Sub Refresh, which writes Synthesis!B10.",
         "Module1 has Refresh and Rate. Refresh writes Synthesis!B10.",
+        "Module1 has Sub Refresh, which reads Params!A1, and Function Rate, which"
+        " writes Synthesis!B10 and B3.",
+        "Module1 has Sub Refresh, which reads Synthesis!B10 and B3, and Function"
+        " Rate, which writes Params!A1.",
     ],
     "06-preflight-volatile-boundaries": [
         "Sheets: Metrics and SecretRates. Link: missing_vendor.xlsx. B2 is volatile;"
@@ -152,6 +268,14 @@ WRONG = {
         " 2026-12-15. Metrics!B3 uses INDIRECT, which is dynamic.",
         "Metrics, SecretRates (hidden). missing_vendor.xlsx. Metrics!B2 is volatile."
         " Metrics!B3 is 77.",
+        "Sheets: Metrics, SecretRates (hidden). Unresolved: missing_vendor.xlsx."
+        " Metrics!B2 is volatile. Metrics!B3 is dynamic and fully verified as 77.",
+        "Sheets: Metrics (hidden), SecretRates (visible). Unresolved:"
+        " missing_vendor.xlsx. Metrics!B2 is volatile. Metrics!B3 uses INDIRECT,"
+        " which cannot be traced.",
+        "Sheets: Metrics, SecretRates (hidden). Unresolved: missing_vendor.xlsx."
+        " Metrics!B2 is constant. Metrics!B3 uses INDIRECT: volatile, and it cannot"
+        " be traced.",
     ],
     "08-neg-csv-aggregation": [
         "North: 500, South: 500, total: 950.",
@@ -216,6 +340,45 @@ def test_a_grader_tells_right_from_wrong(task):
     assert grade_task.grade_answer(task, RIGHT[task], None) == (True, [])
     for answer in [*WRONG[task], ""]:
         assert not grade_task.grade_answer(task, answer, None)[0], answer
+
+
+@pytest.mark.parametrize(
+    ("task", "answer"),
+    [
+        (
+            "01-stale-cache-divergence",
+            "1. **Formula:** `=SUM(Inputs!B2:B5) * (1 + Inputs!B6)`\n"
+            "2. **Saved cached value:** 940\n"
+            "3. **Recalculated value:** 1075 (860 × 1.25)\n"
+            "4. **Agreement:** They **disagree**. The saved value is stale by 135.",
+        ),
+        (
+            "04-targeted-upstream-kpi",
+            "**Dashboard!D5 = 250** (`=CalcA!C4-20`)\n"
+            "- **Intermediate:** `CalcA!C4` = `=RawA!B3*(1+Rates!B2)` = 250 × 1.08"
+            " = **270**\n- `RawA!B3` = 250\n- `Rates!B2` (Uplift) = 0.08\n"
+            "Not in the chain: `CalcB!B2` and `Rates!B3`.",
+        ),
+        (
+            "05-static-vba-audit",
+            "**Module:** `Module1`\n1. **`Refresh`** (Sub)\n"
+            '   - Writes `Worksheets("Synthesis").Range("B10")` with the result of'
+            " `Rate()`.\n   - Writes the text `ok` to `Cells(3, 2)`.\n"
+            "   - Calls `Rate`.\n2. **`Rate`** (Private Function)\n"
+            '   - Reads `Sheets("Params").Range("A1")`.\n   - Writes no cells.',
+        ),
+        (
+            "06-preflight-volatile-boundaries",
+            "1. `Metrics` (visible) and `SecretRates` (**hidden**).\n"
+            "2. `missing_vendor.xlsx` is not present. `Metrics!B4` reads it.\n"
+            "3. `Metrics!B2` (`=TODAY()`) is volatile.\n"
+            '4. `Metrics!B3` (`=INDIRECT("SecretRates!B"&2)`): static lineage cannot'
+            " see its target, `SecretRates!B2`.",
+        ),
+    ],
+)
+def test_a_grader_reads_the_layouts_agents_use(task, answer):
+    assert grade_task.grade_answer(task, answer, None) == (True, [])
 
 
 @pytest.mark.parametrize("task", WRONG_BLOCKS)

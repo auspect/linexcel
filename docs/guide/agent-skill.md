@@ -45,17 +45,24 @@ To update it later, run `gh skill update linexcel` or `npx skills update linexce
 
 ## Skill or MCP server
 
-Both give the same answers. The [MCP server](mcp.md) suits a client that has no
-shell, or that asks for approval at each command. The skill needs no
-configuration, and the agent can combine commands with its other tools. With
-both installed, the skill tells the agent to call the MCP tools.
+For the nine [questions about a workbook](cli.md#ask-one-question-at-a-time),
+from `inspect` to `diff`, both give the same answers. The [MCP server](mcp.md)
+suits a client that has no shell, or that asks for approval at each command. The
+skill needs no configuration, and the agent can combine commands with its other
+tools. With both installed, the skill tells the agent to call the MCP tools.
+
+Reading VBA is a command only: the MCP server has no tool for `linexcel macros`.
+That command prints the whole source as JSON, with no pages, no size limit and no
+command to retry, and it takes no `--refs-dir`.
 
 ## What it changes
 
-In 21 sessions of one agent on generated workbooks of 192 to 60,000 formulas,
-the skill cut the cost of an answer by 55% and the tool calls by half. Right
-answers were as frequent without it, to within one session. On small workbooks
-it changes neither, and takes longer. The
+In 20 sessions of one agent on generated workbooks of 192 to 60,000 formulas,
+the skill more than halved the cost of an answer and the number of tool calls.
+Right answers were as frequent without it, to within one session. On small
+workbooks it changes neither, and takes longer. The agent could not drive Excel,
+and the two other sessions where Excel or LibreOffice calculated for it are
+reported apart. The
 [tasks, the results and their limits](https://github.com/auspect/linexcel/blob/main/evals/linexcel/README.md)
 are in the repository.
 
