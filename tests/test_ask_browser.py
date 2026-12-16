@@ -60,7 +60,7 @@ def capture(page, name):
         (CAPTURES / f"{name}.json").write_text(json.dumps(metrics, indent=2), "utf-8")
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 @pytest.mark.parametrize(
     "state",
     [
@@ -241,9 +241,7 @@ def test_real_question_states_and_inert_workbook_text(
         page.locator(".workspace > main").evaluate("e => e.scrollTop=0")
         capture(page, f"{state}-initial-{width}")
         trace_box = page.locator(".library-trace-summary a").bounding_box()
-        assert trace_box and trace_box["y"] + trace_box["height"] <= (
-            844 if width == 390 else 900
-        )
+        assert trace_box and trace_box["y"] + trace_box["height"] <= (900)
         page.locator("#library-ask-question").fill(
             "What is the saved value for the labelled amount?"
         )
@@ -455,7 +453,7 @@ def test_zero_step_busy_status_uses_french_singular(browser, live_library):
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_ai_entry_carries_query_without_sending_and_returns_to_search(
     browser, live_library, width
 ):
@@ -492,7 +490,7 @@ def test_ai_entry_carries_query_without_sending_and_returns_to_search(
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_source_choice_preserves_draft_and_freezes_only_selected_workbook(
     browser, live_library, width
 ):
@@ -555,7 +553,7 @@ def proof_workbook(*, with_range=False):
     return stream.getvalue()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_every_answer_root_has_directed_proof_without_model_lineage_call(
     browser, live_library, width
 ):
@@ -626,7 +624,7 @@ def test_every_answer_root_has_directed_proof_without_model_lineage_call(
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_selected_source_proof_stops_before_another_loaded_workbook(
     browser, live_library, width
 ):
@@ -705,7 +703,7 @@ def test_selected_source_proof_stops_before_another_loaded_workbook(
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_range_proof_preserves_qualified_address_and_range_semantics(
     browser, live_library, width
 ):

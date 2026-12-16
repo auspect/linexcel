@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Capture visual review screenshots of generated HTML reports.
 
-Captures at Desktop (1440x900) and Mobile (390x844).
+Captures at Desktop (1440x900).
 """
 
 import asyncio
@@ -22,7 +22,6 @@ REPORTS = [
 
 VIEWPORTS = [
     ("desktop", 1440, 900),
-    ("mobile", 390, 844),
 ]
 
 

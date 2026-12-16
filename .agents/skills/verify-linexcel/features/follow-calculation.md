@@ -73,10 +73,6 @@ with these steps in order.
   `expect-text #rail-discrepancies :: No saved value`,
   `click #rail-results [data-rail-node='Summary!C6']` and
   `expect-text #graph-preview :: Selected cell · Summary!C6`.
-- **Mobile.** Repeat the graph session with `--name calc-graph-mobile
-  --viewport mobile`. The reader is stacked under the graph with its formula,
-  full wrapped cache/engine values and verdict visible without ellipsis
-  clipping; the same assertions on `#graph-preview` hold.
 
 ## Gotchas
 

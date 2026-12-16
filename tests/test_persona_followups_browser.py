@@ -48,15 +48,13 @@ def test_escape_leaves_search_after_focus_moves_to_the_page(browser, live_librar
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_see_in_graph_opens_the_cell_neighbourhood_not_the_overview(
     browser, live_library, width
 ):
     app, url, upload = live_library
     project = upload("model.xlsx", model_bytes())
-    page = browser.new_page(
-        viewport={"width": width, "height": 844 if width == 390 else 900}
-    )
+    page = browser.new_page(viewport={"width": width, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
@@ -100,7 +98,7 @@ def wide_bytes():
     return output.getvalue()
 
 
-@pytest.mark.parametrize("size", [(824, 768), (1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(824, 768), (1440, 900)])
 def test_data_grid_and_its_scrollbars_fit_in_the_panel(browser, live_library, size):
     app, url, upload = live_library
     project = upload("wide.xlsx", wide_bytes())

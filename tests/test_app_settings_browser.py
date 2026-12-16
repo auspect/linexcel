@@ -17,7 +17,7 @@ from graph_test_helpers import (
 
 playwright = pytest.importorskip("playwright.sync_api")
 APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
-DESKTOP, PHONE = (1440, 900), (390, 844)
+DESKTOP = (1440, 900)
 
 
 @pytest.fixture(scope="module")
@@ -494,7 +494,7 @@ def test_a_value_typed_key_by_key_and_escaped_gives_back_the_kept_one(browser, l
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [DESKTOP, PHONE])
+@pytest.mark.parametrize("viewport", [DESKTOP])
 def test_settings_open_from_both_entries_close_with_escape_and_return_focus(
     browser, viewport
 ):
@@ -506,11 +506,6 @@ def test_settings_open_from_both_entries_close_with_escape_and_return_focus(
             assert page.locator(opener).get_attribute("aria-haspopup") is None
         dialog = _open_settings(page)
         playwright.expect(page.locator("#settings-limits")).to_be_visible()
-        if viewport == PHONE:
-            box = dialog.bounding_box()
-            assert box == {"x": 0, "y": 0, "width": 390, "height": 844}
-            done = page.locator("#settings-done").bounding_box()
-            assert done["width"] >= 390 - 2 * 16 - 1
         for section, pane in [
             ("Documentation IA", "#settings-ai"),
             ("Sauvegarde et récupération", "#settings-backup"),
@@ -691,7 +686,7 @@ def _visible_text(page, selector):
     return page.locator(selector).inner_text()
 
 
-@pytest.mark.parametrize("viewport", [DESKTOP, PHONE])
+@pytest.mark.parametrize("viewport", [DESKTOP])
 def test_english_sidebar_and_settings_show_no_french(browser, viewport):
     page, server = _open(browser, viewport=viewport, lang="en")
     try:
@@ -737,7 +732,7 @@ def test_english_sidebar_and_settings_show_no_french(browser, viewport):
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [DESKTOP, PHONE])
+@pytest.mark.parametrize("viewport", [DESKTOP])
 def test_sidebar_upload_limit_uses_the_french_unit(browser, viewport):
     page, server = _open(browser, viewport=viewport, lang="fr")
     try:

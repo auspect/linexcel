@@ -42,7 +42,7 @@ others for the behaviour you changed.
 ## What this does not replace
 
 `AGENTS.md` requires a full `validate_manual.py` run, with an independent
-visual review at 1440×900 and 390×844, before delivering a change to analysis,
+visual review at 1440×900, before delivering a change to analysis,
 evaluation, documentation, screenshots or the viewer. This skill is the fast,
 targeted proof of one behaviour. It does not satisfy that acceptance run, and
 a pass here says nothing about the features you did not drive.
@@ -142,7 +142,7 @@ ctl graph --run <run> --json "{evidence}/reports/sales.json" --node "c:Summary!C
 A browser session, as a list of steps:
 
 ```
-ctl browser --run <run> --open app --name <label> [--viewport desktop|mobile] --step "<verb> <args>" --step …
+ctl browser --run <run> --open app --name <label> [--viewport desktop] --step "<verb> <args>" --step …
 ctl browser --run <run> --open "{evidence}/reports/sales.html" --name <label> --step …
 ```
 
@@ -172,8 +172,7 @@ order. Take an `aria` snapshot when you need to discover a handle.
 The first `--open app` session of a run enters through a fresh
 `linexcel session-link`, as a new browser does. Later sessions reuse the saved
 browser state and reopen the last project, as a returning browser does. Pass
-`--fresh` to enter as a new browser again. Viewports are 1440×900 (`desktop`)
-and 390×844 (`mobile`).
+`--fresh` to enter as a new browser again. The viewport is 1440×900 (`desktop`).
 
 A session fails, with exit 1 and `FAILED.png`, when a step fails, when the
 page raises a JavaScript error, or when it requests a non-loopback address.

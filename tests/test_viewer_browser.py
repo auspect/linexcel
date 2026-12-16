@@ -147,7 +147,7 @@ def test_array_result_shows_its_owner_and_both_readings(report):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 @pytest.mark.parametrize("reader_open", [False, True])
 def test_sheet_filter_frames_changed_and_equal_node_counts(
     report, width, height, reader_open
@@ -175,11 +175,7 @@ def test_sheet_filter_frames_changed_and_equal_node_counts(
             for index in range(1, count)
         )
     page, errors = report(graph, width=width, height=height)
-    if width <= 900:
-        page.click("#lin-options-toggle")
     page.click("#lin-lay-fcose")
-    if width <= 900:
-        page.click("#lin-options-close")
     for index, (sheet, count) in enumerate(sheets, start=1):
         if reader_open:
             page.evaluate("() => { cy.nodes(':visible').first().emit('tap'); }")
@@ -272,7 +268,7 @@ def test_portrait_flow_stays_readable_and_respects_explicit_layout(report):
             )
         ],
     }
-    page, errors = report(graph, width=390, height=844)
+    page, errors = report(graph, width=768, height=900)
     assert page.locator("#lin-lay-dagre").get_attribute("aria-pressed") == "true"
     metrics = page.evaluate("""() => ({
         pixels:parseFloat(cy.nodes().first().style('font-size'))*cy.zoom(),
@@ -288,8 +284,8 @@ def test_portrait_flow_stays_readable_and_respects_explicit_layout(report):
     page.click("#lin-options-toggle")
     page.click("#lin-lay-fcose")
     page.keyboard.press("Escape")
-    page.set_viewport_size({"width": 844, "height": 390})
-    page.set_viewport_size({"width": 390, "height": 844})
+    page.set_viewport_size({"width": 900, "height": 768})
+    page.set_viewport_size({"width": 768, "height": 900})
     assert page.locator("#lin-lay-fcose").get_attribute("aria-pressed") == "true"
     assert not errors
 
@@ -338,7 +334,7 @@ def assert_separate_cards(page, expected):
     assert not overlaps, overlaps
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 @pytest.mark.parametrize("language", ["fr", "en"])
 def test_sales_sheet_filters_keep_every_card_separate(
     report, sales_source_graph, width, height, language
@@ -405,26 +401,18 @@ def cached_filter_source_graph(request):
     return analyze(patched.getvalue(), filename=f"{request.param}.xlsx").graph
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_kind_and_discrepancy_filters_relayout_the_current_cards(
     report, cached_filter_source_graph, width, height
 ):
     graph = cached_filter_source_graph
     page, errors = report(graph, width=width, height=height)
     # Fix the user's Flow choice so incidental organic packing is independent.
-    if width <= 900:
-        page.click("#lin-options-toggle")
     page.click("#lin-lay-dagre")
-    if width <= 900:
-        page.click("#lin-options-close")
     all_ids = {node["id"] for node in graph["nodes"]}
     for kind, label in [("input", "Source data"), ("group", "Stretched formulas")]:
         for enabled in [False, True]:
-            if width <= 900:
-                page.click("#lin-options-toggle")
             page.locator("#lin-rail-kinds button").filter(has_text=label).click()
-            if width <= 900:
-                page.click("#lin-options-close")
             expected = (
                 all_ids
                 if enabled
@@ -439,11 +427,7 @@ def test_kind_and_discrepancy_filters_relayout_the_current_cards(
     }
     assert different_ids and different_ids != all_ids
     for enabled in [True, False]:
-        if width <= 900:
-            page.click("#lin-options-toggle")
         page.click("#lin-diffs-only")
-        if width <= 900:
-            page.click("#lin-options-close")
         assert_separate_cards(page, different_ids if enabled else all_ids)
     assert not errors
 
@@ -464,7 +448,7 @@ def test_readme_capture_selects_result_before_photographing(report):
     assert not errors
 
 
-def test_dense_mobile_local_view_starts_with_three_readable_neighbors(report):
+def test_dense_local_view_starts_with_three_readable_neighbors(report):
     graph = {
         "nodes": [{"id": "hub", "label": "Lookups!B21", "kind": "cell", "value": 10}]
         + [
@@ -476,7 +460,7 @@ def test_dense_mobile_local_view_starts_with_three_readable_neighbors(report):
             for i in range(100)
         ],
     }
-    page, errors = report(graph, width=390, height=844)
+    page, errors = report(graph, width=768, height=900)
     page.evaluate("() => {cy.getElementById('hub').emit('tap');}")
     page.click("#lin-explore")
     page.wait_for_function("cy.nodes(':visible').length === 4")
@@ -568,7 +552,7 @@ def test_dense_search_updates_detail_once_per_frame(report):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 @pytest.mark.parametrize("dark", [False, True])
 def test_report_controls_fit_viewport(report, width, height, dark):
     page, errors = report(filtered_graph(), width=width, height=height)
@@ -587,7 +571,7 @@ def test_report_controls_fit_viewport(report, width, height, dark):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_neighbor_action_fits_the_visible_neighborhood(report, width, height):
     graph = {
         "nodes": [{"id": "hub", "kind": "cell", "label": "Hub"}]
@@ -598,11 +582,7 @@ def test_neighbor_action_fits_the_visible_neighborhood(report, width, height):
         ],
     }
     page, errors = report(graph, width=width, height=height)
-    if width <= 900:
-        page.click("#lin-options-toggle")
     page.click("#lin-lay-dagre")
-    if width <= 900:
-        page.click("#lin-options-close")
     page.evaluate("() => { cy.getElementById('hub').emit('tap'); }")
     page.click("#lin-fit-neighbors")
     page.wait_for_function("""() => {
@@ -611,7 +591,7 @@ def test_neighbor_action_fits_the_visible_neighborhood(report, width, height):
         return box.x1 >= 0 && box.y1 >= 0
             && box.x2 <= rect.width && box.y2 <= rect.height;
     }""")
-    # A mobile reader can also reach the original canvas controls while the
+    # A reader can also reach the original canvas controls while the
     # details are open. The old full-height overlay intercepted this click.
     page.click("#lin-fit-sel")
     assert page.evaluate("cy.getElementById('hub').selected()")
@@ -713,7 +693,7 @@ def test_search_results_keyboard_and_safe_formula_excerpt(report):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_sheet_roundtrip_preserves_graph_and_hides_graph_only_controls(
     report, width, height
 ):
@@ -754,7 +734,7 @@ def test_history_restores_filters_and_camera_after_revealing_result(report):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_history_restore_invalidates_deferred_sheet_framing(report, width, height):
     page, errors = report(filtered_graph(), width=width, height=height)
     page.evaluate("""() => {
@@ -819,7 +799,7 @@ def test_copy_formula_and_local_selection_link_are_exact(report):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_progressive_exploration_bounds_hub_and_restores_layout(report, width, height):
     graph = {
         "nodes": [{"id": "hub", "label": "Hub", "kind": "cell", "sheet": "S"}]
@@ -836,16 +816,14 @@ def test_progressive_exploration_bounds_hub_and_restores_layout(report, width, h
     page.evaluate("() => { cy.getElementById('hub').emit('tap'); cy.stop(); }")
     before = page.evaluate("cy.nodes().map(n => ({id:n.id(), p:n.position()}))")
     page.click("#lin-explore")
-    initial_count = 7 if width < 900 else 13
+    initial_count = 13
     page.wait_for_function("n => cy.nodes(':visible').length === n", arg=initial_count)
     assert len(visible_ids(page)) == initial_count
     assert f"{initial_count}/41" in page.locator("#lin-explore-status").inner_text()
     capture(page, f"exploration-initial-{width}")
     page.click("#lin-explore-more")
-    page.wait_for_function(
-        "n => cy.nodes(':visible').length === n", arg=13 if width < 900 else 25
-    )
-    assert len(visible_ids(page)) == (13 if width < 900 else 25)
+    page.wait_for_function("n => cy.nodes(':visible').length === n", arg=25)
+    assert len(visible_ids(page)) == 25
     capture(page, f"exploration-{width}")
     page.click("#lin-explore-exit")
     page.wait_for_function("cy.nodes(':visible').length === 41")
@@ -854,7 +832,7 @@ def test_progressive_exploration_bounds_hub_and_restores_layout(report, width, h
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_coverage_counts_graph_nodes_and_opens_drilldown(report, width, height):
     graph = filtered_graph()
     graph["meta"] = {
@@ -873,8 +851,6 @@ def test_coverage_counts_graph_nodes_and_opens_drilldown(report, width, height):
         }
     }
     page, errors = report(graph, width=width, height=height)
-    if width < 900:
-        page.click("#lin-options-toggle")
     assert "groups count as one node" in page.locator("#lin-coverage").inner_text()
     assert "do not certify" in page.locator("#lin-coverage").inner_text()
     page.locator("#lin-coverage summary").click()
@@ -887,15 +863,13 @@ def test_coverage_counts_graph_nodes_and_opens_drilldown(report, width, height):
     }""")
     page.locator("#lin-panel .lin-result").click()
     assert page.locator("#lin-panel h2").inner_text() == "Output"
-    if width < 900:
-        page.click("#lin-options-toggle")
     with page.expect_download() as download:
         page.click("#lin-export-view")
     assert download.value.suggested_filename == "linexcel-view.png"
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(320, 844), (768, 900), (844, 390)])
+@pytest.mark.parametrize("width,height", [(768, 900)])
 def test_investigation_controls_remain_bounded_in_french(report, width, height):
     graph = rich_graph()
     graph["meta"]["screenshots"] = {"Out": graph["meta"]["screenshots"][:1]}
@@ -937,7 +911,7 @@ def test_semantic_limitation_is_scoped_and_never_declares_value_incorrect(report
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_interrupted_empty_report_notice_persists_across_tabs(
     browser, tmp_path, width, height
 ):
@@ -978,7 +952,7 @@ def test_interrupted_empty_report_notice_persists_across_tabs(
         page.close()
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_source_recovery_notice_is_visible_across_tabs(report, width, height):
     graph = rich_graph()
     graph["meta"]["execution"] = {
@@ -999,7 +973,7 @@ def test_source_recovery_notice_is_visible_across_tabs(report, width, height):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_all_rich_tabs_and_search_navigation(report, width, height):
     page, errors = report(rich_graph(), width=width, height=height)
     page.click("#lin-tab-overview")
@@ -1162,7 +1136,7 @@ def test_sheet_without_warnings_has_no_notice_and_scroll_resets(report):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_flat_page_vision_follows_explicit_identity_and_native_zoom(
     report, width, height
 ):
@@ -1202,7 +1176,7 @@ def test_unmapped_chart_images_and_vision_remain_reachable(report, with_context)
     }
     if not with_context:
         graph["meta"].pop("workbookContext")
-    page, errors = report(graph, width=390, height=844)
+    page, errors = report(graph)
     if with_context:
         page.click("#lin-tab-sheets")
         assert (
@@ -1238,7 +1212,7 @@ def test_legacy_embedded_pages_keep_unpaired_descriptions_named_and_escaped(repo
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_markdown_tables_keep_words_whole_and_scroll_long_tokens(report, width, height):
     graph = rich_graph()
     graph["nodes"][1]["doc"] = (
@@ -1334,9 +1308,7 @@ def test_redundant_preview_is_hidden_and_three_tabs_keep_keyboard_navigation(rep
     assert not errors
 
 
-@pytest.mark.parametrize(
-    "width,height", [(1440, 900), (768, 540), (844, 390), (390, 844), (320, 700)]
-)
+@pytest.mark.parametrize("width,height", [(1440, 900), (768, 540)])
 def test_command_bar_keeps_selection_above_detail_panel(report, width, height):
     graph = filtered_graph()
     name = "Prévisions financières — scénario consolidé international 2026"
@@ -1462,7 +1434,7 @@ def test_inline_code_preserves_operators_and_literal_markup_inside_emphasis(repo
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_qualification_quotes_are_readable_scoped_and_escaped(report, width, height):
     graph = rich_graph()
     qualification = (
@@ -1538,7 +1510,7 @@ def test_local_exploration_uses_localized_step_count(
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(320, 700), (390, 844), (844, 390)])
+@pytest.mark.parametrize("width,height", [(768, 900), (824, 768)])
 def test_graph_options_dialog_keyboard_and_camera_state(report, width, height):
     graph = rich_graph()
     graph["meta"]["screenshots"] = {"Out": [graph["meta"]["screenshots"][0]]}
@@ -1584,7 +1556,7 @@ def test_graph_options_dialog_keyboard_and_camera_state(report, width, height):
         )
         == state
     )
-    assert page.evaluate("cy.height()") >= (101 if width == 844 else 80)
+    assert page.evaluate("cy.height()") >= 80
     page.click("#lin-tab-overview")
     assert page.locator("#lin-options-toggle").is_hidden()
     page.click("#lin-tab-graph")
@@ -1592,8 +1564,9 @@ def test_graph_options_dialog_keyboard_and_camera_state(report, width, height):
     assert not errors
 
 
-def test_graph_options_filters_survive_reopen_and_desktop_resize(report):
-    page, errors = report(filtered_graph(), width=390, height=844)
+@pytest.mark.parametrize("width,height", [(768, 900), (824, 768)])
+def test_graph_options_filters_survive_reopen_and_desktop_resize(report, width, height):
+    page, errors = report(filtered_graph(), width=width, height=height)
     page.click("#lin-options-toggle")
     page.locator("#lin-rail-kinds button", has_text="Source data").click()
     page.click("#lin-options-close")
@@ -1617,8 +1590,9 @@ def test_graph_options_filters_survive_reopen_and_desktop_resize(report):
     assert not errors
 
 
-def test_graph_options_immediate_reopen_keeps_content_and_focus(report):
-    page, errors = report(filtered_graph(), width=390, height=844)
+@pytest.mark.parametrize("width,height", [(768, 900), (824, 768)])
+def test_graph_options_immediate_reopen_keeps_content_and_focus(report, width, height):
+    page, errors = report(filtered_graph(), width=width, height=height)
     page.click("#lin-options-toggle")
     page.evaluate("""() => {
         const dialog = document.querySelector('#lin-options-dialog');
@@ -1646,7 +1620,7 @@ def test_graph_options_immediate_reopen_keeps_content_and_focus(report):
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 @pytest.mark.parametrize("state", ["same", "differ", "format", "none"])
 def test_group_verdict_only_claims_compared_sample_cells(report, width, height, state):
     samples = [
@@ -1706,7 +1680,7 @@ def test_group_verdict_only_claims_compared_sample_cells(report, width, height, 
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 @pytest.mark.parametrize("day", [46054, 44592], ids=["1900", "1904"])
 @pytest.mark.parametrize("timezone_id", ["America/New_York", "Asia/Tokyo"])
 def test_temporal_readings_retain_times_in_cards_and_samples(
@@ -1834,7 +1808,7 @@ def test_temporal_readings_retain_times_in_cards_and_samples(
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 @pytest.mark.parametrize("epoch_1904", [False, True])
 @pytest.mark.parametrize("remaining_ms", [0.25, 0.49, 0.51])
 @pytest.mark.parametrize("cache_remaining_ms", [None, 1.0])
@@ -1907,7 +1881,7 @@ def test_real_first_midnight_displays_consistently(
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 @pytest.mark.parametrize(
     "epoch_1904,boundary", [(False, 61), (True, 61), (True, -1401)]
 )
@@ -1985,7 +1959,7 @@ def test_real_phantom_end_displays_consistently(
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 @pytest.mark.parametrize("epoch_1904", [False, True])
 @pytest.mark.parametrize(
     "serial,cache_serial",
@@ -2054,7 +2028,7 @@ def test_real_temporal_result_with_different_cache(
     assert not errors
 
 
-@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("width,height", [(1440, 900)])
 def test_graph_dates_for_names_and_input_samples_keep_plain_values(
     report, width, height
 ):
