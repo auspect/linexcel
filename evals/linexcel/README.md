@@ -34,8 +34,8 @@ Each session builds its index from nothing, and the agent has a Python
 environment of its own, with pip.
 
 The office suites of the machine must not answer for the agent. On Windows,
-`scripts/without_office.py` starts each session without the right to launch
-Excel through COM: the attempt ends with "access denied", and no other program is
+`live` now starts each session through `scripts/without_office.py`, without the
+right to launch Excel through COM: the attempt ends with "access denied", and no other program is
 affected. LibreOffice is not blocked, for it is started like any command.
 `summary` therefore names each session that an office suite answered, and counts
 it apart.
@@ -56,17 +56,27 @@ below it.
 | `01` to `06` | This skill | 7 | 7 | 3.3 | 0.304 | 3,114 bytes | 45 |
 | `07`, `08` | This skill | 2 | 2 | 2.0 | 0.181 | 106 bytes | 12 |
 
+The sessions in the table ran before `without_office.py` was written: Excel was
+within their reach. The commands of each were read afterwards, and no office
+suite calculated for any of them.
+
 Two sessions of task `09` without the skill are left out, because an office suite
-of this machine calculated the answer. One drove Excel, before the sessions were
-kept from it. The one that replaced it found LibreOffice. Both were right. With
-them, the first row reads 11 sessions, 10 correct, 8.7 tool calls, 0.850 credits,
-16,741 bytes and 168 seconds.
+of this machine calculated the answer. One drove Excel. The other replaced it,
+was the only one here to run through `without_office.py`, and found LibreOffice.
+Both were right. Task `09` without the skill therefore rests on one session,
+which ran out of time after 15 tool calls. This is how much that choice weighs:
+
+| Sessions compared, tasks `09` to `13` | Without | With | Tool calls | Credits |
+|---|---:|---:|---|---|
+| Those of the table | 9 | 11 | 10.0 to 4.7, 53% fewer | 0.963 to 0.390, 59% fewer |
+| The two office sessions counted in | 11 | 11 | 8.7 to 4.7, 46% fewer | 0.850 to 0.390, 54% fewer |
+| Tasks `10` to `13` only | 8 | 9 | 8.8 to 5.1, 41% fewer | 0.861 to 0.402, 53% fewer |
 
 What they show:
 
-- On the larger workbooks the skill costs less than half the credits and the tool
-  calls: 59% fewer credits, or 54% with the two sessions counted in, and about
-  half the tool calls. Credits are lower on each of the five tasks.
+- On the larger workbooks the skill more than halves the credits, whichever
+  sessions are compared. It takes 41% to 53% fewer tool calls. Both are lower on
+  each of the five tasks, though by half a call only on task `13`.
 - It does not make the answers more correct in any way these numbers can prove.
   The one failure without it is a session of task `09` that had computed the right
   value with the `formulas` package and was still checking it when its 600 seconds
@@ -89,8 +99,11 @@ on a machine that other work was using, which weighs on the seconds most. The
 wording of the skill changed twice between sessions: `--limit 200` on the trace
 took task `10` from 13 tool calls to 4. The wording that came out of these
 sessions was then replayed by an independent reviewer, once on each task from `09`
-to `13`: 5 right answers of 5, 4.4 tool calls and 0.344 credits on average. Since
-then the text was corrected on `macros` and shortened, without a new session.
+to `13`: 5 right answers of 5, 4.4 tool calls and 0.344 credits on average. The
+text was then corrected on `macros` and shortened, and the reviewer replayed the
+same tasks, kept from Excel. Four sessions ended, all right, with 3.8 tool calls
+and 0.327 credits on average. The fifth, task `10`, was stopped by a sign-in
+timeout of Copilot. None of these ten sessions is in the tables.
 
 The graders of tasks `01` and `03` to `06` read prose. They were made stricter
 after the sessions, and every saved answer was graded again with them: none

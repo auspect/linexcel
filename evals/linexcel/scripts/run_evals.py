@@ -113,6 +113,24 @@ def count_tokens(env: dict[str, str]) -> int:
     return tokens
 
 
+def crashed(data: dict[str, Any]) -> list[str]:
+    """The graders that ended without a verdict.
+
+    waza reads an exit status, and Python ends with the same one after an
+    exception as after a refused answer: only the printed verdict tells them apart.
+    """
+    return [
+        f"{task['test_id']}: {name}"
+        for task in data["tasks"]
+        for run in task.get("runs") or []
+        for name, check in (run.get("validations") or {}).items()
+        if check.get("type") == "program"
+        and not str((check.get("details") or {}).get("stdout")).startswith(
+            ("PASS ", "FAIL ")
+        )
+    ]
+
+
 def offline() -> int:
     env = prepare()
     if count_tokens(env) > MOST_TOKENS:
@@ -123,9 +141,11 @@ def offline() -> int:
     out = WORK / "offline.json"
     mock = waza("run", "eval.yaml", "--engine", "mock", "-o", str(out))
     subprocess.run(mock, cwd=EVALS, env=env)
-    summary = json.loads(out.read_text(encoding="utf-8"))["summary"]
+    data = json.loads(out.read_text(encoding="utf-8"))
+    summary, lost = data["summary"], crashed(data)
     print(f"{summary['succeeded']} of {summary['total_tests']} dummy answers accepted")
-    return int(bool(summary["succeeded"] or summary["errors"]))
+    print(f"{len(lost)} graders crashed", *lost, sep="\n  ")
+    return int(bool(summary["succeeded"] or summary["errors"] or lost))
 
 
 def correct(task: str, run: dict[str, Any]) -> bool:
@@ -273,10 +293,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-sessions", type=int, default=30)
     parser.add_argument("--results", type=Path, default=RESULTS, help="for summary")
     args = parser.parse_args(argv)
+    # Saved answers are graded again too: the expected ones are written here.
+    build_fixtures.main()
     if args.mode == "summary":
         return summary(args.results)
     WORK.mkdir(parents=True, exist_ok=True)
-    build_fixtures.main()
     if args.mode == "offline":
         return offline()
     tasks = args.task or ["*"]

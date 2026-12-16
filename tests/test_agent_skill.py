@@ -360,6 +360,11 @@ def test_a_grader_tells_right_from_wrong(task):
             "Not in the chain: `CalcB!B2` and `Rates!B3`.",
         ),
         (
+            "04-targeted-upstream-kpi",
+            "The recalculated value of the KPI is 250 (via CalcA!C4 = 270, from"
+            " RawA!B3 = 250 and Rates!B2 = 0.08).",
+        ),
+        (
             "05-static-vba-audit",
             "**Module:** `Module1`\n1. **`Refresh`** (Sub)\n"
             '   - Writes `Worksheets("Synthesis").Range("B10")` with the result of'
@@ -399,6 +404,46 @@ def test_a_grader_of_json_answers_tells_right_from_wrong(task, fixtures):
     # The last block is the answer, not one the agent quoted on the way.
     worse = json.dumps({**expected, **WRONG_BLOCKS[task][0]})
     assert not accepted(expected, "```json\n{}\n```\nCorrection:\n" + worse)
+
+
+@pytest.mark.parametrize(
+    "task", sorted(path.stem for path in (EVALS / "tasks").glob("*.yaml"))
+)
+def test_a_grader_refuses_its_own_question_without_crashing(task, fixtures, tmp_path):
+    """waza answers so when it runs without a model, and so may a lost agent."""
+    path = EVALS / "tasks" / f"{task}.yaml"
+    question = yaml.safe_load(path.read_text(encoding="utf-8"))["inputs"]["prompt"]
+    answer = f"Mock response for: {question}"
+    right, reasons = grade_task.grade_answer(task, answer, tmp_path)
+    assert not right
+    assert reasons
+
+
+def test_the_offline_run_tells_a_crashed_grader_from_a_refused_answer():
+    def run(stdout):
+        check = {"type": "program", "passed": False, "details": {"stdout": stdout}}
+        return {"test_id": "04", "runs": [{"validations": {"answer": check}}]}
+
+    refused, lost = run("FAIL answer [04]: not 250"), run("")
+    assert run_evals.crashed({"tasks": [refused]}) == []
+    assert run_evals.crashed({"tasks": [refused, lost]}) == ["04: answer"]
+
+
+def test_saved_results_are_summed_up_on_a_fresh_checkout(tmp_path, monkeypatch, capsys):
+    """The expected answers are not in Git: the summary has to write them."""
+    fresh = tmp_path / "fixtures"
+    monkeypatch.setattr(build_fixtures, "FIXTURES_DIR", fresh)
+    monkeypatch.setattr(json_answers, "TRUTH", fresh / "ground_truth.json")
+    runs = [
+        {"final_output": json.dumps({"dependent": cells})}
+        for cells in (["Board!C6", "Board!C8", "Board!C10", "Board!C12"], [])
+    ]
+    saved = tmp_path / "results"
+    saved.mkdir()
+    tasks = [{"test_id": "10-large-impact", "runs": runs}]
+    (saved / "none-01.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+    assert run_evals.main(["summary", "--results", str(saved)]) == 0
+    assert "| 10-large-impact | none | 1/2 |" in capsys.readouterr().out
 
 
 def test_the_grader_of_a_created_workbook_opens_it(tmp_path):

@@ -57,12 +57,21 @@ command to retry, and it takes no `--refs-dir`.
 
 ## What it changes
 
-In 20 sessions of one agent on generated workbooks of 192 to 60,000 formulas,
-the skill more than halved the cost of an answer and the number of tool calls.
-Right answers were as frequent without it, to within one session. On small
-workbooks it changes neither, and takes longer. The agent could not drive Excel,
-and the two other sessions where Excel or LibreOffice calculated for it are
-reported apart. The
+One agent, with one model, answered five questions on generated workbooks of 192
+to 60,000 formulas: 11 sessions with the skill and 9 without it. With the skill,
+an answer cost 59% less and took 4.7 tool calls on average, against 10.0.
+
+- Without the skill, the question that asks to recalculate one result rests on a
+  single session, which ran out of time. On the four other questions, the cost is
+  53% lower and the tool calls 41% fewer.
+- Two more sessions without the skill are not counted, because the Excel or the
+  LibreOffice of the machine calculated the answer. With them, the cost is 54%
+  lower and the tool calls 46% fewer.
+- Right answers were as frequent without the skill, to within one session.
+- On small workbooks the skill changes neither the cost nor the tool calls, and
+  takes longer.
+
+The
 [tasks, the results and their limits](https://github.com/auspect/linexcel/blob/main/evals/linexcel/README.md)
 are in the repository.
 

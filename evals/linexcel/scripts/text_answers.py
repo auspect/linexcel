@@ -52,13 +52,13 @@ def labels(text: str, value: float) -> set[str]:
 
 
 def values_of(text: str, name: str) -> list[float]:
-    """The numbers the answer gives for ``name``, in order.
+    """The numbers the answer gives for ``name``, an expression, in order.
 
     ``D5 = 250``, ``D5 (recalculated): 250`` and ``C4 (270)`` give one. A name
     inside a formula, as in ``=C4-20``, gives none.
     """
     pattern = (
-        rf"\b{name}\b(?!\s*[-*/+^])"
+        rf"\b(?:{name})\b(?!\s*[-*/+^])"
         r"(?:\s*\([^()\n]*[a-z][^()\n]*\))?"
         rf"[^\d\n=()*+/^]{{0,40}}[=(]?\s*({NUMBER})"
     )
