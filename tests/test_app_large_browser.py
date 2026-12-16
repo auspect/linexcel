@@ -8,9 +8,15 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from graph_test_helpers import (
+    NO_HIGHLIGHTS,
+    open_captures,
+    open_cell_list,
+    open_graph,
     open_graph_depth,
     open_graph_options,
-    open_workspace_menu,
+    open_project,
+    open_workbook_ai,
+    open_workbooks,
     rest_camera,
     wait_until,
 )
@@ -104,6 +110,10 @@ def test_upload_chunks_resume_after_lost_acknowledgement(browser, viewport):
             body = {"project": project}
         elif path == "projects/large":
             body = {"project": project, "graph": None, "tasks": []}
+        elif path.endswith("/highlights"):
+            body = NO_HIGHLIGHTS
+        elif path.endswith("/data"):
+            body = {"available": False}
         else:
             raise AssertionError(path)
         route.fulfill(body=json.dumps(body), content_type="application/json")
@@ -111,7 +121,7 @@ def test_upload_chunks_resume_after_lost_acknowledgement(browser, viewport):
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
+        open_workbooks(page, importing=True)
         page.locator("#workbook").set_input_files(
             {
                 "name": "large.xlsx",
@@ -229,6 +239,10 @@ def test_lazy_pages_search_neighborhood_and_scoped_notices(browser, viewport):
         elif path == "projects/large/neighborhood":
             node_id = query["nodeId"][0]
             body = graph_response([n for n in all_nodes if n["id"] == node_id], total=1)
+        elif path.endswith("/highlights"):
+            body = NO_HIGHLIGHTS
+        elif path.endswith("/data"):
+            body = {"available": False}
         else:
             raise AssertionError(path)
         route.fulfill(body=json.dumps(body), content_type="application/json")
@@ -236,8 +250,8 @@ def test_lazy_pages_search_neighborhood_and_scoped_notices(browser, viewport):
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
-        page.locator("[data-project='large']").click()
+        open_project(page, "large")
+        open_cell_list(page)
         page.locator("[data-node='Data!A1']").wait_for()
         assert page.locator("[data-node]").count() == 200
         assert "401 nœuds" in page.locator("#stats").inner_text()
@@ -250,21 +264,23 @@ def test_lazy_pages_search_neighborhood_and_scoped_notices(browser, viewport):
         assert page.locator("#node-next").is_disabled()
         page.locator("#search").fill("A400")
         page.locator("[data-node='Data!A400']").click()
-        page.locator("#node-detail h2").get_by_text("Data · A400").wait_for()
+        page.locator(".graph-reader-heading h3").get_by_text("Data · A400").wait_for()
         page.locator(".inspector-evidence > summary").click()
         assert "Plages de l’échantillon :" in page.locator(".pattern-card").inner_text()
         page.get_by_text("Repères dans la feuille", exact=True).click()
-        context_label = page.locator("#node-detail details[open] li span[data-no-i18n]")
+        context_label = page.locator(
+            "#graph-preview details[open] li span[data-no-i18n]"
+        )
         assert context_label.is_visible()
         assert context_label.inner_text() == "0123456789abcdef" * 12
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         label_box = context_label.bounding_box()
-        detail_box = page.locator("#node-detail").bounding_box()
+        detail_box = page.locator("#graph-preview").bounding_box()
         assert label_box["x"] >= detail_box["x"]
         assert label_box["x"] + label_box["width"] <= (
             detail_box["x"] + detail_box["width"]
         )
-        page.locator("[data-tab='graph']").click()
+        open_graph(page)
         assert "Data!A400" in page.locator("#graph-notice").inner_text()
         open_graph_options(page)
         assert page.locator("#graph-lazy-notice").is_visible()
@@ -278,7 +294,7 @@ def test_lazy_pages_search_neighborhood_and_scoped_notices(browser, viewport):
             "document.querySelector('#graph-notice').textContent"
             ".includes('profondeur 2')"
         )
-        for name in ["nodes", "sheets", "captures", "tasks", "diagnostics"]:
+        for name in ["data", "health"]:
             page.locator(f"[data-tab='{name}']").click()
             assert not page.locator("#graph-lazy-notice").is_visible()
             assert (
@@ -311,6 +327,10 @@ def test_local_path_import_does_not_read_or_upload_file(browser):
             body = {"project": project}
         elif path == "projects/local":
             body = {"project": project, "graph": None, "tasks": []}
+        elif path.endswith("/highlights"):
+            body = NO_HIGHLIGHTS
+        elif path.endswith("/data"):
+            body = {"available": False}
         else:
             raise AssertionError(path)
         route.fulfill(body=json.dumps(body), content_type="application/json")
@@ -318,7 +338,7 @@ def test_local_path_import_does_not_read_or_upload_file(browser):
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
+        open_workbooks(page, importing=True)
         page.locator("#import-source").select_option("local")
         page.locator("#local-path").fill(r"C:\corpus\large.xlsx")
         page.locator("#local-references").fill(
@@ -408,6 +428,10 @@ def test_results_and_capture_images_load_on_demand(browser, viewport, sampled):
                 content_type="image/svg+xml",
             )
             return
+        elif path.endswith("/highlights"):
+            body = NO_HIGHLIGHTS
+        elif path.endswith("/data"):
+            body = {"available": False}
         else:
             raise AssertionError(path)
         route.fulfill(body=json.dumps(body), content_type="application/json")
@@ -415,31 +439,32 @@ def test_results_and_capture_images_load_on_demand(browser, viewport, sampled):
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
-        page.locator("[data-project='p']").click()
+        open_project(page, "p")
+        open_cell_list(page)
         page.locator("[data-node='Data!A1']").wait_for()
-        assert not any(path.startswith("tasks/") for path in requests)
+        # No more than the cell of the reader: neither images nor AI text.
+        assert not {"tasks/capture", "tasks/overview"} & set(requests)
         assert page.locator("#index-status").is_hidden()
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         assert page.locator("#index-status").is_visible()
-        page.locator("#tab-nodes").click()
+        open_cell_list(page)
         page.locator("[data-node='Data!A1']").click()
-        page.locator("#calculation-steps .calculation-evidence > summary").click()
-        page.locator("#calculation-steps").get_by_text(
+        page.locator("#graph-calculation-steps .calculation-evidence > summary").click()
+        page.locator("#graph-calculation-steps").get_by_text(
             "Dépendances affichées sous forme d’échantillon"
             if sampled
             else "Aperçu des dépendances limité",
             exact=False,
         ).wait_for()
-        assert "10000" in page.locator("#calculation-steps").inner_text()
+        assert "10000" in page.locator("#graph-calculation-steps").inner_text()
         if sampled:
-            assert "9999" in page.locator("#calculation-steps").inner_text()
+            assert "9999" in page.locator("#graph-calculation-steps").inner_text()
             assert (
                 "toutes les étapes"
-                not in page.locator("#calculation-steps").inner_text()
+                not in page.locator("#graph-calculation-steps").inner_text()
             )
         assert "tasks/capture" not in requests
-        page.locator("[data-tab='captures']").click()
+        open_captures(page)
         page.locator("#capture-selected img").wait_for()
         assert (
             page.locator("#capture-selected img")
@@ -453,10 +478,10 @@ def test_results_and_capture_images_load_on_demand(browser, viewport, sampled):
         )
         assert requests.count("tasks/capture") == 1
         assert "tasks/overview" not in requests
-        page.locator("[data-tab='sheets']").click()
+        open_workbook_ai(page)
         page.locator("#workbook-ai").get_by_text("Aperçu enregistré.").wait_for()
         assert requests.count("tasks/overview") == 1
-        page.locator("[data-tab='captures']").click()
+        open_captures(page)
         assert requests.count("tasks/capture") == 1
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
@@ -513,6 +538,10 @@ def test_pending_result_cannot_evaluate_same_address_in_another_project(browser)
                     },
                 }
             }
+        elif path.endswith("/highlights"):
+            body = NO_HIGHLIGHTS
+        elif path.endswith("/data"):
+            body = {"available": False}
         else:
             raise AssertionError(path)
         route.fulfill(body=json.dumps(body), content_type="application/json")
@@ -520,15 +549,15 @@ def test_pending_result_cannot_evaluate_same_address_in_another_project(browser)
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
-        page.locator("[data-project='first']").click()
         with page.expect_request("**/tasks/saved"):
-            page.locator("[data-node='Data!A1']").click()
+            open_project(page, "first")
+        open_cell_list(page)
+        page.locator("[data-node='Data!A1']").click()
         # The debounced calculation starts while the saved GET is still pending.
         page.wait_for_timeout(250)
         assert operations == []
-        open_workspace_menu(page)
-        page.locator("[data-project='second']").click()
+        open_project(page, "second")
+        open_cell_list(page)
         page.locator("#project-title").get_by_text("second", exact=True).wait_for()
         with page.expect_response("**/projects/second/tasks"):
             page.locator("[data-node='Data!A1']").click()
@@ -547,7 +576,7 @@ def test_pending_result_cannot_evaluate_same_address_in_another_project(browser)
         ]
         assert (
             "Résultat Linexcel · 2"
-            in page.locator("#node-detail .inspector-values").inner_text()
+            in page.locator("#graph-preview .inspector-values").inner_text()
         )
     finally:
         page.close()
@@ -631,6 +660,10 @@ def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
             if path.endswith("/cancel"):
                 task["status"] = "cancelled"
             body = {"task": task}
+        elif path.endswith("/highlights"):
+            body = NO_HIGHLIGHTS
+        elif path.endswith("/data"):
+            body = {"available": False}
         else:
             raise AssertionError(path)
         route.fulfill(json=body)
@@ -638,13 +671,13 @@ def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
-        page.locator("[data-project='p']").click()
+        open_project(page, "p")
+        open_cell_list(page)
         page.locator("#search").fill("no-such-cell")
         page.wait_for_function(
             "document.querySelectorAll('#node-list [data-node]').length===0"
         )
-        page.locator("#tab-graph").click()
+        page.locator("#graph-build").click()
         page.wait_for_function(
             "document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
         )
@@ -662,9 +695,9 @@ def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
         assert page.locator(".react-flow__node-formulaGroup").count() >= 1
         page.locator("#graph-search").fill("Result!B1")
         page.locator('#graph-results [data-related="Result!B1"]').click()
-        playwright.expect(
-            page.locator("#graph-preview .graph-reader-heading h3")
-        ).to_contain_text("B1")
+        playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
+            "B1"
+        )
         playwright.expect(
             page.locator("#graph-preview .inspector-values")
         ).to_contain_text("205")
@@ -704,22 +737,20 @@ def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
         ).to_contain_text("205")
         page.wait_for_timeout(250)
         assert len(operations) == count
-        for name in ["nodes", "sheets", "captures", "tasks", "diagnostics"]:
+        for name in ["data", "health"]:
             page.locator(f"#tab-{name}").click()
             assert page.locator("#graph-build-status").is_hidden()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.locator("#tab-graph").click()
+        open_graph(page)
         # Searching a cell from the overview already landed in its neighborhood.
-        assert page.locator("#graph-neighborhood").is_hidden()
+        assert page.locator("#graph-neighborhood[aria-pressed=true]").is_visible()
         fail_view = True
-        open_graph_options(page)
         page.locator("#graph-build").click()
         playwright.expect(page.locator("#graph-build-status")).to_contain_text(
             "Structure modifiée"
         )
         playwright.expect(page.locator("#graph-build")).to_be_enabled()
         fail_view, delay_build = False, True
-        open_graph_options(page)
         page.locator("#graph-build").click()
         page.locator("#graph-build-cancel").click()
         playwright.expect(page.locator("#graph-build")).to_be_enabled()
@@ -785,7 +816,7 @@ def test_reload_resume_verifies_content_before_sending_remaining_chunks(
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
+        open_workbooks(page, importing=True)
         page.locator("#workbook").set_input_files(
             {
                 "name": "same.xlsx",
@@ -800,9 +831,7 @@ def test_reload_resume_verifies_content_before_sending_remaining_chunks(
         assert held
         page.reload()
         hold = False
-        open_workspace_menu(page)
-        if not page.locator("#import-panel").evaluate("e=>e.open"):
-            page.locator("#import-panel > summary").click()
+        open_workbooks(page, importing=True)
         assert page.locator("#upload-resume").is_visible()
         # Identical name and size cannot substitute different file contents.
         page.locator("#workbook").set_input_files(
@@ -942,6 +971,10 @@ def test_selection_survives_delayed_workbook_overview_after_import(
                 task["status"] = "succeeded"
                 build_state["polled_done"] = True
             body = {"task": task}
+        elif path.endswith("/highlights"):
+            body = NO_HIGHLIGHTS
+        elif path.endswith("/data"):
+            body = {"available": False}
         else:
             raise AssertionError(path)
         route.fulfill(json=body)
@@ -949,9 +982,8 @@ def test_selection_survives_delayed_workbook_overview_after_import(
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator("[data-project='p']").click()
-        page.locator("#tab-graph").click()
+        open_project(page, "p")
+        open_graph(page)
         # Overview is running on the server; select Summary!C10 before it finishes.
         page.locator("#graph-search").fill("Summary!C10")
         page.locator("#graph-results [data-related='Summary!C10']").click()
@@ -978,13 +1010,13 @@ def test_selection_survives_delayed_workbook_overview_after_import(
         playwright.expect(page.locator("#graph-preview")).to_contain_text(
             "Linexcel result · 200"
         )
-        assert page.locator("#graph-neighborhood").is_hidden()
+        assert page.locator("#graph-neighborhood[aria-pressed=true]").is_visible()
         assert graph_view_requests == []
         # Second race: POST build_graph is in flight when selecting another cell.
         build_state["done"] = False
         build_state["polled_done"] = False
         build_state["hold_post"] = True
-        page.locator("#graph-fit").click()
+        page.locator("#graph-build").click()
         deadline = time.monotonic() + 5
         while not held_posts and time.monotonic() < deadline:
             page.wait_for_timeout(50)
@@ -1001,10 +1033,10 @@ def test_selection_survives_delayed_workbook_overview_after_import(
         playwright.expect(page.locator("#graph-preview")).to_contain_text(
             "Selected cell · Sales!J10"
         )
-        assert page.locator("#graph-neighborhood").is_hidden()
+        assert page.locator("#graph-neighborhood[aria-pressed=true]").is_visible()
         assert graph_view_requests == []
         # The superseded build_graph task is still listed and tracked in Operations.
-        page.locator("#tab-tasks").click()
+        page.locator("#tab-health").click()
         build_cards = page.locator("#task-list .task").filter(
             has_text="Graph construction"
         )
@@ -1016,19 +1048,19 @@ def test_selection_survives_delayed_workbook_overview_after_import(
             page.wait_for_timeout(100)
         assert build_state["polled_done"]
         playwright.expect(build_cards.first).to_contain_text("Completed")
-        page.locator("#tab-graph").click()
+        open_graph(page)
         assert page.locator("#graph-preview").is_visible()
         playwright.expect(page.locator("#graph-preview")).to_contain_text(
             "Selected cell · Sales!J10"
         )
-        assert page.locator("#graph-neighborhood").is_hidden()
+        assert page.locator("#graph-neighborhood[aria-pressed=true]").is_visible()
         assert graph_view_requests == []
         # Explicitly requesting Overview afterwards still opens the workbook overview.
-        page.locator("#graph-fit").click()
+        page.locator("#graph-build").click()
         playwright.expect(page.locator("#graph-notice")).to_contain_text(
             "Workbook graph ·"
         )
-        assert page.locator("#graph-neighborhood").is_visible()
+        assert page.locator("#graph-build[aria-pressed=true]").is_visible()
         assert not errors
     finally:
         for held_route, _ in held_posts:

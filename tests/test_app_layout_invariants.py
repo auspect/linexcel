@@ -1,11 +1,11 @@
 """Layout invariants of the application, on a real imported workbook.
 
-At 1440x900, 824x768 and 390x844, for the sidebar, the open import form, each
-settings section and each main tab, every visible button, link, field, select,
-summary and tab can be hit at its centre: the element found there is the
-control or one of its descendants. The document never scrolls sideways, and
-outside a phone it is never taller than the viewport. On a phone every such
-control is at least 44 px wide and 44 px tall.
+At 1440x900, 824x768 and 390x844, for Welcome, the rail, the workbook dialog,
+each settings section and each view in each of its states, every visible button,
+link, field, select, summary and tab can be hit at its centre: the element found
+there is the control or one of its descendants. The document never scrolls
+sideways, and outside a phone it is never taller than the viewport. On a phone
+every such control is at least 44 px wide and 44 px tall.
 """
 
 import base64
@@ -17,7 +17,7 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 import pytest
 from conftest import build_lineage_workbook
-from graph_test_helpers import open_workspace_menu
+from graph_test_helpers import open_rail, open_workbooks
 from test_web import request, wait
 from test_web import workbook as small_workbook
 
@@ -26,12 +26,22 @@ from linexcel.web import create_app
 playwright = pytest.importorskip("playwright.sync_api")
 
 VIEWPORTS = {"desktop": (1440, 900), "tablet": (824, 768), "phone": (390, 844)}
-TABS = ["nodes", "graph", "sheets", "data", "captures", "tasks", "diagnostics"]
+# Each view, and the control that opens each of its states.
+VIEWS = {
+    "graph": ["#graph-neighborhood", "#graph-build", "#graph-list-mode"],
+    "data": ["#pane-grid", "#pane-captures"],
+    "health": [None],
+}
 SECTIONS = ["limits", "ai", "backup", "health"]
 
 # (viewport, state, control) -> reason. One line each.
 EXCEPTIONS = {
-    ("phone", "tab graph", 'a "React Flow attribution"'): "present before this change",
+    (
+        "phone",
+        f"graph {mode}",
+        'a "React Flow attribution"',
+    ): "the link the library asks to keep"
+    for mode in VIEWS["graph"]
 }
 
 # Visible controls of a scope, each scrolled into view and probed at its centre.
@@ -163,24 +173,20 @@ def _problems(page, viewport, state, scope):
     }
 
 
-def _close_menu(page):
-    close = page.locator("#workspace-close")
-    if close.is_visible():
-        close.click()
-
-
 @pytest.mark.parametrize("viewport", list(VIEWPORTS))
-def test_sidebar_import_form_and_settings_controls_can_be_hit(
+def test_welcome_rail_workbooks_and_settings_controls_can_be_hit(
     browser, live_app, viewport
 ):
     page, errors = _page(browser, live_app, viewport)
     try:
         problems = {}
-        open_workspace_menu(page)
-        problems |= _problems(page, viewport, "sidebar", "#workspace-sidebar")
-        page.locator("#import-panel > summary").click()
-        page.locator("#limits-edit").wait_for()
-        problems |= _problems(page, viewport, "import form", "#workspace-sidebar")
+        open_rail(page)
+        problems |= _problems(page, viewport, "rail", "#workspace-sidebar")
+        page.locator("#tab-graph").click()  # A narrow rail closes on a choice.
+        problems |= _problems(page, viewport, "header", "header.top")
+        open_workbooks(page, importing=True)
+        problems |= _problems(page, viewport, "workbooks", "#workbooks")
+        page.locator("#workbooks-close").click()
         page.locator("#settings-open").click()
         for section in SECTIONS:
             page.locator(f"#settings [data-settings='{section}']").click()
@@ -189,6 +195,10 @@ def test_sidebar_import_form_and_settings_controls_can_be_hit(
                 page.locator("#health-check").click()
                 page.locator("#health-status p").first.wait_for()
             problems |= _problems(page, viewport, f"settings {section}", "#settings")
+        page.evaluate("localStorage.removeItem('linexcel-project')")
+        page.goto(live_app[0])
+        page.locator("#welcome-projects button").first.wait_for()
+        problems |= _problems(page, viewport, "welcome", "body")
         assert problems == {}
         assert errors == []
     finally:
@@ -196,19 +206,25 @@ def test_sidebar_import_form_and_settings_controls_can_be_hit(
 
 
 @pytest.mark.parametrize("viewport", list(VIEWPORTS))
-def test_every_main_tab_of_a_workbook_keeps_its_controls_reachable(
+def test_every_view_of_a_workbook_keeps_its_controls_reachable(
     browser, live_app, viewport
 ):
     page, errors = _page(browser, live_app, viewport)
     try:
         problems = {}
-        _close_menu(page)
-        for tab in TABS:
-            page.locator(f"#tab-{tab}").click()
-            page.locator(f"#view-{tab}").wait_for()
-            if tab == "graph":
-                page.locator("#graph-canvas .react-flow__node").first.wait_for()
-            problems |= _problems(page, viewport, f"tab {tab}", "body")
+        for view, states in VIEWS.items():
+            page.locator(f"#tab-{view}").click()
+            page.locator(f"#view-{view}").wait_for()
+            for opener in states:
+                if opener:
+                    page.locator(opener).click()
+                    playwright.expect(page.locator(opener)).to_have_attribute(
+                        "aria-pressed", "true"
+                    )
+                if opener in {"#graph-neighborhood", "#graph-build"}:
+                    page.locator("#graph-canvas .react-flow__node").first.wait_for()
+                state = f"{view} {opener}" if opener else view
+                problems |= _problems(page, viewport, state, "body")
         assert problems == {}
         assert errors == []
     finally:

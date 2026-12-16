@@ -48,9 +48,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workspace** / **Ouvrir dans l’espace de travail** (aligned side-by-side with
   the direction selector on desktop) to close Library Search, open the workbook
   and jump straight to the matching cell (desktop and 390 px mobile, EN and FR).
+- Beside the views, an index of what to open first: discrepancies and errors
+  (recalculations that differ from the saved value, saved Excel errors,
+  unresolved references, formulas without a saved value), then key figures, the
+  labelled formulas of the sheets that read other sheets at least as often as
+  they are read. Each line opens its cell; the counts say what is left out.
+  `GET /api/projects/<id>/highlights?limit=N` gives the same facts, read from
+  the index with a bound on the rows scanned.
 
 ### Changed
 
+- The web application has three views instead of seven tabs. **Lineage** holds
+  the graph of a cell, the map of the sheets and the list of cells, beside one
+  record of the selected cell; **Sheets** holds the value grid, Datasette and
+  the sheet images; **Health** holds diagnostics, operations and the optional AI
+  overview of the workbook. Settings move to the header. A link with
+  `tab=nodes` opens the list of cells.
+- A dialog, opened from the name of the workbook in the header, replaces the
+  280 px sidebar: it switches between workbooks, imports one and shows the
+  storage in use.
+- Opening a workbook shows the map of its sheets, where it showed the list of
+  cells; a cell is still calculated only when it is chosen.
+- The styles of the application are one sheet, `frontend/src/app.css`, with the
+  colours, sizes and radii of `DESIGN.md`. Sources and uses in the graph are told
+  apart by the edge of their card, not by a state colour.
+- Between 651 and 1,100 px, the sheet and depth controls of the graph are in its
+  options; they were hidden.
 - The Nodes and Graph cell inspectors share one unified implementation: both
   display the cell's nearby human label alongside its coordinate, clickable
   formula reference chips that jump straight to each direct precedent, full
@@ -76,6 +99,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A file that is not a workbook is refused in the language of the interface, in
+  view, and is no longer left as an upload to resume: the next file imports
+  without **Discard this upload**. An interrupted upload can still be resumed.
+- The Welcome screen has one filled button, above the fold, on a desktop and on
+  a phone. The desktop showed only the one of the import form; a phone, none.
 - `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
   and recalculating a formula. A local `Rate` can shadow a workbook name
   without adding a false dependency or returning `#VALUE!`. Both `serve` and
