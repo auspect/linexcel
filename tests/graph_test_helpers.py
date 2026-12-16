@@ -118,7 +118,7 @@ def open_graph_options(page):
 
 
 def close_graph_options(page):
-    """Close the options; on phones they are a bottom sheet over the page."""
+    """Close the options."""
     options = page.locator("#graph-options")
     if options.evaluate("element => element.open"):
         options.locator(":scope > summary").click()

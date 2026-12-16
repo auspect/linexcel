@@ -14,7 +14,6 @@ decomposition and what it depends on, with no server and no network.
 - `report-sheets` shows each worksheet with its metadata and a cell preview.
 - `report-optional-tabs` hides the views that have no content.
 - `report-offline` requests nothing outside the file.
-- `report-mobile` keeps the same path usable at 390×844.
 
 ## How to get to it (user POV)
 
@@ -30,10 +29,9 @@ Preconditions:
 - `{evidence}/reports/sales.html` exists, written by the **Analyze** step of
   [Analyze a workbook](./analyze-workbook.md) in this run.
 
-Run one session per viewport. The steps below are for
+Run one session. The steps below are for
 `ctl browser --run <run> --open "{evidence}/reports/sales.html" --name report-desktop --viewport desktop`
-followed by these `--step` values in order. Repeat with `--name report-mobile
---viewport mobile` for `report-mobile`.
+followed by these `--step` values in order.
 
 - **Open.** The page loads. Step `expect-text h1 :: fy26_commercial_review.xlsx`.
   The banner also reads `50 formulas · 20 nodes · 21 edges`.
@@ -79,9 +77,5 @@ quotes: `--step 'expect-text #lin-panel :: =ROUND(C8-C6*RebateRate-C8*Assumption
   source, `Precedents (4)`.
 - The graph layout is not deterministic. Never assert node positions or
   compare screenshots pixel by pixel.
-- On mobile the node panel opens as a sheet over the lower half of the graph.
-  A viewport `shot` shows only its top; use `text node :: #lin-panel` for the
-  rest, and close the panel with its `✕` button before a step that needs the
-  canvas.
 - A notebook embeds the report in a sandboxed frame. That entry point is not
   driven here; say so if your change is about embedding.

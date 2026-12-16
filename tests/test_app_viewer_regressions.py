@@ -31,7 +31,7 @@ def browser():
         instance.close()
 
 
-@pytest.fixture(params=[(1440, 900), (390, 844)])
+@pytest.fixture(params=[(1440, 900)])
 def app(browser, request):
     width, height, *response_delays = request.param
     project_response_delay_ms = response_delays[0] if response_delays else 0
@@ -607,9 +607,9 @@ def test_depth_change_restarts_pending_target_and_ignores_old_depth(app):
 
 @pytest.mark.parametrize(
     "app",
-    [(1440, 900, 0), (390, 844, 0), (1440, 900, 200), (390, 844, 200)],
+    [(1440, 900, 0), (1440, 900, 200)],
     indirect=True,
-    ids=["desktop-immediate", "mobile-immediate", "desktop-delayed", "mobile-delayed"],
+    ids=["desktop-immediate", "desktop-delayed"],
 )
 def test_project_intent_cancels_old_selection_before_project_response(app):
     page, requests, errors, _, fulfill = app

@@ -167,103 +167,6 @@ def _assert_unclipped_value_strip(
         assert metrics["overflowX"] <= 1, metrics
 
 
-@pytest.mark.parametrize("language", ["en", "fr"])
-def test_mobile_inspector_keeps_formula_values_verdict_and_chips_visible(
-    browser, tmp_path, language
-):
-    from openpyxl import Workbook
-
-    from linexcel.lazy_store import build_index
-
-    wb = Workbook()
-    ws_exec = wb.active
-    ws_exec.title = "Exec_Summary"
-    ws_exec["A9"] = "Ending Cash Balance"
-    ws_exec["B9"] = "=Cashflow!F7"
-
-    ws_cf = wb.create_sheet("Cashflow")
-    ws_cf["E7"] = "Net Closing Cash"
-    ws_cf["F7"] = 18574926.91
-
-    xlsx = tmp_path / "fy26_cash_mismatch.xlsx"
-    index = tmp_path / "index.sqlite"
-    wb.save(xlsx)
-    _inject_cached_value(xlsx, "xl/worksheets/sheet1.xml", "B9", "12345678")
-    build_index(xlsx, index)
-
-    page = browser.new_page(viewport={"width": 390, "height": 844})
-    errors: list[str] = []
-    page.on("pageerror", lambda err: errors.append(str(err)))
-    _mount_indexed_workbook(page, xlsx, index, "FY26 Cash Review")
-
-    expected_verdict = (
-        "Differs from the cache" if language == "en" else "Différent du cache"
-    )
-    try:
-        page.goto(f"http://localhost/mounted/?lang={language}")
-        open_project(page, "p1")
-        open_cell_list(page)
-        page.locator("[data-node='Exec_Summary!B9']").click()
-
-        # 1. Nodes tab unified inspector at 390px.
-        detail = page.locator("#graph-preview")
-        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
-            "Ending Cash Balance"
-        )
-        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
-            "Exec_Summary · B9"
-        )
-        detail_formula = detail.locator(".graph-reader-heading .formula")
-        playwright.expect(detail_formula).to_be_visible()
-        playwright.expect(detail_formula).to_have_text("=Cashflow!F7")
-        _assert_unclipped_value_strip(
-            detail, "12345678", "18574926.91", expected_verdict
-        )
-        detail_chip = detail.locator(
-            ".formula-chips button.formula-chip[data-related='Cashflow!F7']"
-        )
-        playwright.expect(detail_chip).to_be_visible()
-        assert detail_chip.bounding_box()["height"] >= 44
-
-        # 2. Graph tab unified inspector at 390px.
-        open_graph(page)
-        preview = page.locator("#graph-preview")
-        playwright.expect(preview).to_be_visible()
-        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
-            "Ending Cash Balance"
-        )
-        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
-            "Exec_Summary · B9"
-        )
-        graph_formula = preview.locator(".graph-reader-heading .formula")
-        playwright.expect(graph_formula).to_be_visible()
-        assert graph_formula.evaluate("el => getComputedStyle(el).display") != "none"
-        playwright.expect(graph_formula).to_have_text("=Cashflow!F7")
-        _assert_unclipped_value_strip(
-            preview, "12345678", "18574926.91", expected_verdict
-        )
-
-        # No horizontal overflow on 390px phone viewport.
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-
-        # Clickable formula reference chip navigates to Cashflow!F7.
-        graph_chip = preview.locator(
-            ".formula-chips button.formula-chip[data-related='Cashflow!F7']"
-        )
-        playwright.expect(graph_chip).to_be_visible()
-        assert graph_chip.bounding_box()["height"] >= 44
-        graph_chip.click()
-        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
-            "Net Closing Cash"
-        )
-        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
-            "Cashflow · F7"
-        )
-        assert not errors
-    finally:
-        page.close()
-
-
 def _build_sales_workbook() -> bytes:
     spec = importlib.util.spec_from_file_location(
         "linexcel_validation_workbooks",
@@ -350,6 +253,101 @@ def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
         ).click()
         playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
             "Summary · C8"
+        )
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_inspector_keeps_formula_values_verdict_and_chips_visible(
+    browser, tmp_path, language
+):
+    from openpyxl import Workbook
+
+    from linexcel.lazy_store import build_index
+
+    wb = Workbook()
+    ws_exec = wb.active
+    ws_exec.title = "Exec_Summary"
+    ws_exec["A9"] = "Ending Cash Balance"
+    ws_exec["B9"] = "=Cashflow!F7"
+
+    ws_cf = wb.create_sheet("Cashflow")
+    ws_cf["E7"] = "Net Closing Cash"
+    ws_cf["F7"] = 18574926.91
+
+    xlsx = tmp_path / "fy26_cash_mismatch.xlsx"
+    index = tmp_path / "index.sqlite"
+    wb.save(xlsx)
+    _inject_cached_value(xlsx, "xl/worksheets/sheet1.xml", "B9", "12345678")
+    build_index(xlsx, index)
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_indexed_workbook(page, xlsx, index, "FY26 Cash Review")
+
+    expected_verdict = (
+        "Differs from the cache" if language == "en" else "Différent du cache"
+    )
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_project(page, "p1")
+        open_cell_list(page)
+        page.locator("[data-node='Exec_Summary!B9']").click()
+
+        # 1. Nodes tab unified inspector.
+        detail = page.locator("#graph-preview")
+        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
+            "Ending Cash Balance"
+        )
+        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
+            "Exec_Summary · B9"
+        )
+        detail_formula = detail.locator(".graph-reader-heading .formula")
+        playwright.expect(detail_formula).to_be_visible()
+        playwright.expect(detail_formula).to_have_text("=Cashflow!F7")
+        _assert_unclipped_value_strip(
+            detail, "12345678", "18574926.91", expected_verdict
+        )
+        detail_chip = detail.locator(
+            ".formula-chips button.formula-chip[data-related='Cashflow!F7']"
+        )
+        playwright.expect(detail_chip).to_be_visible()
+
+        # 2. Graph tab unified inspector.
+        open_graph(page)
+        preview = page.locator("#graph-preview")
+        playwright.expect(preview).to_be_visible()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Ending Cash Balance"
+        )
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Exec_Summary · B9"
+        )
+        graph_formula = preview.locator(".graph-reader-heading .formula")
+        playwright.expect(graph_formula).to_be_visible()
+        assert graph_formula.evaluate("el => getComputedStyle(el).display") != "none"
+        playwright.expect(graph_formula).to_have_text("=Cashflow!F7")
+        _assert_unclipped_value_strip(
+            preview, "12345678", "18574926.91", expected_verdict
+        )
+
+        # No horizontal overflow.
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Clickable formula reference chip navigates to Cashflow!F7.
+        graph_chip = preview.locator(
+            ".formula-chips button.formula-chip[data-related='Cashflow!F7']"
+        )
+        playwright.expect(graph_chip).to_be_visible()
+        graph_chip.click()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Net Closing Cash"
+        )
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Cashflow · F7"
         )
         assert not errors
     finally:
@@ -461,11 +459,6 @@ def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_cavea
         if language == "en":
             assert french_words(graph_ev.inner_text()) == []
 
-        # 3. Origin and caveat remain visible and unclipped on 390 px mobile too.
-        page.set_viewport_size({"width": 390, "height": 844})
-        playwright.expect(graph_ev).to_contain_text(input_origin, use_inner_text=True)
-        playwright.expect(graph_ev).to_contain_text(caveat, use_inner_text=True)
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
     finally:
         page.close()

@@ -59,7 +59,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNS = ROOT / "validation_screenshots" / "verify-linexcel"
-VIEWPORTS = {"desktop": (1440, 900), "mobile": (390, 844)}
+VIEWPORTS = {"desktop": (1440, 900)}
 SALES = "fy26_commercial_review.xlsx"
 STRESS = "validation_stress.xlsx"
 

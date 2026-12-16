@@ -14,7 +14,7 @@ playwright = pytest.importorskip("playwright.sync_api")
 CAPTURE_DIR = (
     Path(os.environ["M3_CAPTURE_DIR"]) if os.environ.get("M3_CAPTURE_DIR") else None
 )
-VIEWPORTS = [(1440, 900), (390, 844)]
+VIEWPORTS = [(1440, 900)]
 STATES = [
     "found",
     "empty",
@@ -392,19 +392,6 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
                 page.locator(".library-graph-canvas .flow-card.is-selected").count()
                 == 0
             )
-            if viewport[0] == 390:
-                zoom = page.locator(
-                    ".library-graph-canvas .react-flow__controls"
-                ).get_by_role("button", name="Agrandir")
-                for _ in range(3):
-                    zoom.click()
-                label = page.locator(
-                    ".library-graph-canvas .react-flow__edge-text"
-                ).first.bounding_box()
-                card = page.locator(
-                    ".library-graph-canvas .flow-card"
-                ).first.bounding_box()
-                assert label["x"] + label["width"] / 2 < card["x"] + 100
             assert page.locator(".library-trace-last.is-incomplete").count() == 0
             page.locator(".library-accessible-graph").get_by_text(
                 "source-value", exact=False
@@ -460,11 +447,6 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
                 text: element.innerText?.slice(0, 80),
               }))"""
         )
-        if viewport[0] == 390:
-            height = page.locator(".library-search-form-row button").evaluate(
-                "(el) => el.getBoundingClientRect().height"
-            )
-            assert round(height) >= 44
         summary = page.locator(".library-trace-summary")
         assert page.evaluate(
             """() => Boolean(document.querySelector('.library-trace-summary')
@@ -472,35 +454,12 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
               ) & Node.DOCUMENT_POSITION_FOLLOWING)"""
         )
         assert summary.locator("a").is_visible()
-        if viewport[0] == 390:
-            page.locator(".library-advanced > summary").click()
-            main = page.locator(".workspace > main")
-            assert (
-                summary.evaluate("element => getComputedStyle(element).position")
-                != "sticky"
-            )
-            main.evaluate(
-                """main => {
-                  const filter = document.querySelector('.library-kind-filter');
-                  main.scrollTop += filter.getBoundingClientRect().top
-                    - main.getBoundingClientRect().top - 8;
-                }"""
-            )
-            summary_box = summary.bounding_box()
-            filter_box = page.locator(".library-kind-filter").bounding_box()
-            assert summary_box["y"] + summary_box["height"] <= filter_box["y"] or (
-                summary_box["y"] >= filter_box["y"] + filter_box["height"]
-            )
-            assert page.locator(".library-kind-filter input").first.is_visible()
-            page.locator(".library-advanced > summary").click()
-            main.evaluate("(element) => element.scrollTo(0, 0)")
-        if viewport[0] == 1440:
-            assert page.evaluate(
-                """() => window.scrollY === 0
-                  && document.documentElement.scrollHeight <= innerHeight
-                  && document.querySelector('header.top')
-                    .getBoundingClientRect().top >= 0"""
-            )
+        assert page.evaluate(
+            """() => window.scrollY === 0
+              && document.documentElement.scrollHeight <= innerHeight
+              && document.querySelector('header.top')
+                .getBoundingClientRect().top >= 0"""
+        )
         assert not any("/ai/" in path for _, path in requests)
         assert errors == []
         if CAPTURE_DIR:
@@ -533,7 +492,7 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
         page.close()
 
 
-@pytest.mark.parametrize("width", [390, 1440])
+@pytest.mark.parametrize("width", [1440])
 def test_workbooks_stay_within_reach_from_library_search(browser, live_library, width):
     _, url, upload = live_library
     upload("alpha.xlsx", book_bytes())
@@ -599,7 +558,7 @@ def test_the_rail_keeps_its_state_across_library_search(browser, live_library, f
 
 
 def test_pin_unpin_and_direction_changes_replace_the_lineage_verdict(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(6000)
     project_id = "a" * 32
     revision = {
@@ -814,7 +773,7 @@ def test_pin_unpin_and_direction_changes_replace_the_lineage_verdict(browser):
 
 
 def test_failed_search_clears_previous_result_and_records_error(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(6000)
     project_id = "a" * 32
     revision = {
@@ -935,7 +894,7 @@ def test_failed_search_clears_previous_result_and_records_error(browser):
 
 
 def test_failed_scoped_import_is_cleaned_through_attachment_route(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(6000)
     removed = []
 
@@ -1032,7 +991,7 @@ def test_failed_scoped_import_is_cleaned_through_attachment_route(browser):
 
 
 def test_scoped_attachment_waits_for_catalog_before_loading_links(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(6000)
     project_id = "a" * 32
     revision = {

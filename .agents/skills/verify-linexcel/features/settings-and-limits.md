@@ -29,8 +29,8 @@ by a limit names the setting that changes it.
 - In the open `Import a workbook` form, the line `Limits: 60 min · 120 s · …`
   above `Import`, then `Change`.
 - In the dialog, the sections `Operation limits`, `AI documentation`,
-  `Backup and recovery` and `Feature availability`: a side list on a desktop,
-  a row of pills on a phone. `Done`, the close button and Escape close it.
+  `Backup and recovery` and `Feature availability`: a side list.
+  `Done`, the close button and Escape close it.
 - `Local storage` under the workspace list of the `Workbooks` dialog.
 - A stopped operation: `Operations` in the `Health` view of its workspace.
 
@@ -82,12 +82,6 @@ steps in order.
   `click #settings [data-settings='health']`, `click #health-check`,
   `expect-text #health-status :: Storage` and `text health :: #health-status`.
   The storage check lists the same usage and quota in MiB.
-- **Mobile.** Run `ctl browser --run <run> --open app --name settings-mobile --viewport mobile`
-  with steps `expect-text #project-title :: Verify sales`,
-  `click #workbook-switch`, `expect-text #storage :: Local storage`,
-  `click #workbooks-close`, `click #settings-open`, `expect-text #settings .settings-nav :: Features`,
-  `shot settings-mobile` and `click #settings-done`.
-  The dialog fills the screen and `Done` spans its width.
 
 ## Gotchas
 

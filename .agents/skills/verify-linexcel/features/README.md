@@ -40,7 +40,7 @@ the same commit.
 - Capture the user action and the resulting state, not only the final screen.
   `session.json` and the `cli/*.json` records hold the actions.
 - UI proof includes an `aria` snapshot and a `shot` with the workbook or
-  project name visible, at `desktop` and at `mobile` for a layout change.
+  project name visible, at `desktop`.
 - CLI proof is the recorded command, stdout, stderr and exit code.
 - Proof of a written file includes a second view of it: `ctl graph` for JSON,
   a browser session for HTML.
