@@ -429,8 +429,9 @@ def test_a_walk_costs_what_its_limit_allows_not_what_the_workbook_holds(
             sheet.append([row, f"=$A$1*{row}", f"=SUM($A$1:A{row})"])
         book.save(f"fan{rows}.xlsx")
         argv = ["trace", f"fan{rows}.xlsx", "Fan!A:A", "--direction", "dependents"]
-        argv += ["--data-dir", "data"]
-        assert main(argv) == 0  # Builds the index, which is not what is measured.
+        # The build is not what is measured: it ends, however slow the machine.
+        argv += ["--data-dir", "data", "--seconds", "3600"]
+        assert main(argv) == 0
         tracemalloc.start()
         try:
             assert main(argv) == 0
