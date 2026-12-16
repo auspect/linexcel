@@ -17,8 +17,10 @@ browser = serve_tests.browser
 def test_mobile_index_escape_and_first_real_content(app):
     page, _, errors, _, _ = app
     open_cell_list(page)
-    first = page.locator("#node-list [data-node]").first.bounding_box()
-    assert first["y"] < page.viewport_size["height"] * 0.6
+    page.wait_for_function(
+        "document.querySelector('#node-list [data-node]')"
+        "?.getBoundingClientRect().top < innerHeight * 0.6"
+    )
     if page.viewport_size["width"] == 390:
         index = page.locator("#workspace-menu")
         assert page.locator("#rail-index").is_hidden()

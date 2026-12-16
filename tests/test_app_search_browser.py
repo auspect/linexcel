@@ -329,10 +329,9 @@ def test_ebitda_search_returns_exec_summary_b6_first_and_numeric_values_find_cel
         assert ids[0] == "Exec_Summary!B6", ids
         assert "Exec_Summary!A6" in ids, ids
         assert ids.index("Exec_Summary!B6") < ids.index("Exec_Summary!A6"), ids
-        label_color = first_node.locator(".node-label").evaluate(
-            "el => getComputedStyle(el).color"
+        playwright.expect(first_node.locator(".node-label")).to_have_css(
+            "color", "rgb(56, 74, 68)"
         )
-        assert label_color == "rgb(56, 74, 68)", label_color
 
         # 2. Numeric value search finds its cell and surfaces the saved value.
         search.fill("23,053,536.99")
@@ -887,7 +886,7 @@ def test_matched_column_label_displays_in_ink2_at_390px(browser, live_search_app
         playwright.expect(first).to_have_attribute("data-node", "Sales!B2")
         label = first.locator(".node-label")
         playwright.expect(label).to_have_text("Net Revenue")
-        assert label.evaluate("el => getComputedStyle(el).color") == "rgb(56, 74, 68)"
+        playwright.expect(label).to_have_css("color", "rgb(56, 74, 68)")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
     finally:
