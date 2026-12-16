@@ -125,6 +125,64 @@ def test_the_dialog_lists_adds_removes_and_exports(board, size, tmp_path):
     assert not page.failures
 
 
+def test_a_chosen_cell_or_capture_that_is_gone_does_not_block_the_report(board):
+    """A workbook imported again loses cells, and its images with them."""
+    page = board()
+    chosen = [{"id": "Board!B4", "label": ""}, {"id": "Board!Z99", "label": ""}]
+    page.evaluate(
+        "([key, value]) => localStorage.setItem(key, value)",
+        [f"linexcel-report:{page.project}", json.dumps(chosen)],
+    )
+
+    def with_old_report(route):
+        answer = route.fetch()
+        body = answer.json()
+        body["tasks"].append(
+            {
+                "id": "0" * 32,
+                "operation": "export_html",
+                "status": "failed",
+                "createdAt": 1,
+                "options": {
+                    "nodeIds": ["Board!B4"],
+                    "captureIds": ["1" * 32 + ":0"],
+                    "language": "en",
+                },
+            }
+        )
+        route.fulfill(response=answer, json=body)
+
+    page.route(f"**/api/projects/{page.project}", with_old_report)
+    page.reload()
+    pill(page, 2).click()
+    dialog = page.get_by_role("dialog", name="Investigation report")
+    generate = dialog.get_by_role("button", name="Generate HTML report")
+    generate.click()
+    shell.reads(dialog, "Chosen cell not found: Board!Z99")
+    dialog.get_by_role("button", name="Remove Board!Z99").click()
+    generate.click()
+    expect(dialog.get_by_role("link", name="Download HTML report")).to_be_visible(
+        timeout=30000
+    )
+
+
+def test_the_dialog_keeps_the_focus_while_the_page_refreshes(board):
+    page = board()
+    investigate(page, "Board!B4")
+    page.locator("#graph-add-report").click()
+    pill(page, 1).click()
+    remove = page.get_by_role("button", name="Remove Board!B4")
+    remove.focus()
+    page.get_by_role("dialog").get_by_role(
+        "button", name="Generate HTML report"
+    ).click()
+    remove.focus()
+    expect(page.get_by_role("link", name="Download HTML report")).to_be_visible(
+        timeout=30000
+    )
+    expect(remove).to_be_focused()
+
+
 def test_an_empty_report_says_how_to_fill_it(board):
     page = board()
     pill(page, 0).click()
@@ -164,15 +222,25 @@ def test_a_report_the_server_refuses_can_be_asked_again(board):
 
 def test_each_workbook_keeps_its_own_selection(browser, live, board):
     _, _, upload = live
+    other = upload("other.xlsx", shell.model_bytes())
     page = board()
     investigate(page, "Board!B4")
     page.locator("#graph-add-report").click()
-    expect(pill(page, 1)).to_be_visible()
-    other = upload("other.xlsx", shell.model_bytes())
-    page.reload()
+    pill(page, 1).click()
+    dialog = page.get_by_role("dialog", name="Investigation report")
+    dialog.get_by_role("button", name="Generate HTML report").click()
+    expect(dialog.get_by_role("link", name="Download HTML report")).to_be_visible(
+        timeout=30000
+    )
+    said = dialog.locator("#report-status").inner_text()
+    assert said
+    page.keyboard.press("Escape")
     open_project(page, other["id"])
     page.locator("#project-title").get_by_text("other").wait_for()
-    expect(pill(page, 0)).to_be_visible()
+    pill(page, 0).click()
+    expect(dialog.locator("#report-status")).to_have_text("")  # Not the other's.
+    expect(dialog.get_by_role("link", name="Download HTML report")).to_be_hidden()
+    page.keyboard.press("Escape")
     open_project(page, page.project)
     expect(pill(page, 1)).to_be_visible()
 
