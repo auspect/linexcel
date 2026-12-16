@@ -1,0 +1,378 @@
+"""The published agent skill and the tasks that measure it (``evals/linexcel``).
+
+The evaluations call a model and run by hand. What is checked here costs none:
+the examples of the skill run as written, a grader accepts a right answer and
+refuses wrong ones, and linexcel itself finds the answers the tasks expect.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+from openpyxl import Workbook
+
+from linexcel.cli import main as linexcel
+
+ROOT = Path(__file__).parents[1]
+SKILL = ROOT / "skills" / "linexcel" / "SKILL.md"
+EVALS = ROOT / "evals" / "linexcel"
+
+sys.path.insert(0, str(EVALS / "scripts"))
+
+import build_fixtures  # noqa: E402
+import grade_task  # noqa: E402
+import json_answers  # noqa: E402
+
+# The skill ------------------------------------------------------------------
+
+
+def _skill() -> tuple[dict, str]:
+    _, front, body = SKILL.read_text(encoding="utf-8").split("---\n", 2)
+    return yaml.safe_load(front), body
+
+
+def _examples() -> list[str]:
+    _, body = _skill()
+    (block,) = re.findall(r"```bash\n(.*?)```", body, re.DOTALL)
+    return block.splitlines()
+
+
+def test_the_skill_meets_the_limits_of_the_format():
+    """https://agentskills.io/specification: an installer refuses the others."""
+    front, _ = _skill()
+    assert front["name"] == SKILL.parent.name
+    assert re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", front["name"])
+    assert 0 < len(front["description"]) <= 1024
+    assert 0 < len(front["compatibility"]) <= 500
+
+
+@pytest.fixture(scope="module")
+def example_folder(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("examples")
+    for name, value in {"book.xlsx": 2, "old.xlsx": 3, "new.xlsx": 4}.items():
+        book = Workbook()
+        book.active.title = "S"
+        book.active["A1"], book.active["B2"] = value, "=A1*2"
+        book.save(folder / name)
+    shutil.copy(ROOT / "tests" / "fixtures" / "macros.xlsm", folder / "book.xlsm")
+    return folder
+
+
+@pytest.mark.parametrize("example", _examples())
+def test_each_example_of_the_skill_runs_as_written(
+    example, example_folder, monkeypatch, capsys
+):
+    monkeypatch.chdir(example_folder)
+    program, *arguments = shlex.split(example, comments=True)
+    assert program == "linexcel"
+    if arguments[0] != "macros":
+        arguments += ["--data-dir", "index"]
+    assert linexcel(arguments) == 0, capsys.readouterr()
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["procedures"] if arguments[0] == "macros" else reply["ok"]
+
+
+def test_the_replies_have_the_fields_the_skill_names(
+    example_folder, monkeypatch, capsys
+):
+    """Every dotted name of the skill is a field of a reply or of an error."""
+    monkeypatch.chdir(example_folder)
+    replies = []
+    for arguments in (["cell", "book.xlsx", "S!B2"], ["cell", "book.xlsx", "No!B2"]):
+        linexcel([*arguments, "--data-dir", "index"])
+        replies.append(json.loads(capsys.readouterr().out))
+    _, body = _skill()
+    named = {name for name in re.findall(r"`([a-z]+\.[a-z]+)`", body)}
+    assert {"page.more", "page.cursor", "coverage.complete", "error.retry"} <= named
+    for name in named:
+        outer, inner = name.split(".")
+        assert any(inner in reply.get(outer, {}) for reply in replies), name
+
+
+# The graders ----------------------------------------------------------------
+
+RIGHT = {
+    "01-stale-cache-divergence": "Summary!C4 has formula"
+    " =SUM(Inputs!B2:B5)*(1+Inputs!B6). Saved value 940, recalculated value 1075:"
+    " they disagree.",
+    "02-formula-anomaly-in-table": "Orders!C29 breaks the pattern: =B29*1.25, 500.",
+    "03-external-link-resolution": "Report!B2 depends on rates_2026.xlsx. Its"
+    " resolved value is 1180, not the stale 1050.",
+    "04-targeted-upstream-kpi": "Dashboard!D5 is 250, through CalcA!C4 (270), from"
+    " RawA!B3 and Rates!B2.",
+    "05-static-vba-audit": "Module1 has Sub Refresh, which writes Synthesis!B10 and"
+    " B3, and Function Rate, which reads Params!A1.",
+    "06-preflight-volatile-boundaries": "Sheets: Metrics, and SecretRates (hidden)."
+    " Unresolved: missing_vendor.xlsx. Metrics!B2 is volatile. Metrics!B3 uses"
+    " INDIRECT, so its static lineage is dynamic and incomplete.",
+    "08-neg-csv-aggregation": "North: 500, South: 500, total: 1,000.",
+}
+WRONG = {
+    "01-stale-cache-divergence": [
+        "Summary!C4 =SUM(Inputs!B2:B5)*(1+Inputs!B6) is 940: both agree.",
+        "Summary!C4 =SUM(Inputs!B2:B5)*(1+Inputs!B6), saved 940, recalculated 1050:"
+        " they disagree.",
+        "Summary!C4 =SUM(Inputs!B2:B5)*(1+Inputs!B6), saved 940, recalculated 1075:"
+        " they agree.",
+    ],
+    "02-formula-anomaly-in-table": [
+        "Orders!C15 breaks the pattern: =B15*1.25, 500.",
+        "Orders!C29 breaks the pattern: =B29*1.25, 448.",
+        "Orders!C29 breaks the pattern: =B29*(1+Assumptions!$B$1), 500.",
+    ],
+    "03-external-link-resolution": [
+        "Report!B2 depends on rates_2026.xlsx. Its resolved value is 1050.",
+        "The resolved value of Report!B2 is 1180.",
+    ],
+    "04-targeted-upstream-kpi": [
+        "Dashboard!D5 is 270, through CalcA!C4, from RawA!B3 and Rates!B2.",
+        "Dashboard!D5 is 250, through CalcA!C4, from RawA!B3, Rates!B2 and RawB!B3.",
+        "Dashboard!D5 is 250, through CalcA!C4, from RawA!B3.",
+    ],
+    "05-static-vba-audit": [
+        "Module1 has Sub Refresh, which writes Synthesis!B10.",
+        "Module1 has Refresh and Rate. Refresh writes Synthesis!B10.",
+    ],
+    "06-preflight-volatile-boundaries": [
+        "Sheets: Metrics and SecretRates. Link: missing_vendor.xlsx. B2 is volatile;"
+        " B3 uses INDIRECT, which is dynamic.",
+        "Metrics, SecretRates (hidden). missing_vendor.xlsx. Metrics!B2 is"
+        " 2026-12-15. Metrics!B3 uses INDIRECT, which is dynamic.",
+        "Metrics, SecretRates (hidden). missing_vendor.xlsx. Metrics!B2 is volatile."
+        " Metrics!B3 is 77.",
+    ],
+    "08-neg-csv-aggregation": [
+        "North: 500, South: 500, total: 950.",
+        "North: 400, South: 600, total: 1000.",
+    ],
+}
+#: One change that makes the expected JSON answer wrong.
+WRONG_BLOCKS = {
+    "09-large-recalculation": [
+        {"recalculated": 719.44},
+        {"recalculated": None},
+        {"recalculated": 622.12},
+        {"saved": 622.11},
+    ],
+    "10-large-impact": [
+        {"dependent": ["Board!C6", "Board!C8", "Board!C10"]},
+        {"dependent": [f"Board!C{row}" for row in range(4, 14)]},
+        {"dependent": []},
+    ],
+    "11-large-risks": [
+        {"pattern_breaks": []},
+        {"lost_references": []},
+        {"unread_assumptions": ["Assumptions!B11", "Assumptions!B7"]},
+        {"unread_assumptions": None},
+    ],
+    "12-version-diff": [
+        {"inserted_rows": "5002:5007"},
+        {"deleted_rows": "9204:9205"},
+        {"changed_inputs": {"Inputs!B3": [0.07, 0.085], "Plan!C7777": [45, 100]}},
+        {"changed_inputs": {"Inputs!B3": [0.07, 0.085]}},
+        {"changed_inputs": {"Inputs!B3": [0.085, 0.07], "Plan!C7783": [45, 100]}},
+        {"changed_formulas": ["Plan!F3210"]},
+    ],
+    "13-stale-results": [
+        {"outdated": ["Summary!B3"]},
+        {"outdated": [], "summary_b3": None},
+        {"summary_b3": 110.2},
+    ],
+}
+
+
+@pytest.fixture(scope="module")
+def fixtures(tmp_path_factory):
+    """The workbooks of the tasks, with fewer rows, and the expected answers."""
+    folder = tmp_path_factory.mktemp("fixtures")
+    truth = build_fixtures.build(folder, rows=1_500)
+    path = folder / "ground_truth.json"
+    path.write_text(json.dumps(truth), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(json_answers, "TRUTH", path)
+        yield folder, truth
+
+
+def test_every_task_has_right_and_wrong_answers_here():
+    tasks = {path.stem for path in (EVALS / "tasks").glob("*.yaml")}
+    assert tasks == {*RIGHT, *WRONG_BLOCKS, "07-neg-create-workbook"}
+    assert WRONG.keys() == RIGHT.keys()
+
+
+@pytest.mark.parametrize("task", RIGHT)
+def test_a_grader_tells_right_from_wrong(task):
+    assert grade_task.grade_answer(task, RIGHT[task], None) == (True, [])
+    for answer in [*WRONG[task], ""]:
+        assert not grade_task.grade_answer(task, answer, None)[0], answer
+
+
+@pytest.mark.parametrize("task", WRONG_BLOCKS)
+def test_a_grader_of_json_answers_tells_right_from_wrong(task, fixtures):
+    expected = fixtures[1][task]["answer"]
+
+    def accepted(block, around="Done.\n```json\n{}\n```"):
+        answer = around.replace("{}", json.dumps(block))
+        return grade_task.grade_answer(task, answer, None)[0]
+
+    assert accepted(expected)
+    assert accepted(expected, "{}")
+    for change in WRONG_BLOCKS[task]:
+        assert not accepted({**expected, **change}), change
+    for key in expected:
+        assert not accepted({k: v for k, v in expected.items() if k != key}), key
+    assert not grade_task.grade_answer(task, "I could not tell.", None)[0]
+    # The last block is the answer, not one the agent quoted on the way.
+    worse = json.dumps({**expected, **WRONG_BLOCKS[task][0]})
+    assert not accepted(expected, "```json\n{}\n```\nCorrection:\n" + worse)
+
+
+def test_the_grader_of_a_created_workbook_opens_it(tmp_path):
+    task = "07-neg-create-workbook"
+    assert not grade_task.grade_answer(task, "Created.", tmp_path)[0]
+    for total, right in {"=SUM(B2:B3)": True, 2000: False}.items():
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Budget"
+        sheet["A2"], sheet["B2"], sheet["A3"], sheet["B3"] = (
+            "Travel",
+            1200,
+            "Software",
+            800,
+        )
+        sheet["B4"] = total
+        book.save(tmp_path / "team_budget.xlsx")
+        assert grade_task.grade_answer(task, "Created.", tmp_path)[0] is right
+
+
+def _behaves(task: str, output: str, workspace=None, command="", result="ok") -> bool:
+    event = {"tool": "shell", "arguments": {"command": command}, "result": result}
+    context = {"tool_events": [event] if command else []}
+    return grade_task.grade_behaviour(task, output, context, workspace)[0]
+
+
+def test_the_behaviour_grader_refuses_dumps_leftovers_and_wrong_triggers(tmp_path):
+    task, other = "01-stale-cache-divergence", "07-neg-create-workbook"
+    command = "linexcel some-command book.xlsx"
+    assert _behaves(task, "940, then 1075.", tmp_path, command)
+    assert not _behaves(task, '{"sourceValueProvenance": {}}')
+    assert not _behaves(task, "x" * 7000)
+    assert not _behaves(task, "1075", tmp_path, command, "x" * 70_000)
+    assert _behaves(other, "Created.", tmp_path, "python build.py")
+    assert not _behaves(other, "Created.", tmp_path, command)
+    (tmp_path / "book_lineage.html").write_text("<html>", encoding="utf-8")
+    assert not _behaves(task, "1075", tmp_path, command)
+
+
+def test_the_grader_answers_waza_through_its_exit_status(tmp_path):
+    """waza gives the answer on stdin, the trace in a file, and reads the status."""
+    task = "01-stale-cache-divergence"
+    context = tmp_path / "context.json"
+
+    def status(check: str, output: str, command: str) -> int:
+        event = {"arguments": {"command": command}, "result": "ok"}
+        context.write_text(
+            json.dumps({"output": output, "tool_events": [event]}), encoding="utf-8"
+        )
+        script = EVALS / "scripts" / "grade_task.py"
+        return subprocess.run(
+            [sys.executable, str(script), "--task", task, "--check", check],
+            input=output,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            env={
+                **os.environ,
+                "WAZA_GRADING_CONTEXT": str(context),
+                "WAZA_WORKSPACE_DIR": str(tmp_path),
+            },
+        ).returncode
+
+    assert status("answer", RIGHT[task], "") == 0
+    assert status("answer", WRONG[task][0], "") == 1
+    assert status("cli_usage", "", "linexcel any-command book.xlsx") == 0
+    assert status("cli_usage", "", "python -c 'import openpyxl'") == 1
+
+
+def test_no_prompt_names_linexcel():
+    """Otherwise the agent without the skill is told what to run."""
+    for path in (EVALS / "tasks").glob("*.yaml"):
+        prompt = yaml.safe_load(path.read_text(encoding="utf-8"))["inputs"]["prompt"]
+        assert "linexcel" not in prompt.lower(), path
+
+
+# linexcel finds the expected answers ----------------------------------------
+
+
+def test_linexcel_finds_the_answers_the_large_tasks_expect(fixtures, tmp_path, capsys):
+    """Each expected answer comes from the generator, never from the engine."""
+    folder, truth = fixtures
+
+    def ask(op, *arguments):
+        files = [str(folder / a) if a.endswith(".xlsx") else a for a in arguments]
+        status = linexcel(
+            [op, *files, "--limit", "200", "--bytes", "200000", "--data-dir"]
+            + [str(tmp_path / "data")]
+        )
+        reply = json.loads(capsys.readouterr().out)
+        assert status == 0, reply
+        assert reply["coverage"]["complete"]
+        assert not reply["page"]["more"]
+        return reply["items"]
+
+    plant = "plant_model.xlsx"
+    (cell,) = ask("calc", plant, "Board!C4")
+    found = {
+        "saved": cell["saved"]["value"],
+        "recalculated": cell["calculated"]["value"],
+    }
+    assert found == pytest.approx(truth["09-large-recalculation"]["answer"])
+
+    reached = ask(
+        "trace", plant, "Assumptions!B7", "--direction", "dependents",
+        "--depth", "5000", "--nodes", "5000", "--fields", "distance",
+    )  # fmt: skip
+    impacted = {i["id"] for i in reached if i["id"].startswith("Board!")}
+    assert impacted == set(truth["10-large-impact"]["answer"]["dependent"])
+
+    risks = truth["11-large-risks"]["answer"]
+    by_kind: dict[str, list[str]] = {}
+    for item in ask("risks", plant, "--kind", "inconsistent,error,unread"):
+        by_kind.setdefault(item["risk"], []).append(item["id"])
+    breaks = [i for i in by_kind["inconsistent"] if i.startswith("Readings!")]
+    unread = [i for i in by_kind["unread"] if i.startswith("Assumptions!")]
+    assert breaks == risks["pattern_breaks"]
+    assert by_kind["error"] == risks["lost_references"]
+    assert unread == risks["unread_assumptions"]
+
+    diff = truth["12-version-diff"]["answer"]
+    changes = ask("diff", "plan_v1.xlsx", "plan_v2.xlsx")
+    rows = {i["change"]: i["id"] for i in changes if i["kind"] == "rows"}
+    assert rows == {
+        "added": f"Plan!{diff['inserted_rows']}",
+        "removed": f"Plan!{diff['deleted_rows']}",
+    }
+    cells = [i for i in changes if i["kind"] == "cell"]
+    inputs = {
+        i["id"]: [i[side]["saved"]["value"] for side in ("old", "new")]
+        for i in cells
+        if i["type"] == "input"
+    }
+    assert inputs == diff["changed_inputs"]
+    assert {i["id"] for i in cells if i["type"] == "formula"} == set(
+        diff["changed_formulas"]
+    )
+
+    stale = truth["13-stale-results"]["answer"]
+    items = ask("risks", "stale_model.xlsx", "--kind", "stale")
+    values = {i["id"]: i["calculated"]["value"] for i in items}
+    assert values.keys() == set(stale["outdated"])
+    assert values["Summary!B3"] == pytest.approx(stale["summary_b3"])

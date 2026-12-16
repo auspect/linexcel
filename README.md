@@ -529,7 +529,10 @@ Planned:
 | [API reference](https://auspect.github.io/linexcel/api/result/)                         | `LineageResult`, `analyzer`, `aidoc`, `powerquery`, `external`, … |
 | [LLM documentation index (`llms.txt`)](https://auspect.github.io/linexcel/llms.txt)     | Machine-readable index of the docs with per-page Markdown links          |
 
-For coding agents and LLM tools, the documentation index is published at
+To let a coding agent ask about a workbook, install the
+[linexcel skill](https://auspect.github.io/linexcel/guide/agent-skill/) or the
+[MCP server](https://auspect.github.io/linexcel/guide/mcp/). The documentation index
+for LLM tools is published at
 [https://auspect.github.io/linexcel/llms.txt](https://auspect.github.io/linexcel/llms.txt).
 
 ## Sample output

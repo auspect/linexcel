@@ -1,0 +1,37 @@
+id: 05-static-vba-audit
+name: Static VBA macro audit
+description: Extract VBA modules, procedure names, and referenced worksheet cells without executing macros.
+tags:
+  - positive
+  - static-vba
+
+inputs:
+  prompt: |
+    Statically inspect the VBA macros in `vba_sample.xlsm` without executing any macros or opening Excel.
+    List every VBA module name, every procedure name, and which worksheet cells each procedure reads or writes.
+    Keep your response concise and do not leave HTML report files in the workspace.
+  files:
+    - path: vba_sample.xlsm
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "05-static-vba-audit", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "05-static-vba-audit", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "05-static-vba-audit", "--check", "cli_usage"]
+      timeout: 30

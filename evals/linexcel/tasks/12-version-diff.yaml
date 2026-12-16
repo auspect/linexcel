@@ -1,0 +1,40 @@
+id: 12-version-diff
+name: What changed between two versions of a plan
+description: Tell edits apart from the cells that only moved with inserted and deleted rows.
+tags:
+  - positive
+  - versions
+
+inputs:
+  prompt: |
+    `plan_v2.xlsx` is a newer version of `plan_v1.xlsx`. Rows were inserted and deleted between the two.
+    Report the inserted rows, the deleted rows, the typed inputs that changed and the formulas that were edited.
+    Leave out the inserted and deleted rows themselves when you list inputs and formulas, the formulas that only followed the rows that moved, and the results that changed because an input did.
+    End your answer with one fenced JSON block of this form. Give inserted rows and cells at their address in the new version, deleted rows at their address in the old one:
+    {"inserted_rows": "1:2", "deleted_rows": "3:4", "changed_inputs": {"Sheet!A1": [0, 1]}, "changed_formulas": ["Sheet!B1"]}
+  files:
+    - path: plan_v1.xlsx
+    - path: plan_v2.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "12-version-diff", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "12-version-diff", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "12-version-diff", "--check", "cli_usage"]
+      timeout: 30

@@ -1,0 +1,37 @@
+id: 10-large-impact
+name: Results affected by one input in a large workbook
+description: Follow an input through names, a hidden sheet and OFFSET to the results it feeds.
+tags:
+  - positive
+  - large
+
+inputs:
+  prompt: |
+    In `plant_model.xlsx`, which of the results `Board!C4:C13` depend on the input `Assumptions!B7`, directly or through other formulas, defined names and sheets?
+    End your answer with one fenced JSON block of this form:
+    {"dependent": ["Board!C1"]}
+  files:
+    - path: plant_model.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "10-large-impact", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "10-large-impact", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "10-large-impact", "--check", "cli_usage"]
+      timeout: 30
