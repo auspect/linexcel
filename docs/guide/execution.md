@@ -74,6 +74,11 @@ than continuing without supervision. macOS may reject an address-space limit
 smaller than the process's existing VM reservations; see
 [Apple's resource-limit implementation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_resource.c).
 
+!!! note "macOS is not tested"
+    No continuous-integration job runs on macOS. The macOS limit described above
+    is written from the implementation and its mocked tests on Linux; nothing
+    checks it on a real macOS machine.
+
 Linux analysis and `serve` worker subprocesses default to `MALLOC_ARENA_MAX=2`.
 This bounds glibc's allocation arenas and reduces virtual-address pressure when
 the native engine uses many threads or imports another workbook. An explicit

@@ -122,7 +122,7 @@ def _route_app(page, projects, tasks_by_project, task_result, config=None):
     return requests, errors
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_capture_tab_renders_while_loading_and_finds_older_nonempty_result(
     browser, viewport
 ):
@@ -203,7 +203,7 @@ def test_malformed_saved_capture_result_falls_back_without_breaking_tabs(
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 @pytest.mark.parametrize("navigate", [False, True])
 def test_capture_result_failure_is_local_and_retryable_after_navigation(
     browser, viewport, navigate

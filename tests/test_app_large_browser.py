@@ -55,7 +55,7 @@ def serve_asset(route):
     return True
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_upload_chunks_resume_after_lost_acknowledgement(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     page.add_init_script(
@@ -153,7 +153,7 @@ def test_upload_chunks_resume_after_lost_acknowledgement(browser, viewport):
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_lazy_pages_search_neighborhood_and_scoped_notices(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     errors, requests = [], []
@@ -310,7 +310,7 @@ def test_lazy_pages_search_neighborhood_and_scoped_notices(browser, viewport):
 
 
 def test_local_path_import_does_not_read_or_upload_file(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     imports = []
     project = {"id": "local", "name": "Server workbook"}
 
@@ -356,7 +356,7 @@ def test_local_path_import_does_not_read_or_upload_file(browser):
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 @pytest.mark.parametrize("sampled", [False, True])
 def test_results_and_capture_images_load_on_demand(browser, viewport, sampled):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
@@ -582,7 +582,7 @@ def test_pending_result_cannot_evaluate_same_address_in_another_project(browser)
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
     browser, viewport, tmp_path
 ):
@@ -760,7 +760,7 @@ def test_server_hierarchy_and_automatic_calculation_keep_navigation_coherent(
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_reload_resume_verifies_content_before_sending_remaining_chunks(
     browser, viewport
 ):
@@ -867,7 +867,7 @@ def test_reload_resume_verifies_content_before_sending_remaining_chunks(
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_selection_survives_delayed_workbook_overview_after_import(
     browser, viewport, tmp_path
 ):

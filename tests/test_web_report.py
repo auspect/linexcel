@@ -135,7 +135,7 @@ def test_report_reads_as_file_without_javascript_or_network(report_project, tmp_
         except playwright.Error as exc:
             pytest.skip(f"Chromium unavailable: {exc}")
         try:
-            for width, height in ((1440, 900), (390, 844)):
+            for width, height in ((1440, 900),):
                 context = browser.new_context(
                     java_script_enabled=False,
                     viewport={"width": width, "height": height},

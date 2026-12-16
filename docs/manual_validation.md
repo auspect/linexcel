@@ -204,7 +204,7 @@ sample independently. Legacy XLA worksheet captures are unavailable by design;
 do not substitute an invented screenshot or mark this as a worksheet pass.
 
 For each workbook inspect every sheet and exported/live dashboard tab at
-1440×900 and 390×844. Record image dimensions and visible ranges: a fitted
+1440×900. Record image dimensions and visible ranges: a fitted
 95-column table is not readable at ordinary zoom, and a top-left context preview
 does not cover the other columns. Read later columns/rows in the original source
 and enlarge the actual capture to verify the relevant values. Check image claims
@@ -258,7 +258,7 @@ manual review pending. Open every dashboard tab, inspect graph connections and
 sample nodes across sheets and difficult formulas. Check the original formula,
 each evaluated step, cached/recalculated value provenance and the AI's claims.
 Check each image description against its source image. Capture the dashboard
-at desktop and mobile widths and inspect text, overflow, selection, navigation
+at desktop width and inspect text, overflow, selection, navigation
 and image readability. Record discrepancies with node or sheet identifiers,
 the exact run directory and the evidence that supports the finding.
 

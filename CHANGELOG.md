@@ -104,6 +104,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Continuous integration no longer runs the tests on macOS, and the browser
+  tests, the layout invariants and the validation scripts no longer check phone
+  sizes (390 px and narrower). Linux (Python 3.11 to 3.14) and Windows are
+  unchanged. The responsive rules of the application are untouched; they are
+  simply no longer tested. The visual review that `AGENTS.md` asks for is at
+  1440×900, in English and French. The README and the execution guide say that
+  the macOS memory limit is not tested.
 - The web application has three views instead of seven tabs. **Lineage** holds
   the graph of a cell, the map of the sheets and the list of cells, beside one
   record of the selected cell; **Sheets** holds the sheet grid, Datasette and

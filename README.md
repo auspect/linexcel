@@ -345,7 +345,9 @@ tree's memory cap. Linux and other supported Unix systems except macOS use
 per-process address-space limits; aggregate renderer memory requires host
 container/cgroup limits. macOS instead samples process-group resident memory
 and stops the group on an observed breach. Its sampled budget can be exceeded
-between polls and is not a hard allocation cap. See the
+between polls and is not a hard allocation cap. macOS is not tested: no
+continuous-integration job runs on it, so this behaviour is not checked on every
+change. See the
 [platform memory semantics](https://auspect.github.io/linexcel/guide/execution/). Upload reads,
 graph pages and task-result previews are bounded. LibreOffice temporary disk use
 and overall service resources also require host resource limits.

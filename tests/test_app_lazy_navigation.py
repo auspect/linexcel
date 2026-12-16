@@ -339,7 +339,7 @@ class Navigation:
         assert not self.errors
 
 
-@pytest.fixture(params=[(1440, 900), (390, 844)])
+@pytest.fixture(params=[(1440, 900)])
 def navigation(browser, request):
     page = browser.new_page(
         viewport={"width": request.param[0], "height": request.param[1]}

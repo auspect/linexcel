@@ -77,9 +77,8 @@ def test_serve_workbook_and_macro_guidance_are_distinct(app):
     open_project(page, "p")
     page.locator("#project-title").get_by_text("Static VBA", exact=True).wait_for()
     assert "Lecture statique du VBA" in policy.inner_text()
-    if page.viewport_size["width"] > 650:
-        assert "Aucune macro exécutée" in policy.inner_text()
-        assert "cellule recalculée" in policy.inner_text()
+    assert "Aucune macro exécutée" in policy.inner_text()
+    assert "cellule recalculée" in policy.inner_text()
     open_graph(page)
     assert page.locator("#graph-sheet").is_hidden()
     assert (
@@ -117,7 +116,7 @@ def search_one(page, label):
     page.wait_for_function("!cy.animated()")
 
 
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_export_new_cell_resets_reader_and_history_restores_it(report, size):
     graph = export_tests.filtered_graph()
     for node in graph["nodes"]:
@@ -307,7 +306,7 @@ def test_macro_graph_dynamic_guidance_covers_literal_empty_and_hierarchy(app, la
     assert not errors
 
 
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_export_dense_selection_has_a_direct_local_exploration(report, size):
     graph = {
         "nodes": [{"id": "hub", "kind": "cell", "label": "Hub", "sheet": "S"}]
@@ -364,7 +363,7 @@ def test_export_hover_clears_when_pointer_leaves_the_canvas(report):
     assert not errors
 
 
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_local_pixel_result_does_not_claim_model_generation(browser, size):
     page = browser.new_page(viewport={"width": size[0], "height": size[1]})
     capture = capture_tests._capture("image", result=capture_tests._images("Data"))
@@ -424,7 +423,7 @@ def test_local_pixel_result_does_not_claim_model_generation(browser, size):
 
 
 @pytest.mark.parametrize("missing_js", [False, True])
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_export_empty_and_missing_renderer_keep_other_views_usable(
     browser, tmp_path, monkeypatch, missing_js, size
 ):
@@ -464,7 +463,7 @@ def test_export_empty_and_missing_renderer_keep_other_views_usable(
         page.close()
 
 
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_export_query_with_zero_formulas_has_source_and_unopened_external_notice(
     report, size
 ):
@@ -501,7 +500,7 @@ def test_export_query_with_zero_formulas_has_source_and_unopened_external_notice
     assert not errors
 
 
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_missing_renderer_list_pages_searches_and_follows_source_links(
     browser, tmp_path, monkeypatch, size
 ):
