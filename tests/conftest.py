@@ -48,6 +48,19 @@ def lineage_excel() -> bytes:
 
 
 @pytest.fixture(autouse=True, scope="session")
+def own_data_directory(tmp_path_factory):
+    """Keep the indexes of the commands out of the home of who runs the tests.
+
+    ``linexcel analyze`` and the questions build one where no ``--data-dir`` is
+    given. A test that starts a process of its own has to give it one.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        folder = tmp_path_factory.mktemp("home") / ".linexcel"
+        patch.setattr("linexcel.file_index.DEFAULT_DATA_DIR", folder)
+        yield folder
+
+
+@pytest.fixture(autouse=True, scope="session")
 def slow_browser():
     """Run every browser page on a slowed processor when asked to.
 

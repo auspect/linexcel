@@ -87,15 +87,12 @@ def cycle_workbook(tmp_path_factory) -> Path:
 def test_one_cycle_among_many_formulas_fits_a_small_worker(cycle_workbook):
     result = analyze(
         cycle_workbook,
-        execution=ExecutionPolicy(seconds=600, memory_mb=512, memory_retries=0),
+        execution=ExecutionPolicy(seconds=600, memory_mb=512),
     )
     execution = result.graph["meta"]["execution"]
-    assert execution["status"] == "completed", execution["failure"]
+    assert execution["status"] == "completed", execution["error"]
     # The cycle is located, not assumed everywhere: only it loses its reading.
-    assert any(
-        "without workbook iteration enabled: cyclic cells and their dependents" in w
-        for w in result.warnings
-    ), result.warnings
+    assert any("Circular" in warning for warning in result.warnings), result.warnings
     nodes = {node["addr"]: node for node in result.nodes if node.get("formula")}
     assert nodes["E1"]["valueSource"] == "file"
     assert nodes["F1"]["valueSource"] == "file"

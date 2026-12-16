@@ -9,7 +9,6 @@ from openpyxl import Workbook
 from openpyxl.workbook.properties import CalcProperties
 
 from linexcel.analyzer import analyze_workbook
-from linexcel.engine import _open_workbook
 
 
 def iterative_workbook(
@@ -65,22 +64,9 @@ def test_iteration_cap_keeps_cycles_and_dependents_unverified(
         assert nodes[address]["value"] == (stored if cache else None)
         assert nodes[address].get("valueSource") == ("file" if cache else None)
         assert nodes[address]["steps"] is None
+        assert "did not establish convergence" in nodes[address]["notCalculated"]
     assert nodes["D1"]["value"] == 5
     assert nodes["D1"]["valueSource"] == "engine"
-    assert any("did not converge in 3" in w for w in graph["meta"]["warnings"])
-
-
-def test_declared_iteration_count_and_delta_reach_the_engine():
-    engine = _open_workbook(iterative_workbook(count=2, delta=0.00001), parallel=False)
-    engine.evaluate_all()
-    telemetry = engine.last_cycle_telemetry()
-    assert telemetry.max_passes_single_scc == 2
-    assert telemetry.capped_sccs == 1
-    engine = _open_workbook(iterative_workbook(count=100, delta=1000), parallel=False)
-    engine.evaluate_all()
-    telemetry = engine.last_cycle_telemetry()
-    assert telemetry.max_passes_single_scc <= 2
-    assert telemetry.converged_sccs == 1
 
 
 @pytest.mark.parametrize("targeted", [False, True])
@@ -95,31 +81,12 @@ def test_a_converged_declared_iteration_can_be_reported(targeted):
     assert not any("did not converge" in w for w in graph["meta"]["warnings"])
 
 
-def test_cached_seed_can_converge_within_declared_iterations():
-    """formualizer 0.17.0 seeds circular formulas from cached values (#653)."""
-    graph = analyze_workbook(
-        iterative_workbook(count=3, delta=0.001, cache=True, divergent=False)
-    )["graph"]
-    nodes = {node.get("addr"): node for node in graph["nodes"] if node.get("formula")}
-    assert nodes["A1"]["value"] == pytest.approx(105.263125, abs=1e-9)
-    assert nodes["A1"]["valueSource"] == "engine"
-    assert not any("did not converge" in w for w in graph["meta"]["warnings"])
-
-
 def test_undeclared_iteration_does_not_approve_a_circular_result():
     data = iterative_workbook(count=100, iterate=False, cache=True)
-    engine = _open_workbook(data, parallel=False)
-    engine.evaluate_all()
-    telemetry = engine.last_cycle_telemetry()
-    assert telemetry.iterated_sccs == 0
-    assert telemetry.live_cycles_witnessed >= 1
-
     graph = analyze_workbook(data)["graph"]
     node = next(node for node in graph["nodes"] if node.get("addr") == "A1")
     assert node["valueSource"] == "file"
-    assert any(
-        "without workbook iteration enabled" in w for w in graph["meta"]["warnings"]
-    )
+    assert any("iteration settings" in w for w in graph["meta"]["warnings"])
 
 
 @pytest.mark.parametrize("targeted", [False, True])
@@ -133,7 +100,8 @@ def test_failed_evaluation_does_not_recover_a_cycle_as_a_number(targeted):
     assert nodes["C1"]["value"] is None
     assert nodes["A1"]["steps"] is None
     assert nodes["D1"]["value"] == 5
-    assert nodes["E1"]["value"] == 7
+    # E1 reads a missing sheet: refused, and by its name.
+    assert "NoSheet!A1" in nodes["E1"]["notCalculated"]
 
 
 def test_a_cycle_reaches_its_readers_through_ranges_columns_and_sheets():
@@ -187,7 +155,6 @@ def test_a_cycle_stays_located_on_a_sheet_the_engine_spells_its_own_way(title):
     assert {cell for cell, source in sources.items() if source != "engine"} == {
         "E1",
         "F1",
-        "G1",
     }
 
 

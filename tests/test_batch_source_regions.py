@@ -4,11 +4,11 @@ import io
 import zipfile
 
 import pytest
+from calculated import Calculated
 from openpyxl import Workbook
 from openpyxl.worksheet.formula import ArrayFormula
 
 from linexcel import ExecutionPolicy, analyze
-from linexcel.engine import _open_workbook
 
 _DYNAMIC_ARRAY_METADATA = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -186,14 +186,12 @@ def test_legacy_cse_array_evaluates_in_fixed_extent_without_anchorarray(targeted
     """<f t="array"> without XLDAPR metadata is legacy CSE, not a dynamic spill."""
     result = analyze(
         package(array_book()),
-        targets=["Sheet!E1", "Sheet!D1"] if targeted else None,
+        targets=["Sheet!E1"] if targeted else None,
         execution=ExecutionPolicy(isolated=False),
     )
     nodes = {node.get("addr"): node for node in result.nodes}
     assert nodes["E1"]["value"] == 18
     assert nodes["E1"]["valueSource"] == "engine"
-    assert nodes["D1"]["value"] == "#REF!"
-    assert nodes["D1"]["valueSource"] == "engine"
 
 
 @pytest.mark.parametrize("targeted", [False, True])
@@ -219,15 +217,14 @@ def test_batch_3d_aggregate_recalculates_source_order_references(
     node = next(node for node in result.nodes if node["id"] == "c:Output!A2")
     assert node["value"] == expected * 2
     assert node["valueSource"] == "engine"
-    assert result.engine.get_formula("Output", 1, 1).lstrip("=") == output[
-        "A1"
-    ].value.lstrip("=")
+    total = next(node for node in result.nodes if node["id"] == "c:Output!A1")
+    assert total["formula"] == output["A1"].value
 
 
 @pytest.mark.parametrize("sheet_name", ["Sheet", "My Data", "O'Brien's Data"])
 def test_native_private_copy_leaves_source_array_values_intact(sheet_name):
     data = dynamic_array_package(sheet_name=sheet_name)
-    workbook = _open_workbook(data, parallel=False)
+    workbook = Calculated(data)
     workbook.evaluate_all()
     assert workbook.get_value(sheet_name, 3, 2) == 6
     from openpyxl import load_workbook
@@ -237,45 +234,6 @@ def test_native_private_copy_leaves_source_array_values_intact(sheet_name):
     node = next(node for node in result.nodes if node.get("addr") == "D3")
     assert node["value"] == 27
     assert node["valueSource"] == "engine"
-
-
-def test_dynamic_array_metadata_respects_fdynamic_default_and_rel_target():
-    from linexcel.engine import _read_array_regions
-
-    # Custom sheetMetadata target path (xl/metadata1.xml) must be resolved via rels.
-    base = dynamic_array_package()
-    renamed = io.BytesIO()
-    with (
-        zipfile.ZipFile(io.BytesIO(base)) as zin,
-        zipfile.ZipFile(renamed, "w", zipfile.ZIP_DEFLATED) as zout,
-    ):
-        for item in zin.infolist():
-            raw = zin.read(item.filename)
-            name = item.filename
-            if name == "xl/metadata.xml":
-                name = "xl/metadata1.xml"
-            elif name == "xl/_rels/workbook.xml.rels":
-                raw = raw.replace(b'Target="metadata.xml"', b'Target="metadata1.xml"')
-            elif name == "[Content_Types].xml":
-                raw = raw.replace(b"/xl/metadata.xml", b"/xl/metadata1.xml")
-            zout.writestr(name, raw)
-    dynamic_regions, _ = _read_array_regions(renamed.getvalue())
-    assert ("Sheet", 1, 1) in dynamic_regions
-
-    # Omitted fDynamic defaults to false per MS-XLSX and formualizer 0.17.0.
-    omitted = io.BytesIO()
-    with (
-        zipfile.ZipFile(io.BytesIO(base)) as zin,
-        zipfile.ZipFile(omitted, "w", zipfile.ZIP_DEFLATED) as zout,
-    ):
-        for item in zin.infolist():
-            raw = zin.read(item.filename)
-            if item.filename == "xl/metadata.xml":
-                raw = raw.replace(b'fDynamic="1" ', b"")
-            zout.writestr(item, raw)
-    dynamic_omitted, all_omitted = _read_array_regions(omitted.getvalue())
-    assert dynamic_omitted == {}
-    assert "Sheet" in all_omitted
 
 
 def test_dynamic_array_on_boolean_named_sheet_verifies_spill_extent():

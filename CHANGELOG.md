@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `linexcel analyze --nodes` (Python: `max_nodes`) sets the most formulas that get a
+  node of their own, 2,000 by default. The sheets share them, the others are counted
+  in one node of their sheet, and a warning names the limit. The command also takes
+  `--seconds`, `--storage-mb` and `--data-dir`, as the other commands do.
+- A formula that is not calculated says why in `notCalculated`, in the graph and in
+  its samples, with the reason that `linexcel calc` gives.
 - `linexcel risks book.xlsx` lists what deserves a second look in a workbook:
   numbers typed inside formulas, typed numbers no formula reads, cells that
   break a copied formula, saved errors and lost references, links to other
@@ -43,7 +49,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the workbook change. A build stops by itself after 50 seconds, keeps what
   it read and says how much time the rest needs. See
   [Ask one question at a time](docs/guide/cli.md#ask-one-question-at-a-time).
-  `linexcel analyze` is unchanged.
 - `linexcel trace`, `links` and `calc`, in the same form. `trace` lists what a
   cell reads, or what depends on it, nearest first: through ranges, names,
   tables, array formulas and the places `OFFSET` and `INDIRECT` lead to. It
@@ -84,6 +89,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `linexcel analyze` and `linexcel.analyze()` read the index of `linexcel serve` and
+  of the questions, and calculate with the evaluator of `linexcel calc`: one answer
+  for a cell, wherever it is asked. The graph keeps its shape and the names of its
+  nodes. What changes in it:
+  - `OFFSET` and `INDIRECT` are linked to the cells they lead to, and an unrelated
+    link to another workbook no longer keeps them from being calculated.
+  - A formula that `calc` refuses keeps its saved value, where `analyze` gave a
+    result of its own. That is one that reads a workbook that was not supplied, even
+    when Excel kept a value of it; a sheet or a name that does not exist; a function
+    the engine lacks, which was `#NAME?`; an implicit intersection that does not give
+    the saved result; a circular reference that does not converge.
+  - Typed values have the `valueSource` `file`, not `engine`: they are read, not
+    calculated. `formula` is spelled as in the file, not as the engine rewrites it.
+  - What a copied formula reads in another workbook is one node for all its cells,
+    such as `x:[Rates.xlsx]Data!A1:A40`.
+  - `meta.execution` has the `error` that stopped the analysis, with the command to
+    run next, and `phaseSeconds`. They replace `failure`, `diagnostic`, `operation`,
+    `attempts` and `phaseMetrics`.
+- `linexcel analyze` and `linexcel.analyze()` still stop after 120 seconds, and their
+  memory is a quarter of the machine's, at least 1,024 MiB, as for the other commands.
+  A command that a limit stops names the limit, prints the command that allows more,
+  writes what it has and exits with status 3. `--analysis-seconds` is still accepted
+  for `--seconds`.
+- A second `linexcel analyze` of the same workbook reuses its index, as do the
+  questions that follow.
 - The Nodes and Graph cell inspectors share one unified implementation: both
   display the cell's nearby human label alongside its coordinate, clickable
   formula reference chips that jump straight to each direct precedent, full
@@ -106,6 +136,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   queries), and disclose capped counts (`at least N` / `au moins N` · may be
   incomplete) in both the Nodes list and Graph search popover whenever a label
   or table cap is reached.
+
+### Removed
+
+- `ExecutionPolicy(memory_retries=...)` and `--memory-retries`: the sample of cells
+  they read after a memory failure is no longer needed, for `linexcel cell` reads
+  any cell. `ExecutionPolicy(isolated=False)` works in the process of the caller, and
+  `LineageResult.engine`, the live engine it gave, is gone.
+- The limits `max_cells_per_sheet`, `max_chain_depth` and `max_dense_cells` of
+  `linexcel.analyze()`, which bounded the reader it no longer has, and
+  `linexcel.analyzer.inspect_workbook()`. `linexcel inspect` says what a file
+  declares.
 
 ### Fixed
 

@@ -83,8 +83,8 @@ def _step(
     refused: list[tuple[str, str]] = []
 
     def calculate(node_id: str) -> dict[str, Any]:
-        compared: dict[str, str] = {}
-        result = _evaluate_index(store, node_id, _MAX_CLOSURE, compared=compared)
+        readings: dict[str, Any] = {}
+        result = _evaluate_index(store, node_id, _MAX_CLOSURE, readings=readings)
         # Its steps weigh far more than what is shown of it.
         shown = {k: result.get(k) for k in ("nodeId", "value", "valueKind")}
         if result["status"] != "completed":
@@ -94,9 +94,9 @@ def _step(
             settled[node_id] = "volatile"  # Never the same twice.
         else:
             settled[node_id] = result["comparison"]
-            for other, comparison in compared.items():
+            for other, reading in readings.items():
                 if other in cells:
-                    settled.setdefault(other, comparison)
+                    settled.setdefault(other, reading.comparison)
         return shown
 
     for node_id in reversed(cells):

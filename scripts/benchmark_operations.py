@@ -18,6 +18,47 @@ import time
 from pathlib import Path
 
 
+def get_process_working_set_bytes() -> tuple[int, int]:
+    """Return (current_working_set_bytes, peak_working_set_bytes) of the current process."""
+    if sys.platform == "win32":
+        import ctypes.wintypes
+
+        class PMC(ctypes.Structure):
+            _fields_ = [
+                ("cb", ctypes.wintypes.DWORD),
+                ("PageFaultCount", ctypes.wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        p = PMC()
+        p.cb = ctypes.sizeof(PMC)
+        fn = ctypes.windll.psapi.GetProcessMemoryInfo
+        fn.argtypes = [
+            ctypes.wintypes.HANDLE,
+            ctypes.POINTER(PMC),
+            ctypes.wintypes.DWORD,
+        ]
+        fn.restype = ctypes.wintypes.BOOL
+        ok = fn(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(p), p.cb)
+        if not ok:
+            return 0, 0
+        return int(p.WorkingSetSize), int(p.PeakWorkingSetSize)
+    else:
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        # On Linux ru_maxrss is in KiB, on macOS in bytes
+        peak = usage.ru_maxrss * 1024 if sys.platform != "darwin" else usage.ru_maxrss
+        return peak, peak
+
+
 def implementation_fingerprint() -> dict:
     """Bind measurements to source bytes even in a dirty development checkout."""
     from importlib.metadata import version
@@ -123,8 +164,6 @@ def worker(root: Path, cells: int):
     finally:
         store.close()
     if sys.platform == "win32":
-        from benchmark_lot2_dense_memory import get_process_working_set_bytes
-
         peak = get_process_working_set_bytes()[1]
     else:
         peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

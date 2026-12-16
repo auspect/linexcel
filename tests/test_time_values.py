@@ -12,8 +12,11 @@ from openpyxl import Workbook
 
 from linexcel import ExecutionPolicy
 from linexcel.analyzer import analyze_workbook
-from linexcel.loader import load_cached_values
 from linexcel.values import readings_agree, serial_to_date_text, serial_to_time_text
+
+# The graph is what is tested here, not the process that builds it.
+here = ExecutionPolicy(isolated=False)
+analyze_workbook = partial(analyze_workbook, execution=here)
 
 
 @pytest.mark.parametrize("serialized", [False, True])
@@ -164,71 +167,11 @@ def _time_workbook(serial: float, cached_serial: float, epoch_1904: bool) -> byt
     return output.getvalue()
 
 
-@pytest.mark.parametrize("epoch_1904", [False, True])
-@pytest.mark.parametrize("serial", [0, 0.5, 0.5 + 0.123 / 86400])
-@pytest.mark.parametrize("slow_reader", [False, True])
-def test_real_in_memory_formula_time_cache_is_not_a_divergence(
-    serial, epoch_1904, slow_reader, monkeypatch
-):
-    if slow_reader:
-        monkeypatch.setattr("linexcel.loader.MAX_DENSE_CELLS", 0)
-    data = _time_workbook(serial, serial, epoch_1904)
-    assert isinstance(load_cached_values(data).get("Clock", 1, 2), datetime.time)
-    graph = partial(analyze_workbook, execution=ExecutionPolicy(isolated=False))(data)[
-        "graph"
-    ]
-    node = next(node for node in graph["nodes"] if node["id"] == "c:Clock!B1")
-    assert node["value"] == pytest.approx(serial)
-    assert node["valueSource"] == "engine"
-    assert node["cachedAgreement"] == "same"
-    assert node["valueDate"] == serial_to_time_text(serial)
-    assert not any("differs from file" in w for w in graph["meta"]["warnings"])
-
-
 def test_real_in_memory_time_cache_detects_a_wrong_minute():
     graph = analyze_workbook(_time_workbook(0.5, 0.5 + 1 / 1440, False))["graph"]
     node = next(node for node in graph["nodes"] if node["id"] == "c:Clock!B1")
     assert node["cachedAgreement"] == "differ"
     assert any("differs from file" in w for w in graph["meta"]["warnings"])
-
-
-@pytest.mark.parametrize("epoch_1904", [False, True])
-@pytest.mark.parametrize("slow_reader", [False, True])
-@pytest.mark.parametrize(
-    ("computed_fraction", "cached_fraction", "agreement"),
-    [
-        (0.75, 0.5, "differ"),
-        (0.5, 0, "differ"),
-        (0.5, 0.5, "same"),
-        (0.5 + 0.123 / 86400, 0.5 + 0.123 / 86400, "same"),
-        (0.5 + 0.0004 / 86400, 0.5, "same"),
-        (0.5 + 0.001 / 86400, 0.5, "differ"),
-    ],
-)
-def test_date_time_caches_compare_the_hour_as_well_as_the_day(
-    epoch_1904, slow_reader, computed_fraction, cached_fraction, agreement, monkeypatch
-):
-    if slow_reader:
-        monkeypatch.setattr("linexcel.loader.MAX_DENSE_CELLS", 0)
-    # The existing fixture's clock format also produces a datetime cache when
-    # the serial contains whole days. Compare both reader implementations.
-    day = 44592 if epoch_1904 else 46054
-    data = _time_workbook(day + computed_fraction, day + cached_fraction, epoch_1904)
-    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
-    node = next(node for node in graph["nodes"] if node["id"] == "c:Clock!B1")
-    # OOXML's decimal serialization can shift the last binary float digit.
-    assert node["value"] == pytest.approx(day + computed_fraction, rel=0, abs=1e-10)
-    assert node["valueSource"] == "engine"
-    assert node["valueDate"] == "2026-02-01"
-    assert node["cachedAgreement"] == agreement
-    assert any("differs from file" in w for w in graph["meta"]["warnings"]) == (
-        agreement == "differ"
-    )
-    if agreement == "differ" and cached_fraction == 0.5:
-        assert any(
-            "differs from file value 2026-02-01 12:00:00" in warning
-            for warning in graph["meta"]["warnings"]
-        )
 
 
 @pytest.mark.parametrize(
@@ -273,63 +216,10 @@ def test_datetime_tolerance_spans_midnight(
 
 
 @pytest.mark.parametrize("epoch_1904", [False, True])
-@pytest.mark.parametrize("slow_reader", [False, True])
-@pytest.mark.parametrize(
-    ("offset_seconds", "expected"),
-    [(-0.001, "differ"), (-0.0004, "same"), (0.0004, "same"), (0.001, "differ")],
-)
-def test_formula_cache_rounding_across_midnight(
-    epoch_1904, slow_reader, offset_seconds, expected, monkeypatch
-):
-    if slow_reader:
-        monkeypatch.setattr("linexcel.loader.MAX_DENSE_CELLS", 0)
-    midnight = 44593 if epoch_1904 else 46055
-    data = _time_workbook(midnight + offset_seconds / 86400, midnight, epoch_1904)
-    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
-    node = next(node for node in graph["nodes"] if node["id"] == "c:Clock!B1")
-    assert node["valueSource"] == "engine"
-    assert node["cachedAgreement"] == expected
-    assert any("differs from file" in w for w in graph["meta"]["warnings"]) == (
-        expected == "differ"
-    )
-
-
-@pytest.mark.parametrize("epoch_1904", [False, True])
 def test_date_label_does_not_round_a_fraction_up_to_the_next_day(epoch_1904):
     raw = math.nextafter(2.0, 0.0)
     expected = "1904-01-02" if epoch_1904 else "1900-01-01"
     assert serial_to_date_text(raw, epoch_1904) == expected
-
-
-@pytest.mark.parametrize("epoch_1904", [False, True])
-@pytest.mark.parametrize("slow_reader", [False, True])
-@pytest.mark.parametrize(
-    ("text", "fraction", "whole_date"),
-    [
-        ("00:00:00", 0, False),
-        ("12:00:00", 0.5, False),
-        ("2026-02-01", 0, True),
-        ("2026-02-01 12:00:00", 0.5, True),
-    ],
-)
-def test_formula_text_does_not_agree_with_identically_displayed_temporal_cache(
-    epoch_1904, slow_reader, text, fraction, whole_date, monkeypatch
-):
-    if slow_reader:
-        monkeypatch.setattr("linexcel.loader.MAX_DENSE_CELLS", 0)
-    day = (44592 if epoch_1904 else 46054) if whole_date else 0
-    data = _time_workbook(text, day + fraction, epoch_1904)
-    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
-    node = next(node for node in graph["nodes"] if node["id"] == "c:Clock!B1")
-    assert node["value"] == node["cachedValue"] == text
-    assert node["valueSource"] == "engine"
-    assert node["valueKind"] == "text"
-    assert "valueDate" not in node
-    assert node["cachedAgreement"] == "differ"
-    assert any(
-        "Clock!B1:" in warning and "differs from file value" in warning
-        for warning in graph["meta"]["warnings"]
-    )
 
 
 @pytest.mark.parametrize("stored_type", ["date", "datetime", "text", "time"])

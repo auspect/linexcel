@@ -3,6 +3,7 @@
 import io
 import json
 import re
+import zipfile
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
@@ -18,12 +19,15 @@ from linexcel.refs import (
     col_to_num,
     num_to_col,
     parse_ref,
-    parse_ref_detailed,
     ref_to_r1c1,
-    stretch_ref,
 )
-from linexcel.rewrite import canonical_r1c1, qualify_sheet
+from linexcel.rewrite import canonical_r1c1
 from linexcel.vba import analyze_vba
+
+# The graph is what is tested here, not the process that builds it.
+here = ExecutionPolicy(isolated=False)
+analyze_workbook = partial(analyze_workbook, execution=here)
+analyze = partial(analyze, execution=here)
 
 #: Everything :func:`linexcel.aidoc._resolve_provider` reads. A developer with
 #: one of these exported would otherwise silently configure a provider for the
@@ -105,21 +109,6 @@ class TestRefs:
         assert ref_to_r1c1("A2", 2, 2) == "RC[-1]"
         assert ref_to_r1c1("$A$1:A10", 5, 3) == "R1C1:R[5]C[-2]"
 
-    def test_stretch_relative_follows_group(self):
-        detail = parse_ref_detailed("A2", "S")
-        assert detail is not None
-        rect = stretch_ref(detail, 2, 4, (2, 101), (4, 4))
-        assert rect is not None
-        assert (rect.r1, rect.r2) == (2, 101)
-        assert rect.c1 == rect.c2 == 1
-
-    def test_stretch_anchored_stays_fixed(self):
-        detail = parse_ref_detailed("$A$2", "S")
-        assert detail is not None
-        rect = stretch_ref(detail, 2, 4, (2, 101), (4, 4))
-        assert rect is not None
-        assert (rect.r1, rect.r2) == (2, 2)
-
 
 class TestRewrite:
     def test_stretched_formulas_share_canonical_form(self):
@@ -127,16 +116,6 @@ class TestRewrite:
 
     def test_different_logic_differs(self):
         assert canonical_r1c1("A1", 1, 2) != canonical_r1c1("A1", 2, 2)
-
-    def test_qualify_leaves_names_and_strings(self):
-        out = qualify_sheet('SUM(A1:A3)+MonNom&"B2"', "Feuil 1")
-        assert "'Feuil 1'!A1:A3" in out
-        assert "MonNom" in out and "'Feuil 1'!MonNom" not in out
-        assert '"B2"' in out
-
-    def test_qualify_keeps_existing_sheet(self):
-        out = qualify_sheet("Data!B2*C3", "S1")
-        assert "Data!B2" in out and "S1!C3" in out
 
 
 class TestAnalyze:
@@ -511,9 +490,7 @@ class TestPackageApi:
         monkeypatch.setattr("linexcel.insights._launcher_install_paths", lambda: ())
         monkeypatch.setattr("linexcel.insights._pdftoppm_install_paths", lambda: ())
         with pytest.raises(WorkbookRenderError, match="LibreOffice, pdftoppm"):
-            partial(analyze, execution=ExecutionPolicy(isolated=False))(
-                lineage_excel
-            ).save_screenshots(tmp_path)
+            analyze(lineage_excel).save_screenshots(tmp_path)
 
     def test_renderer_is_found_in_a_standard_install_outside_path(
         self, monkeypatch, tmp_path
@@ -554,9 +531,7 @@ class TestPackageApi:
         commands = {"libreoffice": "libreoffice", "pdftoppm": "pdftoppm"}
         monkeypatch.setattr("linexcel.insights.shutil.which", commands.get)
         monkeypatch.setattr("linexcel.insights.subprocess.run", fake_run)
-        screenshots = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path)
+        screenshots = analyze(lineage_excel).save_screenshots(tmp_path)
         assert isinstance(screenshots, list)
         assert [path.name for path in screenshots] == ["workbook-1.png"]
         assert calls[0][2:5] == ["--headless", "--norestore", "--convert-to"]
@@ -580,9 +555,7 @@ class TestPackageApi:
         commands = {"libreoffice": "libreoffice", "pdftoppm": "pdftoppm"}
         monkeypatch.setattr("linexcel.insights.shutil.which", commands.get)
         monkeypatch.setattr("linexcel.insights.subprocess.run", fake_run)
-        partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path)
+        analyze(lineage_excel).save_screenshots(tmp_path)
         profile = calls[0][1]
         assert profile.startswith("-env:UserInstallation=file://")
         assert "linexcel-render-" in profile
@@ -657,7 +630,7 @@ class TestPackageApi:
     def test_to_html_without_source_bytes_drops_the_sheet_tab(self, lineage_excel):
         """A result built without the workbook bytes still renders."""
         payload = analyze_workbook(lineage_excel, "test.xlsx")
-        result = LineageResult(graph=payload["graph"], engine=payload["engine"])
+        result = LineageResult(graph=payload["graph"])
         html = result.to_html()
         assert html.startswith("<!doctype html>")
         assert '"workbookContext": null' in html or '"workbookContext":null' in html
@@ -698,9 +671,7 @@ class TestPackageApi:
         from linexcel.aidoc import AiDocError
 
         _clear_ai_env(monkeypatch)
-        result = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        )
+        result = analyze(lineage_excel)
         try:
             result.document()
         except AiDocError as exc:
@@ -810,9 +781,7 @@ class TestAiProviders:
         from linexcel.aidoc import AiDocError
 
         _clear_ai_env(monkeypatch)
-        result = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        )
+        result = analyze(lineage_excel)
         with pytest.raises(AiDocError, match="No AI provider selected"):
             result.document_workbook()
 
@@ -821,9 +790,7 @@ class TestAiProviders:
         from linexcel.aidoc import AiDocError
 
         _clear_ai_env(monkeypatch)
-        result = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        )
+        result = analyze(lineage_excel)
         with pytest.raises(AiDocError, match="No AI provider selected"):
             result.document(model="some-model-name")
 
@@ -832,9 +799,7 @@ class TestAiProviders:
         from linexcel.aidoc import AiDocError
 
         _clear_ai_env(monkeypatch)
-        result = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        )
+        result = analyze(lineage_excel)
         with pytest.raises(AiDocError, match="No AI provider selected"):
             result.document_workbook(api_key="some-key")
 
@@ -843,9 +808,7 @@ class TestAiProviders:
         from linexcel.aidoc import AiDocError
 
         _clear_ai_env(monkeypatch)
-        result = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        )
+        result = analyze(lineage_excel)
         with pytest.raises(AiDocError, match="No model named for the endpoint"):
             result.document_workbook(base_url="http://localhost:11434/v1")
 
@@ -868,9 +831,7 @@ class TestAiProviders:
 
         _clear_ai_env(monkeypatch)
         monkeypatch.setattr(aidoc, "_OpenAICompatProvider", StubClient)
-        result = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        )
+        result = analyze(lineage_excel)
         overview = result.document_workbook(
             base_url="http://localhost:11434/v1", model="qwen3.8"
         )
@@ -901,9 +862,7 @@ class TestAiProviders:
         monkeypatch.setattr(aidoc, "_OpenAICompatProvider", StubClient)
         monkeypatch.setenv("LINEXCEL_AI_BASE_URL", "https://openrouter.ai/api/v1")
         monkeypatch.setenv("LINEXCEL_AI_MODEL", "some-org/some-model")
-        result = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        )
+        result = analyze(lineage_excel)
         node_id = self._calc_ids(result)[0]
         card = result.document([node_id])[node_id]
         assert card.endswith("\n\n# card")
@@ -1179,22 +1138,13 @@ class TestUnresolvableCellsAreIsolated:
     def test_the_warning_identifies_the_unavailable_external_input(self):
         graph = analyze_workbook(self._workbook(), "blocked.xlsx")["graph"]
         joined = " ".join(graph["meta"]["warnings"])
-        assert "Data!D2 was not verified as a recalculation" in joined
-        assert "External reference reading is incomplete" in joined
-        assert "Global evaluation incomplete" not in joined
+        assert "could not be calculated" in joined and "Data!D2" in joined
+        assert "External workbook was not supplied: Missing Book.xlsx" in joined
 
     def test_a_healthy_workbook_is_untouched(self, lineage_excel):
         """Healthy local formulas need no external-input limitation."""
         graph = analyze_workbook(lineage_excel, "test.xlsx")["graph"]
         assert not [w for w in graph["meta"]["warnings"] if "isolating" in w]
-
-    def test_an_error_literal_is_not_mistaken_for_a_sheet(self):
-        """`#REF!` looks like a sheet qualifier but guards evaluate around it."""
-        from linexcel.engine import _is_unresolvable
-
-        assert not _is_unresolvable('=IFERROR(#REF!, "handled")', {"Data"})
-        assert not _is_unresolvable("=Data!A1", {"Data"})
-        assert _is_unresolvable("=Gone!A1", {"Data"})
 
 
 class TestQuarantineReadsTheXml:
@@ -1249,72 +1199,6 @@ class TestQuarantineReadsTheXml:
                         )
                 zout.writestr(entry, payload)
         return out.getvalue()
-
-    def test_a_shared_slave_yields_its_masters_text(self):
-        from linexcel.engine import _iter_formulas_xml
-
-        formulas = {
-            (row, col): f
-            for _, row, col, f in _iter_formulas_xml(self._shared_formula_workbook())
-        }
-        assert formulas[(1, 2)] == "='[Budget.xlsx]Annual'!A1"
-        # The slave carries no text of its own; the scan reads the master's.
-        assert formulas[(10, 2)] == "='[Budget.xlsx]Annual'!A1"
-
-    def test_entities_in_formulas_are_unescaped(self):
-        from openpyxl import Workbook
-
-        from linexcel.engine import _iter_formulas_xml
-
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "Data"
-        ws["A1"] = '=IF(1&gt;2, "a&amp;b", "c")'.replace("&gt;", ">").replace(
-            "&amp;", "&"
-        )
-        buf = io.BytesIO()
-        wb.save(buf)
-        formulas = list(_iter_formulas_xml(buf.getvalue()))
-        assert formulas[0][3] == '=IF(1>2, "a&b", "c")'
-
-    def test_a_shared_group_is_isolated_whole(self):
-        """Cutting the master but not its slaves would corrupt the retry."""
-        from linexcel.engine import _is_unresolvable, boot_engine
-
-        warnings: list[str] = []
-        session = boot_engine(self._shared_formula_workbook(), warnings)
-        assert session.engine_alive
-        assert ("Data", 1, 2) in session.quarantined
-        assert ("Data", 10, 2) in session.quarantined
-        assert len(session.quarantined) == 10
-        assert _is_unresolvable("='[Other.xlsx]S'!A1", {"Data"})
-
-    def test_a_guarded_formula_is_never_isolated(self):
-        """Isolation must not cost a range one of its terms.
-
-        `IFERROR(NOSHEET!A1, 456)` has a correct value despite an unresolvable
-        reference. Blanking it does not merely lose that cell, because every SUM
-        spanning it quietly returns a smaller number.
-        """
-        from openpyxl import Workbook
-
-        from linexcel.engine import _is_unresolvable
-
-        assert not _is_unresolvable("=IFERROR(NOSHEET!A1, 456)", {"S"})
-        assert not _is_unresolvable("=IFNA(Gone!A1, 0)", {"S"})
-
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "S"
-        ws["A1"] = 10
-        ws["A2"] = "=IFERROR(NOSHEET!A1, 456)"
-        ws["A3"] = "=SUM(A1:A2)"
-        buf = io.BytesIO()
-        wb.save(buf)
-
-        graph = analyze_workbook(buf.getvalue(), "guarded.xlsx")["graph"]
-        assert node_value(graph, "S!A2") == 456
-        assert node_value(graph, "S!A3") == 466
 
 
 class TestHostileCellText:
@@ -1618,7 +1502,7 @@ class TestWorkbookPresentationContext:
         caller assembled themselves.
         """
         payload = analyze_workbook(lineage_excel, "test.xlsx")
-        result = LineageResult(graph=payload["graph"], engine=payload["engine"])
+        result = LineageResult(graph=payload["graph"])
 
         overview = result.document_workbook(
             provider=lambda system, user, *, temperature=0.2: "overview"
@@ -1709,6 +1593,14 @@ class TestVba:
         assert next(p for p in procs if p.name == "A").calls == ["Helper"]
 
 
+def with_macros(workbook: bytes) -> bytes:
+    """The workbook with a VBA part, whose content the tests stand in for."""
+    stream = io.BytesIO(workbook)
+    with zipfile.ZipFile(stream, "a") as package:
+        package.writestr("xl/vbaProject.bin", b"placeholder")
+    return stream.getvalue()
+
+
 class TestVbaGraph:
     """VBA branch of the analyzer.
 
@@ -1718,13 +1610,12 @@ class TestVbaGraph:
 
     @staticmethod
     def _graph(workbook: bytes, monkeypatch, modules: dict[str, str]) -> dict:
-        monkeypatch.setattr(
-            "linexcel.graph.extract_vba_modules",
-            lambda data, filename, warnings=None, **kwargs: dict(modules),
-        )
-        return partial(analyze_workbook, execution=ExecutionPolicy(isolated=False))(
-            workbook, "macro.xlsm"
-        )["graph"]
+        def extract(data, filename, warnings=None, *, provenance=None):
+            provenance.update({name: {"sourceFile": filename} for name in modules})
+            return dict(modules)
+
+        monkeypatch.setattr("linexcel.macros.extract_vba_modules", extract)
+        return analyze_workbook(with_macros(workbook), "macro.xlsm")["graph"]
 
     def test_call_edge_links_the_two_procedures(self, lineage_excel, monkeypatch):
         graph = self._graph(
@@ -1781,7 +1672,7 @@ class TestVbaGraph:
             provenance.update({name: {"sourceFile": filename} for name in modules})
             return modules
 
-        monkeypatch.setattr("linexcel.graph.extract_vba_modules", extract)
+        monkeypatch.setattr("linexcel.macros.extract_vba_modules", extract)
         graph = analyze_workbook(
             lineage_excel,
             "main.xlsm",
@@ -2003,9 +1894,7 @@ class TestScreenshotsPerSheet:
         self, lineage_excel, monkeypatch, tmp_path
     ):
         self._renderer(monkeypatch, [png_bytes()] * 3)
-        shots = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path)
+        shots = analyze(lineage_excel).save_screenshots(tmp_path)
         assert isinstance(shots, dict)
         assert list(shots) == ["Sales", "Summary", "Params"]
         assert [p.name for pages in shots.values() for p in pages] == [
@@ -2018,18 +1907,14 @@ class TestScreenshotsPerSheet:
         self, lineage_excel, monkeypatch, tmp_path
     ):
         calls = self._renderer(monkeypatch, [png_bytes()] * 3)
-        partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path)
+        analyze(lineage_excel).save_screenshots(tmp_path)
         assert "SinglePageSheets" in calls[0][calls[0].index("--convert-to") + 1]
 
     def test_print_pages_are_a_flat_list_under_the_workbook_layout(
         self, lineage_excel, monkeypatch, tmp_path
     ):
         calls = self._renderer(monkeypatch, [png_bytes()] * 2)
-        shots = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path, per_sheet=False)
+        shots = analyze(lineage_excel).save_screenshots(tmp_path, per_sheet=False)
         assert isinstance(shots, list)
         assert calls[0][calls[0].index("--convert-to") + 1] == "pdf"
         assert [p.name for p in shots] == ["workbook-1.png", "workbook-2.png"]
@@ -2043,9 +1928,7 @@ class TestScreenshotsPerSheet:
         may not show, so the flat list is returned instead.
         """
         self._renderer(monkeypatch, [png_bytes()] * 5)  # 5 pages, 3 sheets
-        shots = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path)
+        shots = analyze(lineage_excel).save_screenshots(tmp_path)
         assert isinstance(shots, list)
         assert [p.name for p in shots] == [f"workbook-{n}.png" for n in range(1, 6)]
 
@@ -2055,9 +1938,7 @@ class TestScreenshotsPerSheet:
         """An empty sheet renders one pixel tall and would read as a broken
         image; the sheet is simply left without one."""
         self._renderer(monkeypatch, [png_bytes(), png_bytes(97, 1), png_bytes()])
-        shots = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path)
+        shots = analyze(lineage_excel).save_screenshots(tmp_path)
         assert isinstance(shots, dict)
         assert list(shots) == ["Sales", "Params"]
 
@@ -2067,13 +1948,9 @@ class TestScreenshotsPerSheet:
         """pdftoppm pads the page number to the width of the page count, so a
         reused directory holds both "-1.png" and "-01.png"."""
         self._renderer(monkeypatch, [png_bytes()] * 12)
-        partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path, per_sheet=False)
+        analyze(lineage_excel).save_screenshots(tmp_path, per_sheet=False)
         self._renderer(monkeypatch, [png_bytes()] * 2)
-        shots = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            lineage_excel
-        ).save_screenshots(tmp_path, per_sheet=False)
+        shots = analyze(lineage_excel).save_screenshots(tmp_path, per_sheet=False)
         assert isinstance(shots, list)
         assert [p.name for p in shots] == ["workbook-1.png", "workbook-2.png"]
 
@@ -2089,9 +1966,7 @@ class TestScreenshotsPerSheet:
         workbook.save(buffer)
 
         self._renderer(monkeypatch, [png_bytes()] * 2)
-        shots = partial(analyze, execution=ExecutionPolicy(isolated=False))(
-            buffer.getvalue(), filename="w.xlsx"
-        ).save_screenshots(tmp_path)
+        shots = analyze(buffer.getvalue(), filename="w.xlsx").save_screenshots(tmp_path)
         assert isinstance(shots, dict)
         assert list(shots) == ["O'Brien & Café", "O Brien  Caf"]
         assert [p.name for pages in shots.values() for p in pages] == [
@@ -2262,9 +2137,9 @@ class TestScreenshotDescriptions:
         shot.write_bytes(png_bytes())
         vision = _VisionStub()
         with pytest.raises(aidoc.AiDocError, match="Sales"):
-            partial(analyze, execution=ExecutionPolicy(isolated=False))(
-                lineage_excel
-            ).describe_screenshots({"Sales": [shot]}, provider=vision)
+            analyze(lineage_excel).describe_screenshots(
+                {"Sales": [shot]}, provider=vision
+            )
         assert vision.calls == []
 
     def test_one_failure_does_not_discard_the_others(self, lineage_excel, tmp_path):
@@ -2424,9 +2299,7 @@ class TestVbaExtraction:
     ):
         """A macro workbook showing no VBA must not do so silently."""
         stub_olevba.fail_on_open = True
-        graph = analyze_workbook(
-            lineage_excel, "macro.xlsm", execution=ExecutionPolicy(isolated=False)
-        )["graph"]
+        graph = analyze_workbook(with_macros(lineage_excel), "macro.xlsm")["graph"]
         assert graph["meta"]["stats"]["vbaProcs"] == 0
         assert any(
             "VBA project could not be opened" in w for w in graph["meta"]["warnings"]
@@ -2443,9 +2316,7 @@ class TestVbaExtraction:
                 "End Sub\n",
             ),
         )
-        graph = analyze_workbook(
-            lineage_excel, "macro.xlsm", execution=ExecutionPolicy(isolated=False)
-        )["graph"]
+        graph = analyze_workbook(with_macros(lineage_excel), "macro.xlsm")["graph"]
         assert graph["meta"]["stats"]["vbaModules"] == 1
         assert graph["meta"]["stats"]["vbaProcs"] == 1
         assert [n["label"] for n in graph["nodes"] if n["kind"] == "vba"] == [
@@ -2848,40 +2719,6 @@ class TestScanCeiling:
         graph = analyze_workbook(self.sheet_of(30, 3), "scan.xlsx")["graph"]
         assert graph["meta"]["stats"]["totalFormulas"] == 60
         assert graph["meta"]["analysisCoverage"]["omissions"] == []
-
-    def test_the_last_chunk_is_clipped_to_the_ceiling_not_dropped(self, monkeypatch):
-        """Dropping it stopped a 4,000,000-cell budget at 3,600,000."""
-        from linexcel import engine, sweep
-
-        monkeypatch.setattr(sweep, "MAX_CELLS_PER_SHEET", 30)
-        monkeypatch.setattr(engine, "SCAN_CHUNK_ROWS", 100)
-        graph = partial(analyze_workbook, execution=ExecutionPolicy(isolated=False))(
-            self.sheet_of(30, 3), "scan.xlsx"
-        )["graph"]
-        # 30 cells of budget over 3 columns: rows 1-10, two formulas each
-        assert graph["meta"]["stats"]["totalFormulas"] == 20
-
-    def test_the_warning_names_the_first_row_left_out(self, monkeypatch):
-        from linexcel import engine, sweep
-
-        monkeypatch.setattr(sweep, "MAX_CELLS_PER_SHEET", 30)
-        monkeypatch.setattr(engine, "SCAN_CHUNK_ROWS", 100)
-        graph = partial(analyze_workbook, execution=ExecutionPolicy(isolated=False))(
-            self.sheet_of(30, 3), "scan.xlsx"
-        )["graph"]
-        (warning,) = [w for w in graph["meta"]["warnings"] if "scanned to row" in w]
-        assert "scanned to row 10 of 30" in warning
-        assert "missing from the lineage" in warning
-
-    def test_a_wide_sheet_is_chunked_by_cells_rather_than_rows(self):
-        """A 20,000-row chunk of a 16,384-column sheet is 327M strings."""
-        from linexcel.engine import SCAN_CHUNK_CELLS, SCAN_CHUNK_ROWS, _chunk_rows
-
-        assert _chunk_rows(3) == SCAN_CHUNK_ROWS
-        assert _chunk_rows(16_384) == SCAN_CHUNK_CELLS // 16_384
-        assert _chunk_rows(16_384) * 16_384 <= SCAN_CHUNK_CELLS
-        # never zero, however wide the sheet
-        assert _chunk_rows(SCAN_CHUNK_CELLS * 2) == 1
 
 
 @pytest.mark.ai

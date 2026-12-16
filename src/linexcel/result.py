@@ -21,8 +21,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, TextIO, cast
 
-from linexcel.analyzer import analyze_workbook
-from linexcel.execution import ExecutionPolicy
+from linexcel.analyzer import DEFAULT_STEP_SECONDS, ExecutionPolicy, analyze_workbook
+from linexcel.contract import QueryError
 from linexcel.limits import validate_limits
 from linexcel.viewer import render_html, wrap_iframe
 
@@ -58,18 +58,6 @@ def _write_json(out: TextIO, value: Any, indent: int | None, level: int = 0) -> 
             out.write(json.dumps(key, ensure_ascii=False) + ": ")
         _write_json(out, item, indent, level + 1)
     out.write(inner[: len(inner) - (indent or 0)] + ("}" if keyed else "]"))
-
-
-def _first_shot(shots: str | Path | Sequence[str | Path]) -> str | Path | None:
-    """The image standing for one sheet, whether it came alone or in a list.
-
-    A lone ``str`` is a path, not a sequence of characters: indexing it would
-    hand the model the letter ``C`` of ``C:\\shots\\Sales.png``.
-    """
-    if isinstance(shots, (str, Path)):
-        return shots
-    listed = list(shots)
-    return listed[0] if listed else None
 
 
 def _read_source(source: Source, filename: str | None) -> tuple[bytes, str]:
@@ -111,13 +99,16 @@ def analyze(
     refs_dir: str | Path | None = None,
     step_seconds: float | None = None,
     targets: Sequence[str] | None = None,
-    max_cells_per_sheet: int | None = None,
+    max_nodes: int | None = None,
     max_nodes_per_sheet: int | None = None,
-    max_chain_depth: int | None = None,
-    max_dense_cells: int | None = None,
     execution: ExecutionPolicy | None = None,
 ) -> LineageResult:
     """Analyze an Excel workbook and return a :class:`LineageResult`.
+
+    The graph comes from the index that ``linexcel trace``, ``links`` and
+    ``calc`` read, and its results are those of ``calc``: what it refuses to
+    calculate keeps the value saved in the file, with the reason in the
+    ``notCalculated`` of the node.
 
     Parameters
     ----------
@@ -126,96 +117,55 @@ def analyze(
     filename : str, optional
         Logical name (used for labels and VBA detection).
     verbose : bool, optional
-        Print per-phase timing to stderr.
+        Print the progress of the analysis to stderr.
     execution : ExecutionPolicy, optional
-        Default: isolated analysis with a 120-second budget and 2 GiB memory
-        limit. Source reading, AI, screenshots and exports are separate.
-        In isolated mode ``result.engine`` is None. Explicitly use
-        ``ExecutionPolicy(isolated=False)`` for the legacy live engine without
-        hard resource guarantees. Interrupted analysis returns a report whose
-        ``graph['meta']['execution']['status']`` explains the incomplete result.
+        The time and the memory it may take, those of ``linexcel index`` by
+        default. Source reading, AI, screenshots and exports are separate.
+        An analysis that a limit stops returns a graph whose
+        ``graph['meta']['execution']`` names the limit and what to run next.
     step_seconds : float, optional
-        Wall-clock ceiling on the step-by-step decomposition, in seconds
-        (default 300). Past it, cells keep their values and lose only their
-        breakdown, and a warning says so. ``None`` keeps the default; pass a
-        large number to let a dense workbook finish, or a small one to get a
-        report quickly.
+        Ceiling on the step-by-step decomposition, in seconds (default 300),
+        within the time of the analysis. Past it, cells keep their values and
+        lose only their breakdown, and a warning says so.
     refs_dir : str | Path, optional
         Folder holding the workbooks this one links to, and the add-ins whose
         VBA it calls. Without it a cell reading ``'[Budget.xlsx]Annual'!B4`` is
-        named but left unresolved; with it the referenced file is read and the
-        reference evaluates to the value it stands for. The report states, per
-        workbook, whether it was read from the folder, taken from the cache
-        Excel left in the file, or not read at all.
+        named and keeps its saved value; with it the referenced file is read
+        and the formula is calculated.
     targets : sequence of str, optional
-        Sheet-qualified cells (``["Sheet1!A1", ...]``). When given, only the
-        static upstream subgraph of these cells is traced and graphed;
-        the rest of the workbook is omitted from the lineage. No global
-        recalculation is requested, but dynamic references or a truncated
-        trace can make the engine evaluate precedents omitted from the graph.
-    max_cells_per_sheet, max_nodes_per_sheet : int, optional
-    max_chain_depth, max_dense_cells : int, optional
-        Non-negative integers; None keeps the default and zero is a real
-        ceiling. Cells bounds cache retention and formula extraction in row-major
-        order per sheet (targeted mode counts traced cells and rejects an
-        incomplete closure). Nodes bounds detailed formula groups, with excess
-        groups aggregated in a misc node; inputs and names are additional nodes.
-        Chain depth bounds only fallback precedent recovery. Dense cells controls
-        admission to the dense cache reader, including external files; external
-        reads also retain their separate 200,000-cell ceiling per sheet.
-        These are not global limits on native engine memory, work or runtime.
+        Sheet-qualified cells (``["Sheet1!A1", ...]``). When given, the graph
+        holds only what these cells depend on.
+    max_nodes, max_nodes_per_sheet : int, optional
+        How many formulas, each with its copies, get a node of their own, in
+        the workbook (default 2,000) and in each sheet (default 400). The rest
+        of a sheet is counted in one ``misc`` node, and a warning says so.
+        Inputs and names are additional nodes.
     """
-    validate_limits(
-        max_cells_per_sheet=max_cells_per_sheet,
-        max_nodes_per_sheet=max_nodes_per_sheet,
-        max_chain_depth=max_chain_depth,
-        max_dense_cells=max_dense_cells,
-    )
+    validate_limits(max_nodes=max_nodes, max_nodes_per_sheet=max_nodes_per_sheet)
     if execution is not None and not isinstance(execution, ExecutionPolicy):
         raise TypeError("execution must be an ExecutionPolicy")
     data, name = _read_source(source, filename)
     try:
-        kwargs = {} if step_seconds is None else {"step_seconds": step_seconds}
         payload = analyze_workbook(
             data,
-            filename=name,
+            name,
             verbose=verbose,
             refs_dir=refs_dir,
+            step_seconds=DEFAULT_STEP_SECONDS if step_seconds is None else step_seconds,
             targets=list(targets) if targets else None,
-            max_cells_per_sheet=max_cells_per_sheet,
+            max_nodes=max_nodes,
             max_nodes_per_sheet=max_nodes_per_sheet,
-            max_chain_depth=max_chain_depth,
-            max_dense_cells=max_dense_cells,
             execution=execution,
-            **kwargs,
         )
-    except MemoryError:
-        # This process ran out reading the worker's graph back: a limit to
-        # name (linexcel.cli), not a fault of the file.
-        raise
-    except Exception as exc:
-        # Frontière publique : transformer l'erreur brute (BadZipFile, Rust)
-        # en message clair sur le vrai problème.
-        from linexcel.macros import OLE_MAGIC
-
-        legacy_addin = name.lower().endswith(".xla") and data.startswith(OLE_MAGIC)
-        if not data[:4] == b"PK\x03\x04" and not legacy_addin:
-            raise ValueError(
-                f"{name!r} is not an Excel file (xlsx/xlsm/xlam or OLE xla). "
-                "Legacy .xls is not supported — re-save it as .xlsx first."
-            ) from exc
-        raise ValueError(f"Could not analyze {name!r}: {exc}") from exc
+    except QueryError as error:
+        raise ValueError(f"Could not analyze {name!r}: {error}") from error
     return LineageResult(
-        graph=payload["graph"],
-        engine=payload["engine"],
-        analysis_id=payload["analysisId"],
-        source_data=data,
-        filename=name,
+        payload["graph"], payload["analysisId"], source_data=data, filename=name
     )
 
 
 class LineageResult:
-    """Analysis result: deterministic graph + computation engine + renderers.
+    """Analysis result: deterministic graph + renderers.
 
     The object is directly displayable in a notebook (``_repr_html_``) and
     exposes the JSON graph, convenience accessors, standalone HTML export,
@@ -225,13 +175,11 @@ class LineageResult:
     def __init__(
         self,
         graph: dict[str, Any],
-        engine: Any,
         analysis_id: str | None = None,
         source_data: bytes | None = None,
         filename: str | None = None,
     ):
         self.graph = graph
-        self.engine = engine
         self.analysis_id = analysis_id or uuid.uuid4().hex[:16]
         self._by_id = {n["id"]: n for n in graph.get("nodes", [])}
         self._source_data = source_data

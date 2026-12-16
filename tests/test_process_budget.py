@@ -12,17 +12,15 @@ from types import SimpleNamespace
 import pytest
 from test_execution import workload
 
-from linexcel import ExecutionPolicy
 from linexcel import _process_budget as budget
-from linexcel.execution import run_isolated
 from linexcel.web import create_app
 
 
 def test_startup_uses_the_platform_memory_boundary(tmp_path):
-    command = budget.worker_command("linexcel._worker", tmp_path, 256)
+    command = budget.worker_command("linexcel.web_worker", tmp_path, 256)
     assert command[-1] == str(tmp_path)
     if os.name == "nt" or sys.platform == "darwin":
-        assert command[3:5] == ["-m", "linexcel._worker"]
+        assert command[3:5] == ["-m", "linexcel.web_worker"]
     else:
         assert command[3] == "-c"
         assert "resource.setrlimit(resource.RLIMIT_AS,(268435456,)*2)" in command[4]
@@ -32,10 +30,23 @@ def test_startup_uses_the_platform_memory_boundary(tmp_path):
 @pytest.mark.skipif(os.name == "nt", reason="Darwin uses POSIX process groups")
 def test_darwin_does_not_install_an_address_space_cap(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "darwin")
-    for module in ("linexcel._worker", "linexcel.web_worker"):
+    for module in ("linexcel.web_worker",):
         command = budget.worker_command(module, tmp_path, 128)
         assert command[3:5] == ["-m", module]
         assert all("setrlimit" not in argument for argument in command)
+
+
+def supervised(root, *, seconds=5, memory_mb=64):
+    """How a worker ends under the supervision that every command uses."""
+    (root / "ready").touch()
+    return budget.supervise(
+        "linexcel.web_worker",
+        root,
+        seconds=seconds,
+        memory_mb=memory_mb,
+        over_storage=lambda: False,
+        cancelled=threading.Event(),
+    )
 
 
 @pytest.fixture
@@ -99,38 +110,38 @@ def test_sampled_limit_and_peak_are_reported_without_claiming_a_hard_cap(monkeyp
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Darwin uses POSIX process groups")
-def test_analysis_stops_the_group_without_publishing_values(monkeypatch):
+def test_analysis_stops_the_group_without_publishing_values(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(budget, "_DarwinGroupRSS", lambda: lambda _: 65 * 2**20)
     children = workload(monkeypatch, "time.sleep(30)")
-    result = run_isolated(b"", {}, ExecutionPolicy(seconds=5, memory_mb=64))
-    evidence = result["graph"]["meta"]["execution"]
-    assert evidence["status"] == "memory_limit"
-    assert evidence["memoryPeakMiB"] == 65.0
-    assert evidence["failure"]["kind"] == "memory_limit"
-    assert "sampled limit" in evidence["failure"]["summary"]
-    assert not result["graph"]["nodes"]
+    run = supervised(tmp_path)
+    assert run.reason == "memory_limit"
+    assert run.evidence["memoryPeakMiB"] == 65.0
+    assert run.evidence["memoryLimitKind"] == "process_group_sampled_rss"
     assert all(child.poll() is not None for child in children)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Darwin uses POSIX process groups")
-def test_native_memory_failure_does_not_invent_a_sampled_limit_breach(monkeypatch):
+def test_native_memory_failure_does_not_invent_a_sampled_limit_breach(
+    monkeypatch, tmp_path
+):
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(budget, "_DarwinGroupRSS", lambda: lambda _: 32 * 2**20)
     workload(
         monkeypatch,
-        "(root/'result.json').write_text(json.dumps({'status':'memory_limit'}))",
+        "(root/'result.json').write_text(json.dumps({}))",
     )
-    evidence = run_isolated(
-        b"", {}, ExecutionPolicy(seconds=5, memory_mb=64, memory_retries=0)
-    )["graph"]["meta"]["execution"]
-    assert evidence["status"] == "memory_limit"
-    assert evidence["memoryPeakMiB"] == 32.0
-    assert "sampled limit" not in evidence["failure"]["summary"]
+    run = supervised(tmp_path)
+    assert run.reason is None
+    error = run.classified({"kind": "MemoryError", "message": "refused"})
+    assert (error["kind"], error["diagnostic"]) == ("memory_limit", "refused")
+    assert error["memoryPeakMiB"] == 32.0
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Darwin uses POSIX process groups")
-def test_monitor_failure_stops_analysis_instead_of_disabling_the_limit(monkeypatch):
+def test_monitor_failure_stops_analysis_instead_of_disabling_the_limit(
+    monkeypatch, tmp_path
+):
     def unreadable(_):
         raise PermissionError("Cannot supervise macOS worker memory")
 
@@ -138,7 +149,7 @@ def test_monitor_failure_stops_analysis_instead_of_disabling_the_limit(monkeypat
     monkeypatch.setattr(budget, "_DarwinGroupRSS", lambda: unreadable)
     children = workload(monkeypatch, "time.sleep(30)")
     with pytest.raises(PermissionError, match="Cannot supervise macOS worker memory"):
-        run_isolated(b"", {}, ExecutionPolicy(seconds=5, memory_mb=64))
+        supervised(tmp_path)
     assert all(child.poll() is not None for child in children)
 
 
@@ -314,7 +325,7 @@ def test_web_completed_worker_must_still_meet_deadline(
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Real libproc enforcement")
 @pytest.mark.parametrize("descendant", [False, True])
-def test_real_macos_group_memory_is_bounded(monkeypatch, descendant):
+def test_real_macos_group_memory_is_bounded(monkeypatch, tmp_path, descendant):
     allocate = (
         "import time\nvalues=[]\n"
         "for _ in range(256):\n"
@@ -332,9 +343,7 @@ def test_real_macos_group_memory_is_bounded(monkeypatch, descendant):
         else allocate
     )
     children = workload(monkeypatch, code)
-    evidence = run_isolated(
-        b"", {}, ExecutionPolicy(seconds=8, memory_mb=64, memory_retries=0)
-    )["graph"]["meta"]["execution"]
-    assert evidence["status"] == "memory_limit", evidence
-    assert evidence["memoryPeakMiB"] > 64
+    run = supervised(tmp_path, seconds=8)
+    assert run.reason == "memory_limit", run
+    assert run.evidence["memoryPeakMiB"] > 64
     assert all(child.poll() is not None for child in children)

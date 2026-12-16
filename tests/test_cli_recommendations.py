@@ -156,7 +156,7 @@ class TestRichSummary:
     def test_rich_degrades_to_plain_text_without_rich(
         self, workbook_path, monkeypatch, capsys
     ):
-        monkeypatch.setattr("linexcel.progress._rich_console", lambda: None)
+        monkeypatch.setattr("linexcel.cli._rich_console", lambda: None)
         assert main(["analyze", str(workbook_path), "--no-html", "--rich"]) == 0
         err = capsys.readouterr().err
         assert "Nodes:" in err
@@ -176,8 +176,11 @@ class TestRichSummary:
         b["meta"].pop("analyzedAt")
         a["meta"]["execution"].pop("elapsedSeconds")
         b["meta"]["execution"].pop("elapsedSeconds")
-        a["meta"]["execution"].pop("phaseMetrics")
-        b["meta"]["execution"].pop("phaseMetrics")
+        a["meta"]["execution"].pop("phaseSeconds")
+        b["meta"]["execution"].pop("phaseSeconds")
+        # The second one reads the index that the first one built.
+        assert b["meta"]["execution"].pop("index")["reused"] is True
+        a["meta"]["execution"].pop("index")
         # Resident-memory samples vary between executions, like their timings.
         a["meta"]["execution"].pop("memoryPeakMiB", None)
         b["meta"]["execution"].pop("memoryPeakMiB", None)

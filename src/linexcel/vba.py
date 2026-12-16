@@ -352,3 +352,28 @@ def analyze_vba(modules: dict[str, str]) -> list[VbaProc]:
         proc.refs = _find_refs(proc)
         proc.calls = _find_calls(proc, known, modules_by_name)
     return procs
+
+
+def resolve_call(
+    callee: str,
+    caller_module: str,
+    proc_ids: dict[str, str | None],
+    procs_by_name: dict[str, list[str]],
+) -> str | None:
+    """Resolve a VBA call to a procedure node id.
+
+    A callee already qualified with its module (``Module1.Taux``) resolves
+    directly. VBA looks an unqualified name up in the calling module first,
+    then in the other modules; a name declared by several other modules stays
+    unresolved rather than pointing at an arbitrary one. All lookups are
+    case-insensitive, as the language is.
+    """
+    if "." in callee:
+        return proc_ids.get(callee.lower())
+    same_module = f"{caller_module}.{callee}".lower()
+    if same_module in proc_ids:
+        return proc_ids[same_module]
+    candidates = procs_by_name.get(callee.lower(), [])
+    if len(candidates) == 1:
+        return proc_ids[candidates[0]]
+    return None

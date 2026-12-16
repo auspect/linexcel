@@ -807,7 +807,7 @@ def test_what_the_first_workbook_took_is_not_given_again(agent, monkeypatch):
 def killed(*_, seconds, **__):
     assert seconds == 1
     failure = {"kind": "timeout", "message": "stopped"}
-    return SimpleNamespace(failure=lambda _: failure)
+    return SimpleNamespace(failure=lambda _: failure, evidence={})
 
 
 def test_any_edit_of_the_rows_is_described_in_full():

@@ -972,10 +972,8 @@ def _uncalculated(
 # Requests -------------------------------------------------------------------
 
 
-def _checked(request: Request) -> Request:
-    """Refuse what cannot work, before anything is read or built."""
-    if request.op not in OPERATIONS:
-        raise _usage(request, f"Unknown command {request.op!r}.")
+def check_limits(request: Request) -> Request:
+    """Refuse a limit out of its bounds, with the command that has it at one."""
     for name, unit, least, most in (
         ("limit", "items", 1, MAX_ITEMS),
         ("max_bytes", "bytes", 1, MAX_BYTES),
@@ -1007,6 +1005,14 @@ def _checked(request: Request) -> Request:
             unit=unit,
             retry=replace(request, **{name: bound}) if bound else None,
         )
+    return request
+
+
+def _checked(request: Request) -> Request:
+    """Refuse what cannot work, before anything is read or built."""
+    if request.op not in OPERATIONS:
+        raise _usage(request, f"Unknown command {request.op!r}.")
+    check_limits(request)
     operation = OPERATIONS[request.op]
     if request.kind is not None:
         unknown = [name for name in request.kind if name not in operation.kinds]

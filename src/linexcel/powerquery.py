@@ -135,7 +135,7 @@ class Query:
         return [s for s in self.sources if s.kind not in ("table", "query")]
 
 
-def read_queries(data: bytes) -> list[Query]:
+def read_queries(data: bytes | Path) -> list[Query]:
     """Every query of a workbook, in the order the mashup declares them.
 
     An empty list means what it says: no Power Query in the file, or a mashup
@@ -197,10 +197,12 @@ def query_warning(queries: list[Query]) -> str | None:
     return " ".join(parts)
 
 
-def read_section(data: bytes) -> str | None:
+def read_section(data: bytes | Path) -> str | None:
     """The ``Section1.m`` text of the workbook's mashup, if it has one."""
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        with zipfile.ZipFile(
+            data if isinstance(data, Path) else io.BytesIO(data)
+        ) as zf:
             for part in zf.namelist():
                 if not re.fullmatch(r"customXml/item\d+\.xml", part):
                     continue

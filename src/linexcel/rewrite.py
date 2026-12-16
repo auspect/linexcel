@@ -13,7 +13,7 @@ import re
 
 import formualizer as fz
 
-from linexcel.refs import parse_ref, quote_sheet, ref_to_r1c1, split_sheet_prefix
+from linexcel.refs import parse_ref, ref_to_r1c1, split_sheet_prefix
 
 # An A1 cell inside a formula the tokenizer refused: optional sheet prefix,
 # any $ anchors. The lookarounds keep it from biting into a longer word, so
@@ -90,24 +90,3 @@ def canonical_r1c1(formula: str, row: int, col: int) -> str:
                 v = conv
         out.append(v)
     return "".join(out)
-
-
-def qualify_sheet(formula: str, sheet: str) -> str:
-    """Prefix all unqualified references with ``sheet``.
-
-    Allows evaluating ``=SUM(A1:A10)`` (written in Sheet1) from a scratch
-    sheet: ``=SUM(Sheet1!A1:A10)``.
-    """
-    try:
-        toks = _tokens(formula)
-    except Exception:
-        return formula
-    out: list[str] = []
-    for t in toks:
-        v = t.value
-        if _is_range_operand(t):
-            existing_sheet, _body = split_sheet_prefix(v)
-            if existing_sheet is None and parse_ref(v) is not None:
-                v = f"{quote_sheet(sheet)}!{v}"
-        out.append(v)
-    return "=" + "".join(out)

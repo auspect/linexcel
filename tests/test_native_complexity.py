@@ -2,11 +2,10 @@
 
 import subprocess
 import sys
-from types import SimpleNamespace
 
 import pytest
 
-from linexcel.engine import _evaluate_targets, _lexical_depth_bound
+from linexcel.engine import _lexical_depth_bound
 
 
 @pytest.mark.parametrize(
@@ -97,7 +96,10 @@ def test_parser_complexity_limits_keep_formula_cache_and_clean_cells(case):
 import io, zipfile
 import formualizer as fz
 from openpyxl import Workbook
-from linexcel.engine import boot_engine, is_too_deep
+import sys
+sys.path.insert(0, 'tests')
+from calculated import Calculated
+from linexcel.engine import is_too_deep
 case = {case!r}
 if case == "nesting":
     formula = "=" + "(" * 73 + "1" + ")" * 73
@@ -132,14 +134,14 @@ with zipfile.ZipFile(buffer) as src, zipfile.ZipFile(cached, "w") as dst:
             cell.find("{{*}}v").text = "99"
             content = ET.tostring(root)
         dst.writestr(item, content)
-session = boot_engine(cached.getvalue(), [])
-key = ("S", 1, 1)
+engine = Calculated(cached.getvalue())
 if parser_limited:
-    assert key in session.quarantined, session.quarantined
-    assert session.engine.get_value("S", 1, 1) == 99
+    assert engine.get_value("S", 1, 1) is None
+    assert "complexity limit" in engine.why("S", 1, 1)
+    assert engine.nodes["S!A1"]["value"] == 99
 else:
-    assert key not in session.quarantined, session.quarantined
-assert session.engine.get_value("S", 1, 2) == 5
+    assert engine.why("S", 1, 1) is None
+assert engine.get_value("S", 1, 2) == 5
 print("survived")
 """
     process = subprocess.run(
@@ -154,7 +156,9 @@ def test_large_flat_sum_and_700_term_chain_still_recalculate():
 import io
 import formualizer as fz
 from openpyxl import Workbook
-from linexcel.engine import boot_engine
+import sys
+sys.path.insert(0, 'tests')
+from calculated import Calculated
 w = Workbook(); w.active.title = 'S'
 w.active['A1'] = '=SUM(' + ','.join(['1'] * 3000) + ')'
 chain = '=' + '+'.join(['1'] * 700)
@@ -166,15 +170,12 @@ else:
     parser_limited = False
 w.active['B1'] = chain
 output=io.BytesIO(); w.save(output)
-session=boot_engine(output.getvalue(), [])
-assert session.engine.get_value('S',1,1) == 3000
-key = ('S', 1, 2)
+engine = Calculated(output.getvalue())
+assert engine.get_value('S',1,1) == 3000
 if parser_limited:
-    assert key in session.quarantined, session.quarantined
-    assert session.engine.get_value('S',1,2) == {'type': 'Error', 'kind': 'NImpl'}
+    assert 'complexity limit' in engine.why('S', 1, 2)
 else:
-    assert key not in session.quarantined, session.quarantined
-    assert session.engine.get_value('S',1,2) == 700
+    assert engine.get_value('S',1,2) == 700
 """
     process = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=30
@@ -188,7 +189,10 @@ def test_native_parser_height_boundary_is_respected_before_import(terms):
 import io
 import formualizer as fz
 from openpyxl import Workbook
-from linexcel.engine import boot_engine, is_too_deep
+import sys
+sys.path.insert(0, 'tests')
+from calculated import Calculated
+from linexcel.engine import is_too_deep
 formula = "=" + "+".join(["1"] * {terms})
 try:
     fz.parse(formula)
@@ -199,13 +203,11 @@ else:
 assert is_too_deep(formula) is parser_limited
 w = Workbook(); w.active.title = "S"; w.active["A1"] = formula
 output = io.BytesIO(); w.save(output)
-session = boot_engine(output.getvalue(), [])
-key = ("S", 1, 1)
+engine = Calculated(output.getvalue())
 if parser_limited:
-    assert key in session.quarantined, session.quarantined
+    assert 'complexity limit' in engine.why('S', 1, 1)
 else:
-    assert key not in session.quarantined, session.quarantined
-    assert session.engine.get_value("S", 1, 1) == {terms}
+    assert engine.get_value("S", 1, 1) == {terms}
 print("survived")
 """
     process = subprocess.run(
@@ -213,28 +215,3 @@ print("survived")
     )
     assert process.returncode == 0, process.stdout + process.stderr
     assert "survived" in process.stdout
-
-
-def test_target_limit_is_enforced_before_any_native_plan_or_evaluation():
-    class Engine:
-        def trace(self, *args, **kwargs):
-            return SimpleNamespace(
-                nodes={"S!A1": {}, "S!A999": {}},
-                truncation=SimpleNamespace(incomplete=False),
-            )
-
-        def get_eval_plan(self, *args):
-            pytest.fail("Rejected closure must not build a native evaluation plan")
-
-        def evaluate_cells(self, *args):
-            pytest.fail("Rejected closure must not be evaluated")
-
-    with pytest.raises(ValueError, match="Target evaluation was not started"):
-        _evaluate_targets(
-            Engine(),
-            {"S"},
-            [("S", 999, 1)],
-            [],
-            SimpleNamespace(step=lambda _: None),
-            max_cells_per_sheet=1,
-        )

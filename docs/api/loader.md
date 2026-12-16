@@ -1,3 +1,0 @@
-# linexcel.loader
-
-::: linexcel.loader

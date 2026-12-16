@@ -6,8 +6,8 @@ string that is really an error code. This module is the one place that decides
 what such a thing means: whether it counts as computed, whether two readings
 of it agree, and how it is written down for the report.
 
-Kept apart from the reading (:mod:`linexcel.loader`) and from the reasoning
-(:mod:`linexcel.analyzer`) because both need these answers and neither owns
+Kept apart from the reading (:mod:`linexcel.lazy_store`) and from the reasoning
+(:mod:`linexcel.report_graph`) because both need these answers and neither owns
 them.
 """
 
@@ -350,18 +350,6 @@ def _fmt_value(value: Any) -> str:
     if isinstance(value, datetime.datetime) and value.time() != datetime.time.min:
         return value.isoformat(sep=" ")
     return _date_text_of(value) or _excel_error_text(value) or str(value)
-
-
-def _jsonable(value):
-    if value is None or isinstance(value, (bool, int, float, str)):
-        is_nan_or_inf = value != value or value in (float("inf"), float("-inf"))
-        if isinstance(value, float) and is_nan_or_inf:
-            return str(value)
-        return value
-    error_text = _excel_error_text(value)
-    if error_text is not None:
-        return error_text
-    return str(value)
 
 
 # ──────────────────────────────────────────────

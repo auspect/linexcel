@@ -6,7 +6,7 @@ Prefer a shell? The same analysis runs from the
 ## Analyze a workbook
 
 Analysis is isolated and bounded by default. See [execution and compatibility](execution.md)
-for budgets, incomplete results and explicit access to the live engine.
+for its limits and for results that are incomplete.
 
 ```python
 from linexcel import analyze
@@ -42,12 +42,11 @@ print(result.warnings)
 
 Use actual sheet names and single-cell references from your workbook. Targets
 must be sheet-qualified; ranges such as `Summary!B4:B8` are not supported.
-Static upstream dependencies are traced across sheets without requesting
-global recalculation. Unrelated calculations are omitted from the lineage.
-Dynamic references (`INDIRECT`, `OFFSET`) and truncated traces can leave
-dependencies out of the graph even when the engine evaluates them; inspect
-warnings before treating the graph as complete. Targeting does not guarantee
-that workbook loading or memory use is limited to the traced cells.
+The graph then holds only what these cells depend on, across sheets, through
+names, tables, array formulas and the places `OFFSET` and `INDIRECT` lead to.
+A reference that could not be resolved is drawn under its own name, and
+`dependencyCompleteness` in `meta.analysisCoverage` is then `incomplete`. The
+whole workbook is still read once, to build its index.
 
 For an already generated report, use the [sheet selector](html.md#focus-on-a-worksheet)
 to focus the display on a worksheet, or search all analyzed nodes to locate
@@ -72,43 +71,26 @@ group rather than individual cell nodes. For a downstream impact review,
 analyze the whole workbook; an output-targeted graph contains only its traced
 upstream lineage and can omit other consumers of the same input.
 
-## Tune analysis limits
-
-The Python API accepts four optional non-negative integer ceilings. `None`
-keeps the default; `0` is a real ceiling. Invalid values fail before the source
-file is read.
+## Tune what the graph holds
 
 ```python
-result = analyze(
-    "workbook.xlsx",
-    max_cells_per_sheet=2_000_000,
-    max_nodes_per_sheet=600,
-    max_chain_depth=32,
-    max_dense_cells=5_000_000,
-)
+result = analyze("workbook.xlsx", max_nodes=5_000, max_nodes_per_sheet=1_000)
 print(result.graph["meta"]["analysisLimits"])
 ```
 
 | Parameter | Default | What it bounds |
 | --- | ---: | --- |
-| `max_cells_per_sheet` | 64,000,000 | Cached cells retained and formula cells visited, in row-major order per sheet. A partial last row is retained. |
-| `max_nodes_per_sheet` | 400 | Detailed formula groups. Excess groups share a `misc` node; inputs, names and other node kinds are additional. |
-| `max_chain_depth` | 24 | Precedent depth during fallback value recovery. An incomplete recovery leaves affected values unavailable or uses their file cache, without a calculated decomposition. |
-| `max_dense_cells` | 20,000,000 | Declared sheet size allowed through the dense cache reader. Larger primary workbooks use the lazy reader; larger external workbooks are refused. |
+| `max_nodes` | 2,000 | Formulas that get a node of their own in the workbook, each with its copies. The sheets share them, and a small sheet is not starved by a large one. |
+| `max_nodes_per_sheet` | 400 | The same, in one sheet. |
 
-In targeted analysis, the extraction ceiling counts cells in the traced closure,
-including distant cells without charging for gaps. If that closure exceeds the
-ceiling, analysis raises an error instead of returning an incomplete lineage.
-Cache retention still follows row-major order, so the cache of a distant target
-may be unavailable. External files also have an independent 200,000-cell ceiling
-per sheet; a file that exceeds it is refused rather than read partially.
+The formulas past these limits share one `misc` node in their sheet, which counts
+them, and a warning names the limit. Inputs, names and other kinds of nodes are
+additional. A copied formula that reads more than 60 separate places of a sheet is
+linked to one area around them, marked as approximate. `linexcel trace` and
+`linexcel cell` still answer for every cell.
 
-These extraction ceilings apply alongside the default isolated execution
-policy, which bounds worker runtime and memory. They do not independently bound
-native engine recalculation or AST depth. Truncation and fallback warnings must
-still be inspected; see [execution budgets](execution.md).
-`linexcel.analyzer.inspect_workbook(data, **limits)` accepts the same options;
-its `ceilings` and `recoveryDepth` fields describe the planned limits.
+`None` keeps the default, `0` is a real ceiling, and an invalid value fails before
+the source file is read. Time and memory have [limits of their own](execution.md).
 
 ## JSON export
 

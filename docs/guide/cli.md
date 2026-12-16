@@ -34,23 +34,48 @@ Progress, statistics and warnings go to **stderr**, so `-` is safe to pipe:
 linexcel analyze workbook.xlsx --json - --no-html | jq '.meta.stats'
 ```
 
+The graph comes from the index that [the questions below](#ask-one-question-at-a-time)
+read, and its results are those of `linexcel calc`. The index is built at the
+first command about a workbook and reused by all the others, until the bytes of
+the workbook change.
+
+| Option | |
+|---|---|
+| `--nodes N` | Most formulas that get a node of their own, each with its copies (default 2,000, and 400 for one sheet). The others are counted in one node of their sheet, and a warning says so. |
+| `--target SHEET!A1` | Only what feeds this cell. Repeatable. |
+| `--refs-dir DIR` | The workbooks and add-ins this one refers to. |
+| `--time-budget SECONDS` | Ceiling on the step-by-step breakdown of the formulas (default 300), within `--seconds`. |
+| `--data-dir DIR` | Where the index is kept (default `~/.linexcel`). |
+
 ## Before committing to a long run
 
-`--dry-run` inspects declared dimensions, external links and extraction ceilings.
-Declared dimensions are not occupied-cell counts, and file size cannot predict
-execution time. No ETA is displayed.
+`--dry-run` reads the sheets, the area each one declares and the linked
+workbooks, and stops there. A declared area is not a count of cells, and the
+size of a file cannot predict how long it takes: no ETA is displayed.
 
 ```bash
 linexcel analyze workbook.xlsx --dry-run
-linexcel analyze workbook.xlsx --analysis-seconds 120 --memory-mb 2048 -v
+linexcel analyze workbook.xlsx --seconds 600 --memory-mb 4096 -v
 ```
 
-Normal analysis is isolated with a configurable 120-second budget. AI,
-screenshots and export have separate limits. `--time-budget` remains the
-cooperative decomposition limit, not the hard analysis deadline. See
-[execution budgets](execution.md) for statuses, compatibility and platform
-memory semantics. Interrupted CLI analyses export diagnostics with exit code 3;
-cancellation exits 130 without starting optional stages.
+An analysis stops by itself after 120 seconds, where the questions below stop after
+50, and within the same memory: a quarter of the machine's, at least 1,024 MiB.
+`--seconds`, `--memory-mb` and `--storage-mb` raise these limits. AI,
+screenshots and export are not counted in them.
+
+A command that a limit stopped says which one, its value and what to run next:
+
+```text
+linexcel: The index had 84 s of it. The time allowed ran out: --seconds is 120 s.
+What was read is kept, but a build starts from the beginning: allow it about 240 s,
+with a tool that waits as long or in the background.
+retry: linexcel analyze workbook.xlsx --json graph.json --seconds 3600
+```
+
+It still writes what it has, without starting AI or screenshots, and exits with
+status 3. `meta.execution.error` of the JSON holds the same message, limit and
+command. Status 2 means that the request or the file must change, and 130 that
+the command was interrupted. See [execution](execution.md).
 
 ## Ask one question at a time
 

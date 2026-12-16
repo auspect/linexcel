@@ -22,9 +22,9 @@ from openpyxl.formula.translate import Translator
 
 from linexcel.contract import Clock, Row
 from linexcel.facts import calculated_value, cell_facts
+from linexcel.lazy import VOLATILE_FUNCTIONS
 from linexcel.lazy_store import WorkbookIndex
 from linexcel.refs import Rect, a1, parse_ref, quote_sheet
-from linexcel.resolver import VOLATILE_FUNCTIONS
 from linexcel.structured_refs import formula_tokens
 from linexcel.values import EXCEL_ERRORS
 

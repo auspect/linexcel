@@ -7,7 +7,6 @@ from openpyxl import Workbook
 from openpyxl.worksheet.table import Table
 
 from linexcel import ExecutionPolicy, analyze
-from linexcel.engine import _find_unresolvable
 
 
 def table_package(formula, *, row=1, column=5):
@@ -102,18 +101,3 @@ def test_formulatext_and_dependents_are_unverified(targeted):
         assert nodes[cell].get("valueSource") != "engine"
     assert nodes["B1"]["value"] == "FORMULATEXT(A1)"
     assert nodes["B1"]["valueSource"] == "engine"
-
-
-def test_retry_keeps_supported_3d_and_table_formulas():
-    book = Workbook()
-    book.active.title = "Jan"
-    book.active["A1"] = 1
-    book.create_sheet("Feb")["A1"] = 2
-    book.create_sheet("Mar")["A1"] = 3
-    book.create_sheet("Output")["A1"] = "=SUM(Jan:Mar!A1)"
-    stream = io.BytesIO()
-    book.save(stream)
-    assert _find_unresolvable(stream.getvalue(), set(book.sheetnames)) == {}
-    assert (
-        _find_unresolvable(table_package("=SUM(SalesTable[Amount])"), {"Tables"}) == {}
-    )

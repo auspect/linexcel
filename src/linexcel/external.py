@@ -23,7 +23,6 @@ unless a caller names the folder.
 
 from __future__ import annotations
 
-import datetime
 import io
 import re
 import zipfile
@@ -33,8 +32,6 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 
-from linexcel.limits import limit_or_default
-from linexcel.loader import MAX_DENSE_CELLS, declared_cells
 from linexcel.values import SpreadsheetError
 
 #: Suffixes searched in a reference folder. The macro-enabled ones are also
@@ -46,8 +43,6 @@ MACRO_SUFFIXES = (".xlsm", ".xlsb", ".xlam", ".xla", ".xltm")
 #: usual "everything next to the workbook, add-ins in a subfolder" layout
 #: without turning a pointed argument into a disk crawl.
 MAX_FOLDER_DEPTH = 2
-#: Ceiling on how many cells are read out of one referenced workbook.
-MAX_EXTERNAL_CELLS = 200_000
 
 _REL_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 #: ``'[1]Annual'!B4``, ``[1]Annual!B4`` and the full-path form Excel writes when
@@ -79,31 +74,8 @@ class ExternalBook:
     sheets: list[str] = field(default_factory=list)
     #: Values Excel cached across the link, by ``(sheet, row, col)``.
     cached: dict[tuple[str, int, int], Any] = field(default_factory=dict)
-    #: The file itself, once found in a reference folder.
-    path: Path | None = None
-    #: Values read from that file, by ``(sheet, row, col)``.
-    values: dict[tuple[str, int, int], Any] = field(default_factory=dict)
     #: Relationship Target exactly as written, before URI unescaping.
     relationship_path: str = ""
-
-    @property
-    def resolved(self) -> bool:
-        """True when the referenced workbook was actually read."""
-        return self.path is not None
-
-    def value(self, sheet: str, row: int, col: int) -> tuple[Any, str | None]:
-        """``(value, source)`` for one cell of this workbook.
-
-        The file on disk wins over the cache: the cache is what Excel read the
-        last time it opened the link, which may be older than the workbook a
-        caller has just pointed linexcel at.
-        """
-        key = (sheet, row, col)
-        if key in self.values:
-            return self.values[key], "external"
-        if key in self.cached:
-            return self.cached[key], "external-cache"
-        return None, None
 
 
 @dataclass
@@ -196,95 +168,6 @@ def find_workbooks(folder: Path) -> dict[str, Path]:
                 continue
             found.setdefault(path.name.lower(), path)
     return found
-
-
-def resolve_books(
-    books: dict[str, ExternalBook],
-    folder: Path,
-    warnings: list[str],
-    *,
-    max_dense_cells: int | None = None,
-) -> None:
-    """Read every declared workbook that the folder actually holds."""
-    available = find_workbooks(folder)
-    for entry in books.values():
-        path = available.get(entry.name.lower())
-        if path is None:
-            warnings.append(
-                f"External workbook '{entry.name}' is not in the reference "
-                f"folder; its cells keep the value cached in the file, if any"
-            )
-            continue
-        try:
-            entry.values = read_workbook_values(path, max_dense_cells=max_dense_cells)
-            entry.path = path
-        except Exception as exc:
-            warnings.append(
-                f"External workbook '{entry.name}' could not be read: {exc}"
-            )
-
-
-def read_workbook_values(
-    path: Path, *, max_dense_cells: int | None = None
-) -> dict[tuple[str, int, int], Any]:
-    """Every value of a workbook, by ``(sheet, row, col)``.
-
-    Only values: a referenced workbook is read for what the formulas above it
-    need, and Excel itself stores nothing but values across a link.
-    """
-    from python_calamine import CalamineWorkbook
-
-    from linexcel.loader import _error_cached_values
-
-    # calamine builds a sheet as a dense rows by columns array before handing
-    # anything back, so a workbook declaring A1:XFD1048576 asks the allocator
-    # for 512 GiB and *aborts the process*. That is a Rust allocation failure,
-    # not an exception, so the caller's try/except would never see it. A file
-    # that claims more than any sheet can hold is refused by name instead.
-    dense_limit = limit_or_default("max_dense_cells", max_dense_cells, MAX_DENSE_CELLS)
-    declared = declared_cells(path.read_bytes())
-    if declared > dense_limit:
-        raise ValueError(
-            f"it declares a used range of {declared:,} cells, more than can be "
-            f"read; open it, delete the empty rows below and columns right of "
-            f"the data, and save"
-        )
-
-    values: dict[tuple[str, int, int], Any] = {}
-    errors = _error_cached_values(path.read_bytes())
-    workbook = CalamineWorkbook.from_path(str(path))
-    for name in workbook.sheet_names:
-        rows = workbook.get_sheet_by_name(name).to_python(skip_empty_area=False)
-        error_positions = [(r, c) for sheet, r, c in errors if sheet == name]
-        height = max([len(rows), *(r for r, _ in error_positions)])
-        width = max([0, *(len(row) for row in rows), *(c for _, c in error_positions)])
-        if height * width > MAX_EXTERNAL_CELLS:
-            raise ValueError(
-                f"sheet {name!r} exceeds the external read ceiling of "
-                f"{MAX_EXTERNAL_CELLS:,} cells; partial external values were not used"
-            )
-        scanned = 0
-        for r_index, row in enumerate(rows):
-            scanned += len(row)
-            if scanned > MAX_EXTERNAL_CELLS:
-                raise ValueError(
-                    f"sheet {name!r} exceeds the external read ceiling of "
-                    f"{MAX_EXTERNAL_CELLS:,} cells; partial external "
-                    f"values were not used"
-                )
-            for c_index, value in enumerate(row):
-                if value is None or value == "":
-                    continue
-                if isinstance(value, datetime.date) and not isinstance(
-                    value, datetime.datetime
-                ):
-                    value = datetime.datetime(value.year, value.month, value.day)
-                values[(name, r_index + 1, c_index + 1)] = value
-    # Calamine does not retain Excel's error-versus-text distinction. Recover
-    # typed errors from package metadata; a text cell spelling '#N/A' stays text.
-    for key, text in errors.items():
-        values[key] = SpreadsheetError(text)
-    return values
 
 
 def macro_files(folder: Path) -> list[Path]:

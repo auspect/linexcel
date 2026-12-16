@@ -93,8 +93,7 @@ plugins:
           - local-question-models.md: Tool-calling requirements and observed limits of local models on library questions.
         API Reference:
           - api/result.md: "`LineageResult` graph lookup, JSON/HTML export, screenshots, and optional documentation methods."
-          - api/analyzer.md: "`analyze()` / `analyze_workbook()` entry points and extraction ceilings."
-          - api/loader.md: Workbook loading and cached-value extraction helpers.
+          - api/analyzer.md: "`analyze_workbook()` and `analyze_file()`, behind `analyze()` and the command line."
           - api/values.md: Engine vs saved-cache value representation and comparison helpers.
           - api/refs.md: Cell/range reference parsing, R1C1 canonicalization, and stretching helpers.
           - api/external.md: External workbook link parsing and `--refs-dir` resolution.
@@ -150,7 +149,6 @@ nav:
   - API Reference:
       - result: api/result.md
       - analyzer: api/analyzer.md
-      - loader: api/loader.md
       - values: api/values.md
       - aidoc: api/aidoc.md
       - i18n: api/i18n.md

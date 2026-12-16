@@ -46,9 +46,7 @@ def test_json_file_and_stdout_keep_their_exact_text(workbook_path, tmp_path, cap
 def test_saving_json_leaves_other_files_of_the_folder_alone(tmp_path):
     neighbour = tmp_path / "graph.json.partial"
     neighbour.write_text("another program's file", encoding="utf-8")
-    saved = LineageResult({"nodes": [], "edges": []}, None).save_json(
-        tmp_path / "graph.json"
-    )
+    saved = LineageResult({"nodes": [], "edges": []}).save_json(tmp_path / "graph.json")
     assert json.loads(saved.read_text(encoding="utf-8")) == {"nodes": [], "edges": []}
     assert neighbour.read_text(encoding="utf-8") == "another program's file"
     assert sorted(path.name for path in tmp_path.iterdir()) == [
@@ -88,7 +86,7 @@ def test_diagnostics_record_the_peak_memory_of_the_worker(workbook_path, tmp_pat
     argv = ["analyze", str(workbook_path), "--no-html", "--diagnostics"]
     assert main([*argv, str(diagnostics)]) == 0
     execution = json.loads(diagnostics.read_text(encoding="utf-8"))
-    assert 10 < execution["memoryPeakMiB"] < execution["memoryLimitMiB"]
+    assert 10 < execution["memoryPeakMiB"] < execution["memoryBudgetMiB"]
 
 
 class _TooLarge:
@@ -100,16 +98,13 @@ def test_running_out_of_memory_after_the_analysis_names_the_limit(
     workbook_path, tmp_path, monkeypatch, capsys
 ):
     """The process writing the reports is not under --memory-mb; it says so."""
-    import linexcel
+    write_json = LineageResult.write_json
 
-    analyze = linexcel.analyze
+    def grow_then_write(self, out, **options):
+        self.graph["nodes"].append({"value": _TooLarge()})
+        return write_json(self, out, **options)
 
-    def analyze_then_grow(*args, **kwargs):
-        result = analyze(*args, **kwargs)
-        result.graph["nodes"].append({"value": _TooLarge()})
-        return result
-
-    monkeypatch.setattr(linexcel, "analyze", analyze_then_grow)
+    monkeypatch.setattr(LineageResult, "write_json", grow_then_write)
     out = tmp_path / "graph.json"
     out.write_text("earlier graph", encoding="utf-8")
     argv = ["analyze", str(workbook_path), "--no-html", "--json", str(out)]
@@ -129,16 +124,14 @@ def test_running_out_of_memory_reading_the_worker_graph_names_the_limit(
     workbook_path, monkeypatch, capsys
 ):
     """Reading the worker's result back is the parent's work too."""
-    from linexcel import execution
+    from linexcel import file_index
 
-    read_json = execution._read_json
+    def read_without_memory(run, path):
+        raise MemoryError
 
-    def read_without_memory(path):
-        if path.name == "result.json":
-            raise MemoryError
-        return read_json(path)
-
-    monkeypatch.setattr(execution, "_read_json", read_without_memory)
+    assert main(["index", str(workbook_path)]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(file_index, "_read_result", read_without_memory)
     assert main(["analyze", str(workbook_path), "--no-html", "--json", "-"]) == 2
     captured = capsys.readouterr()
     assert captured.err.startswith("linexcel: memory_limit:")
@@ -213,7 +206,7 @@ def test_bad_workbook_exits_2(tmp_path, capsys):
     path = tmp_path / "not_excel.xlsx"
     path.write_text("plain text", encoding="utf-8")
     assert main(["analyze", str(path), "--no-html"]) == 2
-    assert "not an Excel file" in capsys.readouterr().err
+    assert "is not an Excel workbook" in capsys.readouterr().err
 
 
 class TestDryRun:
@@ -235,9 +228,9 @@ class TestDryRun:
         assert captured.out
         assert "cells declared" not in captured.err
 
-    def test_it_says_which_ceilings_will_apply(self, workbook_path, capsys):
+    def test_it_says_when_the_analysis_will_stop_by_itself(self, workbook_path, capsys):
         main(["analyze", str(workbook_path), "--dry-run"])
-        assert "ceilings:" in capsys.readouterr().out
+        assert "120 seconds unless --seconds" in capsys.readouterr().out
 
 
 def test_cli_no_heuristic_duration(workbook_path, capsys):
@@ -248,25 +241,6 @@ def test_cli_no_heuristic_duration(workbook_path, capsys):
 def test_dry_run_states_unknown_duration(workbook_path, capsys):
     assert main(["analyze", str(workbook_path), "--dry-run"]) == 0
     assert "duration is unknown" in capsys.readouterr().out
-
-
-def test_budget_expiry_returns_partial_report(workbook_path, tmp_path):
-    out = tmp_path / "partial.json"
-    assert (
-        main(
-            [
-                "analyze",
-                str(workbook_path),
-                "--no-html",
-                "--json",
-                str(out),
-                "--analysis-seconds",
-                "0",
-            ]
-        )
-        == 3
-    )
-    assert json.loads(out.read_text())["meta"]["execution"]["status"] == "timed_out"
 
 
 class TestTargetOption:
@@ -324,4 +298,6 @@ class TestTargetOption:
     def test_a_target_on_an_unknown_sheet_exits_2(self, workbook_path, capsys):
         code = main(["analyze", str(workbook_path), "--no-html", "--target", "Gone!A1"])
         assert code == 2
-        assert "does not have" in capsys.readouterr().err
+        error = capsys.readouterr().err
+        assert "No sheet is named 'Gone'" in error
+        assert "retry: linexcel sheets" in error

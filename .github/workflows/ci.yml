@@ -51,7 +51,7 @@ jobs:
       - run: uv run python scripts/check.py ty
 
   # Exhaustive range-lineage check (.agents/skills/check-group-precedents),
-  # then the six broken variants of refs.py it must catch. About a minute.
+  # then the six broken variants of the code it must catch. About a minute.
   lineage:
     runs-on: ubuntu-latest
     timeout-minutes: 10

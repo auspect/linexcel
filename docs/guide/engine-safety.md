@@ -3,15 +3,15 @@
 The native engine can terminate its process on deeply nested formulas. A
 Python exception handler cannot recover from that termination. Analysis uses
 two complementary protections: the public execution policy supervises the
-worker process, while the formula admission guard avoids known dangerous
-expressions before importing the workbook into the engine.
+worker process, while the formula admission guard keeps known dangerous
+expressions from the engine.
 
 ## Investigating an analysis crash locally
 
-`Analysis crashed during engine evaluation` means the isolated worker exited
-without returning a result. The phase includes formula complexity checks, native
-workbook import, evaluation and recovery. It does not identify a particular cell
-or prove that a formula evaluation caused the exit.
+`The calculation failed: native_abort` and messages like it mean that the isolated
+worker exited without returning a result. They do not identify a cell, or prove
+that a formula caused the exit. `The import failed` says that the workbook could
+not be indexed: the engine was not involved.
 
 Keep a small execution report without exporting the workbook graph:
 
@@ -19,9 +19,9 @@ Keep a small execution report without exporting the workbook graph:
 linexcel analyze private.xlsx --no-html --diagnostics diagnostic.json
 ```
 
-This command uses no AI or screenshots. The report includes `operation`,
-`exitCode`, `failure`, runtime `versions`, budgets and native `diagnostic` output.
-It excludes the graph and source workbook, but native stderr may contain private
+This command uses no AI or screenshots. The report holds the `status`, the `error`
+with the native output of the worker, runtime `versions` and the limits. It
+excludes the graph and the source workbook, but native output may contain private
 paths, sheet names or formula text: inspect it before sharing. A normal graph JSON
 export also contains this evidence under `meta.execution`.
 
@@ -29,7 +29,7 @@ Possible causes and the evidence that distinguishes them:
 
 | Evidence | Interpretation |
 | --- | --- |
-| `memory allocation of … bytes failed`, Windows insufficient-memory or commitment-limit status | Allocation failure under the configured memory cap (2,048 MiB by default). Large arrays/ranges can use much more memory than the compressed file. The evidence alone does not distinguish the worker cap from machine-wide exhaustion. |
+| `memory allocation of … bytes failed`, Windows insufficient-memory or commitment-limit status | Allocation failure under the configured memory cap. Large arrays/ranges can use much more memory than the compressed file. The evidence alone does not distinguish the worker cap from machine-wide exhaustion. |
 | `has overflowed its stack` or Windows `0xC00000FD` | Native stack overflow. The formula admission guard protects known deep expressions, but does not certify every parser/evaluator path. |
 | Rust panic message or `pyo3_runtime.PanicException` | Native engine panic; retain the message and backtrace for a synthetic reproducer. |
 | Windows `0xC0000005` or POSIX signal | Native access fault or termination signal; the specific input defect remains to be determined. |
@@ -38,25 +38,21 @@ Possible causes and the evidence that distinguishes them:
 Rust's default [allocation error handler](https://doc.rust-lang.org/std/alloc/fn.handle_alloc_error.html)
 prints to stderr and aborts; it need not raise a Python `MemoryError`. A local
 Windows/formualizer 0.9.3 reproduction used `=SUM(SEQUENCE(100000,100))` with
-`ExecutionPolicy(memory_mb=128)`: native allocation failed during global evaluation
-and the worker exited with `0xC0000409`. Linexcel now classifies this as
+`ExecutionPolicy(memory_mb=128)`: native allocation failed during the calculation
+and the worker exited with `0xC0000409`. linexcel classifies this as
 `memory_limit` from the allocation message, rather than from the exit code alone.
 This is a synthetic low-budget reproduction, not a diagnosis of every private
 workbook reporting a crash.
 
 For confirmed allocation failures, compare a second local run with a higher
 `--memory-mb` value that fits the machine. For evaluation-specific failures, a
-local `--target 'Sheet1!A1'` run can narrow the implicated dependency branch;
-it still imports the workbook, so it cannot isolate an import crash. Neither
-comparison disables process isolation. Increasing `--analysis-seconds` addresses
-`timed_out`, not a native crash. No automatic unbounded retry is performed.
+local `linexcel calc book.xlsx 'Sheet1!A1'` calculates one cell and what it depends
+on, from the index already built. Neither comparison disables process isolation.
+Increasing `--seconds` addresses `timed_out`, not a native crash. No automatic
+retry is performed.
 
-Python fault handling and Rust backtraces are enabled in the worker (an existing
-`RUST_BACKTRACE` setting is respected). At most 16 KiB of stderr bytes are retained
-plus a truncation marker, split between the beginning and end when necessary.
-`diagnosticTruncated` identifies omitted middle content. A fatal exit may still
-leave no trace, and the operation is the last checkpoint, not a native cell-level
-stack trace.
+At most 16 KiB of the worker's error output is read, and its last part is in the
+message. A fatal exit may leave no trace.
 
 For deterministic fixture checks without AI or rendering:
 
@@ -69,9 +65,9 @@ the actual analysis status separately from the intentionally missing AI and imag
 
 ## Formula admission
 
-The guard scans worksheet XML before the first native workbook import. It
-uses a lexical nesting bound before calling either `formualizer.parse()` or
-`to_dict()`. That conversion itself can overflow the native stack.
+The guard looks at each formula before the engine is given it. It uses a lexical
+nesting bound before calling either `formualizer.parse()` or `to_dict()`. That
+conversion itself can overflow the native stack.
 
 Operator chains, repeated unary operators, postfix percentages, powers,
 parentheses and reference unions contribute to the bound. Function arguments
@@ -80,45 +76,30 @@ escaped double quotes, quoted sheet names and structured references are
 treated as atomic content. The bound is conservative; rejection does not
 prove the formula's mathematical result is wrong or its exact AST depth.
 
-Unsafe formulas are removed from the engine's input copy while their source
-formula and stored cache remain in the report. Uncached affected dependents
-remain unavailable. Warnings identify the first affected cell and the
-complexity limitation. The lexical native-safety ceiling cannot be disabled
-by increasing the optional AST evaluation threshold.
+An unsafe formula is not calculated, nor is any cell that depends on it. Its
+source formula and its saved value remain in the report, and `notCalculated`
+names the cell and the complexity limit. The ceiling cannot be raised.
 
-The admission scan covers worksheet cell formulas, not every expression in
-the package, such as formulas held only in defined names. Process supervision
-remains necessary; the guard is not a proof that native crashes are impossible.
+Process supervision remains necessary; the guard is not a proof that native
+crashes are impossible.
 
 Regression cases execute in subprocesses. They include a 3,000-term chain,
 unary and power chains, deeply nested parentheses, quoted punctuation, a
 3,000-argument flat `SUM`, and a 700-term chain. The latter two are also
 recalculated, not merely accepted by the guard.
 
-## Targeted extraction budget
-
-The traced closure is counted per sheet before requesting an evaluation
-plan or calling `evaluate_cells`. Exceeding `max_cells_per_sheet` raises an
-explicit error without starting target evaluation. Distant coordinates do
-not consume the gaps between them.
-
-This bounds the cells represented in the static trace, not all native work.
-Dynamic references and an incomplete trace can lead the engine to evaluate
-additional precedents. The execution policy supplies the separate process
-time and memory limits.
-
 ## Capability probes
 
 The [Formualizer upgrade audit](../formualizer_upgrade_plan.md) explains the
-0.10.1 migration and the release review process. Missing-sheet references now
-produce native `#REF!` values that error guards can catch. They do not trigger
-recovery merely because a referenced sheet is absent. Native evaluation failures
-and unsafe formulas retain their separate recovery paths.
+0.10.1 migration and the release review process. A reference to a sheet that the
+workbook does not have is refused before the engine is asked, as is a name that
+does not exist: whatever guards it, the formula keeps its saved value.
 
 `meta.engineCapabilities` records a small reproducible synthetic matrix,
 including source inputs, formulas, expected and observed values, observed
-Python types, engine version and date epoch. Probes run once per worker
-process. Passing a probe does not certify a workbook.
+Python types, engine version and date epoch. The probes run in an engine opened as
+for any calculation, once per worker process. Passing a probe does not certify a
+workbook.
 
 With formualizer 0.9.3, the matrix reproduces mixed number/text comparison
 differences, including `10<" "` and `"0"=0`, for literals and references.
@@ -148,21 +129,8 @@ LibreOffice process had a 90-second limit; raw XML, results and version
 evidence remain local. LibreOffice is an independent oracle for these cases,
 not a certificate of Microsoft Excel compatibility.
 
-The runtime diagnostic now adds four defined-name probes per epoch: numeric
-and text constants, a sheet-local constant shadowing a workbook constant,
-and a name referring to a cell. Fresh LibreOffice recalculation of the exact
-extended diagnostic inputs confirmed **40/40 expected results**. Formualizer
-agreed on 21 and differed on 19: the earlier 13 differences and six constant
-name failures. Native errors are retained as their raw error dictionaries
-and observed Python types. The reference-name probe passes in both epochs.
-
-For the `defined_name_constant` limitation, annotations require a matching
-numeric or text constant in complete source name metadata. Sheet-local
-definitions take precedence, and local `LET`/`LAMBDA` bindings are respected.
-The risk propagates to represented dependents, including error guards; a
-generic `#NAME?` result alone does not trigger it. Values and provenance are
-preserved. Incomplete metadata, computed name definitions and unrepresented
-dependencies remain limits of this diagnostic.
+Defined names are not probed: the index resolves them, and the engine receives
+what they stand for.
 
 An additional before/after comparison of the initial 32-probe graphs found
 no annotation-induced changes to values, dates, provenance, cached values,

@@ -23,7 +23,6 @@ ROOT = Path(__file__).resolve().parent.parent
 class Gate(NamedTuple):
     argv: tuple[str, ...]
     fix: str
-    passing: frozenset[int] = frozenset({0})
 
 
 GATES: dict[str, Gate] = {
@@ -54,7 +53,6 @@ GATES: dict[str, Gate] = {
         "npm ci --prefix frontend; then npm run build --prefix frontend"
         " and commit the bundle",
     ),
-    # Exit 3: only the findings recorded in known_findings.json still fail.
     "lineage": Gate(
         (
             "python",
@@ -62,7 +60,6 @@ GATES: dict[str, Gate] = {
             "--quick",
         ),
         "read the counterexample above and .agents/skills/check-group-precedents",
-        frozenset({0, 3}),
     ),
     "lineage-mutants": Gate(
         (
@@ -95,7 +92,7 @@ def run(name: str) -> bool:
     if executable is None:
         print(f"{program} is not on PATH: run `uv sync`, or install Node for npm")
         return False
-    return subprocess.run([executable, *args], cwd=ROOT).returncode in gate.passing
+    return subprocess.run([executable, *args], cwd=ROOT).returncode == 0
 
 
 def main(argv: list[str] | None = None) -> int:

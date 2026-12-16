@@ -1,59 +1,58 @@
-# Bounded local audits
+# Limits of an analysis
 
-The default API and CLI run analysis in an isolated process with a **120-second
-budget** and a **2,048 MiB platform-specific memory budget**. These are limits,
-not predictions; macOS memory supervision is sampled as described below.
-Reading the source into memory, AI requests, screenshot rendering and HTML
-export are outside that analysis budget. Workbook inputs are never rewritten.
-Process startup adds overhead, particularly for small workbooks; isolation is
-a safety boundary, not a claim that every analysis becomes faster. After an
-interruption, bounded process and temporary-file cleanup can extend the return
-time beyond the analysis deadline.
+`linexcel analyze` and `linexcel.analyze()` work in an isolated process, with a
+limit on its time and its memory. They are the limits of `linexcel index`, `calc`
+and the other questions: one index, one worker and one set of options.
+
+| Limit | Command line | Python | Default |
+|---|---|---|---|
+| Time | `--seconds` | `ExecutionPolicy(seconds=...)` | 120 seconds; the questions, such as `linexcel cell`, have 50 |
+| Memory | `--memory-mb` | `ExecutionPolicy(memory_mb=...)` | A quarter of the machine's memory, at least 1,024 MiB |
+| Disk | `--storage-mb` | | What the data directory holds and the free space of its disk, less a reserve |
+
+These are limits, not predictions; macOS memory supervision is sampled as
+described below. Reading the source into memory, AI requests, screenshot
+rendering and HTML export are outside them. Workbook inputs are never rewritten.
 
 ```python
 from linexcel import analyze, ExecutionPolicy
 
-result = analyze("book.xlsx", execution=ExecutionPolicy(seconds=120, memory_mb=2048))
+result = analyze("book.xlsx", execution=ExecutionPolicy(seconds=600, memory_mb=4096))
 print(result.graph["meta"]["execution"])
 result.save_html("audit.html")
 ```
 
 ```console
-linexcel analyze book.xlsx --analysis-seconds 120 --memory-mb 2048 -v
+linexcel analyze book.xlsx --seconds 600 --memory-mb 4096 -v
 ```
 
-Progress reports observed phases and elapsed time. A phase can remain unchanged
-while a native call runs; there is no invented percentage or ETA. The old
-`estimatedSeconds` inspection field remains present as `null`, accompanied by
-`estimateStatus="deprecated_unavailable"`. `estimate_seconds()` is deprecated
-and returns `None`. `--time-budget` / `step_seconds` retain their narrower,
-cooperative decomposition budget; they cannot interrupt an active native call.
+Building the index takes up to seven tenths of the time, and the report the
+rest: first the lineage, then the results, then the breakdown of each formula.
+What time leaves out is counted in the report, never passed off as complete.
+A command keeps its index for the next ones. A Python call builds its own and
+deletes it.
 
-## Results and compatibility
+## Results
 
-`meta.execution.status` distinguishes `completed`, `timed_out`, `cancelled`,
-`memory_limit` and `crashed`. Completion means the pipeline returned, not that
-every formula was evaluated or that its values match Excel. Native exit codes,
-bounded error diagnostics, completed phases and observed phase durations are
-retained. A native initialization failure can remain `crashed` when the cause
-cannot be identified reliably; a low memory budget alone is not proof of cause.
+`meta.execution.status` is `completed`, or says what stopped the analysis:
 
-On interruption, only completed source evidence is retained. No partial native
-calculation is promoted to a recalculated value. Unknown formula counts remain
-`null`. CLI interruptions do not start AI or screenshot work. An incomplete
-diagnostic export exits with code 3; cancellation exits with code 130.
+| Status | What happened |
+|---|---|
+| `timed_out` | The time ran out: while indexing, and the graph holds the sheets that were read, or while calculating, and some results are missing. |
+| `memory_limit` | The worker needed more memory than allowed. The graph is empty. |
+| `storage_limit` | The data directory would hold more than allowed. |
+| `busy` | Another command is replacing the index. |
+| `cancelled` | The command was interrupted. |
+| `crashed` | The worker ended without a result. The message gives its native error output; a low memory limit alone is not proof of the cause. |
 
-The isolated result has **`result.engine is None`**. Graph access, documentation
-and exports remain available. Code that needs to interact with a live native
-workbook must explicitly opt into the legacy process behavior:
+`meta.execution.error` then holds the `message`, the `limit` and its `value`, and
+in `retry` the command to run next, which allows more. It is empty when no
+command can do better. A completed analysis returned its graph; it does not mean
+that every formula was calculated, nor that its values match Excel.
 
-```python
-result = analyze("book.xlsx", execution=ExecutionPolicy(isolated=False))
-value = result.engine.get_value("Sheet1", 1, 1)
-```
-
-That mode has no hard time/memory guarantee and can expose the caller to native
-crashes. Linexcel never switches to it automatically after an isolated failure.
+`ExecutionPolicy(isolated=False)` works in the process of the caller, without
+any limit and at the risk of a native crash. Use it where you isolate the work
+yourself. linexcel never switches to it by itself.
 
 Windows starts the worker suspended, attaches a Job Object before initialization,
 then resumes it. The Job caps aggregate committed memory and kills descendants
@@ -83,15 +82,18 @@ still apply. See the [GNU allocator documentation](https://sourceware.org/glibc/
 
 ## Coverage and semantic evidence
 
-`meta.analysisCoverage` records the requested scope, extracted formula count,
-known omissions and their phase/reason. Unknown omitted counts are never
-estimated. Static traces and grouped values do not certify complete dependencies.
+`meta.analysisCoverage` records the requested scope, the number of formulas and,
+in `omissions`, what the report leaves out: sheets that were not read, formulas
+past `--nodes`, results and breakdowns that time did not allow, references that
+lead nowhere. `dependencyCompleteness` is `incomplete` when a reference could not
+be resolved or a sheet was not read.
 
-`meta.coverage` counts **graph nodes**, not all workbook cells. The engine/cache/
-unavailable/other categories partition nodes; divergences are an overlapping
-category and include disagreements found in group samples. Constants and range
-samples are not counted as recalculated formulas. Names, code and other nodes
-without a scalar are not counted as failed calculations.
+A formula that is not calculated keeps the value saved in the file, and
+`notCalculated` says why, as `linexcel calc` does. `meta.coverage` counts **graph
+nodes**, not cells: the engine, cache, unavailable and other categories share
+them out, and divergences overlap them, with those found in the samples of a
+copied formula. Typed values are not counted as recalculated formulas. Names,
+code and other nodes without a value are not counted as failed calculations.
 
 The [engine safety notes](engine-safety.md) describe capability probes and their
 limits. Potentially affected formulas preserve their observed values but carry

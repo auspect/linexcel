@@ -1560,6 +1560,11 @@ class WorkbookIndex(Mapping):
         ):
             yield node_id, _unpack(data)
 
+    def stored_inputs(self):
+        """The literal cells kept as nodes: those with more to say than a value."""
+        for (data,) in self.db.execute("SELECT data FROM nodes WHERE kind='input'"):
+            yield _unpack(data)
+
     def range_nodes(self):
         """``(id, node)`` of every range node, in table order."""
         for node_id, data in self.db.execute(
@@ -1854,6 +1859,117 @@ class WorkbookIndex(Mapping):
             "SELECT pattern_id FROM nodes WHERE sheet=? AND row=? AND col=? "
             "AND kind='cell'",
             (sheet, row, col),
+        ).fetchone()
+        return found[0] if found else None
+
+    # Reads for a report, where the copies of a formula are one thing.
+
+    def source_of(self, node_id):
+        """``(kind, id, pattern)`` of a node; a grid cell has only its id."""
+        found = self.db.execute(
+            "SELECT kind,id,pattern_id FROM nodes WHERE id=?", (node_id,)
+        ).fetchone()
+        return found or (None, node_id, None)
+
+    def copies(self, pattern_id):
+        """``(row, column)`` of the cells that hold a copied formula, in order."""
+        return self.db.execute(
+            "SELECT row,col FROM nodes WHERE pattern_id=? ORDER BY row,col",
+            (pattern_id,),
+        )
+
+    def copy_at(self, pattern_id, position):
+        """``(row, column)`` of one of them, from 0."""
+        return self.db.execute(
+            "SELECT row,col FROM nodes WHERE pattern_id=? ORDER BY row,col "
+            "LIMIT 1 OFFSET ?",
+            (pattern_id, position),
+        ).fetchone()
+
+    def copies_bounds(self, pattern_id):
+        """The rectangle around them."""
+        return self.db.execute(
+            "SELECT min(row),min(col),max(row),max(col) FROM nodes WHERE pattern_id=?",
+            (pattern_id,),
+        ).fetchone()
+
+    def copies_sources(self, pattern_id):
+        """What all of them read, as ``source_of`` gives it, once each.
+
+        A copied formula among their sources is given once, not cell by cell.
+        """
+        joined = (
+            "FROM nodes n JOIN edges e ON e.target=n.id "
+            "LEFT JOIN nodes s ON s.id=e.source WHERE n.pattern_id=? "
+        )
+        yield from self.db.execute(
+            f"SELECT s.kind,min(e.source),s.pattern_id {joined}"
+            "AND s.kind='cell' GROUP BY s.pattern_id",
+            (pattern_id,),
+        )
+        yield from self.db.execute(
+            f"SELECT DISTINCT s.kind,e.source,NULL {joined}"
+            "AND (s.kind IS NULL OR s.kind<>'cell')",
+            (pattern_id,),
+        )
+
+    def sources(self, node_id):
+        """What one node reads, as ``source_of`` gives it."""
+        return self.db.execute(
+            "SELECT s.kind,e.source,s.pattern_id FROM edges e "
+            "LEFT JOIN nodes s ON s.id=e.source WHERE e.target=?",
+            (node_id,),
+        )
+
+    def patterns_in(self, sheet, bounds):
+        """``(pattern, cells)`` of the formulas that a rectangle holds."""
+        r1, c1, r2, c2 = bounds
+        return self.db.execute(
+            "SELECT pattern_id,count(*) FROM nodes WHERE sheet=? AND row BETWEEN ? "
+            "AND ? AND col BETWEEN ? AND ? AND kind='cell' GROUP BY pattern_id",
+            (sheet, r1, r2, c1, c2),
+        )
+
+    def formula_pattern(self, node_id):
+        """``(sheet, row, column, pattern, its data)`` of a formula, or ``None``."""
+        return self.db.execute(
+            "SELECT n.sheet,n.row,n.col,n.pattern_id,p.data FROM nodes n "
+            "JOIN patterns p ON p.id=n.pattern_id WHERE n.id=?",
+            (node_id,),
+        ).fetchone()
+
+    def last_column(self, sheet):
+        """The last column of a sheet that holds a cell, 0 when it is empty."""
+        found = self.db.execute(
+            "SELECT coalesce(max(col),0) FROM nodes WHERE sheet=?", (sheet,)
+        ).fetchone()[0]
+        return max(found, self.grid.last_column(sheet))
+
+    def defined_names(self):
+        """The ids of the names of the workbook, then of those of its sheets.
+
+        The ones Excel keeps for itself, such as a print area, are left out.
+        """
+        for node_id, sheet in self.db.execute(
+            "SELECT id,sheet FROM nodes WHERE kind='name' "
+            "ORDER BY sheet IS NOT NULL,seq"
+        ):
+            if not (sheet or "").startswith("[") and ":_xlnm." not in node_id:
+                yield node_id
+
+    def macro_ids(self):
+        """The ids of the procedures and of the references written in them."""
+        for (node_id,) in self.db.execute(
+            "SELECT id FROM nodes WHERE kind='vba' "
+            "OR (kind='opaque' AND id LIKE 'vba-ref:%') ORDER BY seq"
+        ):
+            yield node_id
+
+    def first_id(self, prefix):
+        """The first node id that begins with a prefix ending in ``:``."""
+        found = self.db.execute(
+            "SELECT id FROM nodes WHERE id>? AND id<? ORDER BY id LIMIT 1",
+            (prefix, prefix[:-1] + ";"),
         ).fetchone()
         return found[0] if found else None
 
@@ -3192,7 +3308,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
     nodes it did not reach keep ``NOT_ANALYZED`` and their sheets are marked
     partial; every value read stays published.
     """
-    from linexcel.lazy import _DYNAMIC, _VOLATILE, _id, _pattern_signature
+    from linexcel.lazy import _DYNAMIC, VOLATILE_FUNCTIONS, _id, _pattern_signature
 
     db = store.db
     sheets = metadata["sheets"]
@@ -3514,7 +3630,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                 function = (
                                     token.value[:-1].upper().removeprefix("_XLFN.")
                                 )
-                                if function in _VOLATILE:
+                                if function in VOLATILE_FUNCTIONS:
                                     node["volatile"] = True
                                 if function in _DYNAMIC:
                                     node["diagnostics"].append(
