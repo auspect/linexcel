@@ -6,7 +6,7 @@
 Builds a ledger ("Revenue n" in A, numbers in B and C, a formula in D), imports
 it into a disposable `linexcel serve`, types "Revenue" in the Nodes tab at
 250 ms a letter and, as soon as the last letter is in, opens another cell. Then
-times searches alone and deep pages. ``--source`` measures another checkout
+times searches alone and deep pages of the cells that match "1". ``--source`` measures another checkout
 with the same script and browser. Prints one JSON object; exits 1 when a
 ``--max-*`` limit given on the command line is passed.
 """
@@ -177,7 +177,7 @@ def main() -> int:
                 "source": str(Path(linexcel.__file__).parent),
                 "rows": args.rows,
                 "alone": {query: timed(query, 0) for query in args.queries},
-                "deepPages": {str(o): timed("Revenue", o) for o in args.offsets},
+                "deepPages": {str(o): timed("1", o) for o in args.offsets},
                 "typing": typing(url, project, args.delay_ms),
             }
         finally:
