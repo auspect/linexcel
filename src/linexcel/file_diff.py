@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 from array import array
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -43,6 +44,18 @@ _LOOK_AHEAD = 20_000
 _NEAR = 3
 #: Rows that have to match after one found that far, and after one found farther.
 _CLOSE, _CONFIRM = 10, (1, 3)
+#: Rows ahead that say whether they moved: rows that take few values match a few
+#: others anywhere by chance, and most of those beside them only in their place.
+_AROUND = 128
+#: Places compared that far for one row. Where more look right, none is.
+_TRIES = 32
+#: Rows that match in a row before the search looks as far as at first again.
+_SETTLED = 1_000
+#: Seconds that matching the rows can take past the time allowed. An index just
+#: built can leave none, and the next call would have to match them all the same.
+GRACE = 5
+#: Cells that differ before a sheet is said to differ almost everywhere.
+_MANY = 10
 _ROWS = re.compile(
     r"(?P<c1>\$?[A-Za-z]{1,3})?(?P<a1>\$?)(?P<r1>[1-9]\d*)"
     r"(?::(?P<c2>\$?[A-Za-z]{1,3})?(?P<a2>\$?)(?P<r2>[1-9]\d*))?"
@@ -96,13 +109,18 @@ class Alignment:
 
 
 def align(
-    old_rows: array, old_marks: array, new_rows: array, new_marks: array
+    old_rows: array,
+    old_marks: array,
+    new_rows: array,
+    new_marks: array,
+    check: Callable[[], None] = lambda: None,
 ) -> Alignment:
     """Match the rows of two versions by what they hold.
 
     ``rows`` are the numbers of the rows that hold something and ``marks``
     what tells one from another. A row whose mark changed is taken for the
-    same row, unless the rows around show that others came or went.
+    same row, unless the rows around show that others came or went. ``check``
+    can stop the search, which is called before each one.
     """
     olds, news = len(old_rows), len(new_rows)
     i = j = offset = 0
@@ -139,6 +157,36 @@ def align(
                 return False
         return True
 
+    def agreeing(a: int, apart: int) -> int:
+        """How many of the rows from an old one on are where ``apart`` puts them."""
+        count = 0
+        for at in range(a, min(olds, a + _AROUND)):
+            place = old_rows[at] + apart
+            b = bisect_left(new_rows, place)
+            count += b < news and new_rows[b] == place and new_marks[b] == old_marks[at]
+        return count
+
+    def moved(a: int, b: int) -> bool:
+        """Whether more rows match if these two do than if none moved here."""
+        return agreeing(a, new_rows[b] - old_rows[a]) > agreeing(a, offset)
+
+    def block(a: int, b: int, rows: int) -> Cut:
+        """The rows that came or went before two that match.
+
+        They end there, unless they all hold nothing from some row on: the
+        blank rows between were there before. ``i`` and ``j`` are the first
+        rows not matched yet.
+        """
+        if rows > 0:
+            at = old_rows[a] + offset
+            if j < b and new_rows[j] < at and new_rows[b - 1] < new_rows[j] + rows:
+                at = new_rows[j]
+            return Cut(at - offset, at, rows)
+        at = old_rows[a] + rows
+        if i < a and old_rows[i] < at and old_rows[a - 1] < old_rows[i] - rows:
+            at = old_rows[i]
+        return Cut(at, at + offset, rows)
+
     def in_place(a: int, b: int) -> bool:
         """Whether the next rows are where they were."""
         near = {}
@@ -151,24 +199,33 @@ def align(
             for step in range(1, _NEAR + 1)
         )
 
-    def find(marks: array, mark: int, start: int, stop: int, ok: Callable) -> int:
-        while start < stop:
+    def find(
+        marks: array, mark: int, start: int, stop: int, near: Callable, sure: Callable
+    ) -> int:
+        tries = 0
+        while start < stop and tries < _TRIES:
             try:
                 start = marks.index(mark, start, stop)
             except ValueError:
                 break
-            if ok(start):
-                return start
+            if near(start):
+                if sure(start):
+                    return start
+                tries += 1
             start += 1
         return -1
 
-    misses = 0
+    misses = matches = 0
     while i < end_i and j < end_j:
         here, there = old_rows[i] + offset, new_rows[j]
         if here == there and old_marks[i] == new_marks[j]:
-            i, j = i + 1, j + 1
+            i, j, matches = i + 1, j + 1, matches + 1
+            if matches == _SETTLED:
+                misses = 0
             continue
+        matches = 0
         if not in_place(i, j):
+            check()
             # Where nothing matches any more, looking far for every row would
             # cost the square of the sheet.
             ahead = max(_NEAR, _LOOK_AHEAD // (1 + misses))
@@ -178,6 +235,7 @@ def align(
                 j,
                 min(end_j, j + ahead),
                 lambda b: new_rows[b] > here and follow(i, b),
+                lambda b: moved(i, b),
             )
             m = -1
             if k < 0:
@@ -187,27 +245,26 @@ def align(
                     i,
                     min(end_i, i + ahead),
                     lambda a: old_rows[a] + offset > there and follow(a, j),
+                    lambda a: moved(a, j),
                 )
             if k >= 0 or m >= 0:
                 a, b = (i, k) if k >= 0 else (m, j)
                 rows = new_rows[b] - (old_rows[a] + offset)
-                if rows > 0:
-                    cuts.append(Cut(old_rows[a], old_rows[a] + offset, rows))
-                else:
-                    cuts.append(Cut(old_rows[a] + rows, new_rows[b], rows))
+                cuts.append(block(a, b, rows))
                 offset += rows
                 i, j, misses = a, b, 0
                 continue
             misses += 1
         i += here <= there
         j += there <= here
-    if end_i < olds:
+    # Rows at the end that match one another can match in their place as well: what
+    # came or went is then past the last one, where it moves no reference.
+    if end_i < olds and not _stayed(
+        old_rows, old_marks, new_rows, new_marks, end_i, end_j, offset
+    ):
         assert after is not None
-        rows, a, b = after - offset, old_rows[end_i], new_rows[end_j]
-        if rows > 0:
-            cuts.append(Cut(a, b - rows, rows))
-        elif rows < 0:
-            cuts.append(Cut(a + rows, b, rows))
+        if rows := after - offset:
+            cuts.append(block(end_i, end_j, rows))
         return Alignment(cuts)
     last_old = old_rows[-1] if olds else 0
     last_new = new_rows[-1] if news else 0
@@ -219,7 +276,35 @@ def align(
     return Alignment(cuts)
 
 
-def _marks(side: Side, sheet: str, patterns: bool, clock: Clock) -> tuple[array, array]:
+def _stayed(
+    old_rows: array,
+    old_marks: array,
+    new_rows: array,
+    new_marks: array,
+    i: int,
+    j: int,
+    offset: int,
+) -> bool:
+    """Whether the last rows of one version all match at the same offset."""
+    sides = (
+        (old_rows, old_marks, i, new_rows, new_marks, offset),
+        (new_rows, new_marks, j, old_rows, old_marks, -offset),
+    )
+    for rows, marks, start, others, other_marks, apart in sides:
+        at = bisect_left(others, rows[start] + apart)
+        left = len(rows) - start
+        if at + left <= len(others) and all(
+            others[at + step] == rows[start + step] + apart
+            and other_marks[at + step] == marks[start + step]
+            for step in range(left)
+        ):
+            return True
+    return False
+
+
+def _marks(
+    side: Side, sheet: str, patterns: bool, check: Callable[[], None]
+) -> tuple[array, array]:
     """The rows of a sheet that hold something, each with its mark.
 
     Typed values make the mark: an inserted row changes the formulas of many
@@ -233,8 +318,8 @@ def _marks(side: Side, sheet: str, patterns: bool, clock: Clock) -> tuple[array,
     typed, copied = next(inputs, None), next(formulas, None)
     while typed or copied:
         row = min(found[0] for found in (typed, copied) if found)
-        if not row % 4096:
-            clock.check()
+        if not len(rows) % 4096:
+            check()
         mark: list[Any] = []
         if typed and typed[0] == row:
             mark += [cell[1:3] for cell in typed[1]]
@@ -291,10 +376,15 @@ class Comparison:
         kinds: tuple[str, ...],
         renamed: dict[str, str],
         clock: Clock,
+        late: Callable[[], Exception],
     ):
         self.old, self.new, self.kinds, self.clock = old, new, kinds, clock
+        #: The error of rows not matched in time.
+        self.late = late
         #: Whether results were seen to change without being asked for.
         self.unasked = False
+        #: Whether most cells seen of some sheet differ.
+        self.upset = False
         before, after = old.sheets(), new.sheets()
         #: ``(old, new)`` details of each sheet there is in both versions.
         self.pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -320,7 +410,17 @@ class Comparison:
         ]
 
     def align(self, known: dict[str, Any] | None) -> dict[str, Any]:
-        """Find the rows that moved, or take what an earlier call found."""
+        """Find the rows that moved, or take what an earlier call found.
+
+        All of them or none: a formula can read any sheet.
+        """
+        end = max(self.clock.deadline, time.monotonic() + GRACE)
+
+        def check() -> None:
+            self.clock.check()
+            if time.monotonic() > end:
+                raise self.late()
+
         for old, new in self.pairs:
             key = old["name"].casefold()
             if known is not None:
@@ -333,8 +433,9 @@ class Comparison:
                 same = old["name"] == new["name"]
                 same &= old["status"] == new["status"] == "complete"
                 found = align(
-                    *_marks(self.old, old["name"], same, self.clock),
-                    *_marks(self.new, new["name"], same, self.clock),
+                    *_marks(self.old, old["name"], same, check),
+                    *_marks(self.new, new["name"], same, check),
+                    check,
                 )
             self.alignments[key] = found
         self.shifted = bool(self.renamed) or any(
@@ -410,6 +511,7 @@ class Comparison:
         alignment = self.alignments[old["name"].casefold()]
         last = after or (0, 0, 0, 0)
         row, offset = 1, 0  # In the new version.
+        self._seen = self._differ = 0
         ends = []
         for side, sheet in ((self.old, old), (self.new, new)):
             with side.reading() as store:
@@ -419,7 +521,8 @@ class Comparison:
             bottom = cut.new - 1 if cut else max(ends[0] + offset, ends[1])
             for top, end in self.clock.steps(max(row, last[0]), bottom):
                 if end is None:
-                    yield (top, 0, 0, 0), None
+                    # Past the block these rows follow, which has the same row.
+                    yield (top, top - offset, 0, 0), None
                     return
                 for key, item in self._cells(old, new, top, end, offset):
                     if key > last:
@@ -475,8 +578,12 @@ class Comparison:
                 if lacking["status"] != "complete":
                     continue  # Not read, perhaps.
             kind = self._changed(old["name"], was, now)
+            self._seen += 1
             if kind is None:
                 continue
+            self._differ += kind != "result"
+            if self._differ >= _MANY and 2 * self._differ > self._seen:
+                self.upset = True
             if kind not in self.kinds:
                 self.unasked |= kind == "result"
                 continue
@@ -538,7 +645,9 @@ class Comparison:
             return before == after
         pattern = old.get("pattern")
         if pattern and pattern == new.get("pattern"):
-            return self._moves_alike(pattern, before, sheet, was, now - was)
+            if self._moves_alike(pattern, before, sheet, was, now - was):
+                return True
+            # A range can also have lost the row it started or ended at.
         return self._moved(before, sheet or old.get("sheet")) == after
 
     def _moves_alike(
@@ -595,17 +704,33 @@ class Comparison:
             found = list(self._references(tokens, sheet))
         except Exception:
             return formula
+        now = {}
         for token, alignment, match in found:
             prefix, body = split_sheet_prefix(token.value)
             if alignment and match:
                 body = _moved_rows(alignment, match)
             if prefix is not None:
-                name = self.renamed.get(prefix.casefold(), prefix)
-                written = token.value[: token.value.rindex("!")]
-                prefix = quote_sheet(name) if name != prefix else written
-                body = f"{prefix}!{body}"
-            token.value = body
-        return "=" + "".join(token.value for token in tokens)
+                body = f"{self._prefix(prefix, token.value)}!{body}"
+            now[id(token)] = body
+        # The tokens keep one of several spaces: what is between them is taken
+        # from the formula itself.
+        parts, at = [], 0
+        for token in tokens:
+            start = formula.find(token.value, at)
+            if start < 0:
+                return formula
+            parts += [formula[at:start], now.get(id(token), token.value)]
+            at = start + len(token.value)
+        return "".join(parts) + formula[at:]
+
+    def _prefix(self, prefix: str, reference: str) -> str:
+        """The sheet of a reference, or its first and last, under its new name."""
+        names = [self.renamed.get(n.casefold(), n) for n in prefix.split(":")]
+        if ":".join(names) == prefix:
+            return reference[: reference.rindex("!")]
+        if all(quote_sheet(name) == name for name in names):
+            return ":".join(names)
+        return "'" + ":".join(names).replace("'", "''") + "'"
 
 
 def _moved_rows(alignment: Alignment, match: re.Match) -> str:

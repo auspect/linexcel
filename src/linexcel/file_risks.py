@@ -411,7 +411,14 @@ class _Sheet:
             return None
         if node.get("formula"):
             if (self.store.formula_group(node["id"]) or (1, ""))[0] > 2:
-                return None  # Another copied formula, not an exception.
+                # Copied the other way too, as the totals of a table are.
+                own = self.store.pattern_at(self.sheet, row, column)
+                beside = ((0, 1), (0, -1)) if vertical else ((1, 0), (-1, 0))
+                if any(
+                    self.store.pattern_at(self.sheet, row + down, column + right) == own
+                    for down, right in beside
+                ):
+                    return None
             above = place(first)
             for source in node.get("dependencies", []):
                 rect = parse_ref(source)

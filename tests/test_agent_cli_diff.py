@@ -6,6 +6,7 @@ none comes from linexcel.
 
 import json
 import random
+import re
 import time
 from array import array
 from dataclasses import replace
@@ -22,10 +23,11 @@ from test_agent_cli import (
 )
 from test_agent_cli_risks import save_book
 
-from linexcel import file_index
+from linexcel import file_diff, file_index
 from linexcel.contract import QueryError, Request
 from linexcel.file_diff import Alignment, Cut, align
 from linexcel.file_index import FileIndexes
+from linexcel.queries import answer
 
 
 def compare(agent, old, new, *options, names=(None, None), **more):
@@ -224,6 +226,169 @@ def test_a_deleted_row_leaves_a_lost_reference_where_excel_does(agent):
     assert changes(reply) == {"S!5:5": ("removed", "rows", None, None)}
 
 
+# ---- what Excel does, replayed ------------------------------------------------
+
+
+def excel(formula, sheet, edited, at, rows):
+    """A formula of ``sheet`` once ``rows`` came at a row of ``edited`` or went.
+
+    Written from what Excel does, for ``A1``, ``A$1``, ``A1:A9`` and the same
+    after ``S1!``. Nothing here is shared with linexcel.
+    """
+
+    def moved(match):
+        prefix, first, last = match["sheet"], match["r1"], match["r2"]
+        if (prefix[:-1] if prefix else sheet) != edited:
+            return match[0]
+        start, end = int(first), int(last or first)
+        if rows > 0:
+            start, end = (r + rows if r >= at else r for r in (start, end))
+        else:
+            past = at - rows  # The first row kept after those deleted.
+            start = start if start < at else max(start, past) + rows
+            end = end if end < at else at - 1 if end < past else end + rows
+            if start > end:
+                return "#REF!" if not prefix else f"{prefix}#REF!"
+        cells = f"{match['c1']}{start}" + (f":{match['c2']}{end}" if last else "")
+        return (prefix or "") + cells
+
+    reference = (
+        r"(?P<sheet>S\d+!)?(?P<c1>\$?[A-Z]\$?)(?P<r1>\d+)"
+        r"(?::(?P<c2>\$?[A-Z]\$?)(?P<r2>\d+))?"
+    )
+    return re.sub(reference, moved, formula)
+
+
+def excel_rows(sheets, edited, at, rows, came=()):
+    """Every sheet once rows came or went in one of them."""
+    result = {}
+    for name, cells in sheets.items():
+        result[name] = {}
+        for address, value in cells.items():
+            column, row = address[0], int(address[1:])
+            if name == edited and row >= at:
+                if row < at - rows:
+                    continue  # Deleted.
+                row += rows
+            if isinstance(value, tuple):
+                value = (excel(value[0], name, edited, at, rows), value[1])
+            result[name][f"{column}{row}"] = value
+    for offset, value in enumerate(came):
+        result[edited][f"A{at + offset}"] = value
+    return result
+
+
+def test_what_excel_does_to_references_is_never_a_change(agent):
+    """Blocks of rows in sixty sheets, with the edits made beside them."""
+    chance = random.Random(11)
+    old = {}
+    for number in range(60):
+        name, rows = f"S{number}", chance.randrange(25, 60)
+        cells = {
+            "D1": (f"=SUM(A2:A{rows})", 1),
+            "D2": (f"=SUM(S{max(0, number - 1)}!A3:A20)", 1),
+            "D3": ("=SUM(A$2:A$9)+A12", 1),
+        }
+        for row in range(2, rows + 1):
+            if row in {2, rows} or chance.random() > 0.2:  # Else a blank row.
+                cells[f"A{row}"] = 1_000 * number + row
+                cells[f"B{row}"] = (f"=A{row}*2", 1)
+                cells[f"C{row}"] = (f"=SUM(A$2:A{row})", 1)
+        old[name] = cells
+    new, expected = old, {}
+    for name in old:
+        filled = sorted(int(a[1:]) for a in new[name] if a[0] == "A")
+        size = chance.randrange(1, 5)
+        if chance.random() < 0.5:
+            at = chance.randrange(4, filled[-1] + 1)
+            came = [-chance.randrange(1, 10**6) for _ in range(size)]
+            new = excel_rows(new, name, at, size, came)
+            expected[f"{name}!{at}:{at + size - 1}"] = "added"
+        else:
+            at = chance.choice([row for row in filled if 4 <= row < filled[-1] - 8])
+            # The last of them holds something too: a blank row tells nothing.
+            last = max(row for row in filled if at <= row < at + size)
+            new = excel_rows(new, name, at, at - last - 1)
+            expected[f"{name}!{at}:{last}"] = "removed"
+        edited = next(a for a in ("A2", "A3") if a in new[name])
+        new[name][edited] = -5
+        expected[f"{name}!{edited}"] = "changed"
+    save_book(agent.folder / "old.xlsx", old)
+    save_book(agent.folder / "new.xlsx", new)
+    pages = agent.drain("diff", "old.xlsx", "new.xlsx", "--limit", 200)
+    assert {i["id"]: i["change"] for p in pages for i in p["items"]} == expected
+
+
+def test_rows_of_few_values_that_were_edited_did_not_move(agent):
+    """A column of ratings: any five rows are found again somewhere else."""
+    chance = random.Random(3)
+    old = {f"A{row}": chance.randrange(1, 6) for row in range(1, 2_001)}
+    new = dict(old)
+    edited = ["A100", "A101", "A102", "A103", "A104", "A1900"]
+    for address in edited:
+        new[address] = old[address] % 5 + 1
+    reply = compare(agent, {"S": old}, {"S": new})
+    assert ids(reply) == [f"S!{address}" for address in edited]
+    assert {item["change"] for item in reply["items"]} == {"changed"}
+
+
+def test_a_row_added_under_rows_that_read_like_it_is_the_last(agent):
+    """It moves no reference: Excel leaves the total as it was."""
+    cells = {f"A{row}": row % 3 for row in range(1, 101)}
+    cells["C1"] = ("=SUM(A1:A100)", 1)
+    new = cells | {"A50": 7, "A101": cells["A100"]}
+    new = {a: v for a, v in new.items()}
+    reply = compare(agent, {"S": cells}, {"S": new})
+    assert ids(reply) == ["S!A50", "S!101:101"]
+    back = agent.run("diff", "new.xlsx", "old.xlsx")
+    assert ids(back) == ["S!A50", "S!101:101"]
+
+
+def test_spaces_and_line_breaks_are_kept_when_a_reference_moves(agent):
+    def sheet(row, spaces="  "):
+        return table(8) | {
+            "D1": (f'=IF(A{row}>1,{spaces}A{row + 1},\n      "a  b")', 1),
+            "D2": (f"=SUM( A{row} ,\n\n  A{row} )", 1),
+        }
+
+    moved = sheet(9)
+    rows = {"A4": -1}
+    for row in range(1, 9):
+        now = row + (row >= 4)
+        rows |= {f"A{now}": row * 10, f"B{now}": (f"=A{now}*2", row * 20)}
+    new = {"D1": moved["D1"], "D2": moved["D2"], **rows}
+    reply = compare(agent, {"S": sheet(8)}, {"S": new})
+    assert ids(reply) == ["S!4:4"]
+    # An edit of the spaces alone is an edit, whether a reference moved or not.
+    new["D1"] = sheet(9, " ")["D1"]
+    reply = compare(agent, {"S": sheet(8)}, {"S": new})
+    assert ids(reply) == ["S!D1", "S!4:4"]
+
+
+def test_a_renamed_sheet_is_followed_in_references_to_several_sheets(agent):
+    old = {"Jan": {"B2": 1}, "Feb": {"B2": 2}, "Mar": {"B2": 3}}
+    total = {"A1": ("=SUM(Jan:Mar!B2)", 6), "A2": ("=SUM(Jan:Feb!B2)", 3)}
+    other = {"A1": ("=SUM('1 Jan:Mar'!B2)", 6), "A2": ("=SUM('1 Jan:Mar'!B2)", 6)}
+    new = {"1 Jan" if name == "Jan" else name: c for name, c in old.items()}
+    compare(agent, old | {"Sum": total}, new | {"Sum": other})
+    reply = agent.run("diff", "old.xlsx", "new.xlsx", "--renamed", "Jan=1 Jan")
+    assert ids(reply) == ["Sum!A2"]
+
+
+def test_a_sheet_that_differs_almost_everywhere_is_said(agent):
+    old, new = {}, {}
+    for row in range(1, 31):
+        for position, column in enumerate("ABCD"):
+            old[f"{column}{row}"] = row * 10 + position
+            # As if a column had come before B.
+            new["ACDE"[position] + str(row)] = row * 10 + position
+        new[f"B{row}"] = -row
+    reply = compare(agent, {"S": old}, {"S": new}, "--limit", 10)
+    assert any("column" in warning for warning in reply["warnings"])
+    reply = compare(agent, {"S": old}, {"S": old | {"B4": 0, "C4": 0}})
+    assert reply["warnings"] == []
+
+
 def test_rows_added_after_the_last_one_are_one_change(agent):
     old = {"S": table(5) | {"D1": ("=SUM(A1:A100)", 1)}}
     new = {"S": table(300) | {"D1": ("=SUM(A1:A100)", 1)}}
@@ -296,6 +461,22 @@ def test_a_sheet_renamed_in_another_case_is_the_same_sheet(agent):
         ("abcdef", "XYZWVU", [], None),
         # Rows that are all alike tell nothing: the last ones came.
         ("aaaa", "aaaaaa", [], (5, 5, 2)),
+        # A row that came above or below a blank one, and one that went.
+        ("abcde f", "abcdeX f", [(6, 6, 1)], None),
+        ("abcde f", "abcde Xf", [(7, 7, 1)], None),
+        ("abcdeX f", "abcde f", [(6, 6, -1)], None),
+        ("abcde Xf", "abcde f", [(7, 7, -1)], None),
+        # Found however many rows did not match before it.
+        (
+            "ABCDEFGH" * 300 + "".join(map(chr, range(1_000, 3_500))),
+            "IJKLMNOP" * 300
+            + "".join(map(chr, range(1_000, 2_400)))
+            + "Z" * 700
+            + "".join(map(chr, range(2_400, 3_499)))
+            + "!",
+            [(3_801, 3_801, 700)],
+            None,
+        ),
     ],
 )
 def test_rows_are_matched_by_what_they_hold(old, new, cuts, tail):
@@ -347,6 +528,69 @@ def test_a_search_out_of_time_says_so_and_goes_on_from_its_cursor(agent):
     assert len(pages) > 2 and pages[-1]["coverage"]["complete"]
     assert pages[0]["coverage"]["complete"] is False
     assert "time allowed" in pages[0]["coverage"]["reasons"][0]
+
+
+def test_a_page_that_stops_after_deleted_rows_gives_them_once(agent):
+    for path, rows in (("old.xlsx", 2_000), ("new.xlsx", 1_998)):
+        cells = {
+            f"A{row}": row if path == "old.xlsx" or row < 300 else row + 2
+            for row in range(1, rows + 1)
+        }
+        save_book(agent.folder / path, {"S": cells})
+        agent.run("index", path)
+    pages = agent.drain("diff", "old.xlsx", "new.xlsx", "--seconds", 0.001)
+    assert len(pages) > 2 and ids(*pages) == ["S!300:301"]
+
+
+def test_rows_not_matched_in_time_are_an_error_with_a_retry(agent, monkeypatch):
+    save_many(agent.folder)
+    request = Request(
+        "diff",
+        str(agent.folder / "old.xlsx"),
+        new_workbook=str(agent.folder / "new.xlsx"),
+        data_dir=str(agent.folder / "data"),
+    )
+    assert answer(request).items
+    monkeypatch.setattr(file_diff, "GRACE", -60)
+    with pytest.raises(QueryError) as caught:
+        answer(replace(request, seconds=0.001))
+    error = caught.value
+    assert (error.limit, error.phase) == ("--seconds", "matching the rows")
+    assert answer(error.retry).items
+
+
+def test_the_snapshot_compared_outlives_the_build_of_the_new_version(
+    agent, monkeypatch
+):
+    """Nothing names it once its workbook changed: the next build deletes it.
+
+    Windows keeps a file that is open. What is asked to go is watched, so that
+    the test means the same there.
+    """
+    book = agent.folder / "book.xlsx"
+    save_book(book, {"S": table(9)})
+    snapshot = agent.run("index", "book.xlsx")["snapshot"]
+    (kept,) = (agent.folder / "data" / "cli" / "indexes").iterdir()
+    save_book(book, {"S": table(9) | {"A3": 5}})
+    gone = []
+    delete = file_index.delete_released
+
+    def watched(paths, *seconds):
+        gone.extend(paths := list(paths))
+        delete(paths, *seconds)
+
+    monkeypatch.setattr(file_index, "delete_released", watched)
+    request = Request(
+        "diff",
+        "@" + snapshot,
+        new_workbook=str(book),
+        data_dir=str(agent.folder / "data"),
+        limit=1,
+    )
+    (item,) = answer(request).items
+    assert item["id"] == "S!A3"
+    assert kept.name not in {path.name for path in gone}
+    assert answer(request).items == (item,)  # And for the next page.
 
 
 def test_a_cursor_is_refused_once_either_workbook_changes(agent):

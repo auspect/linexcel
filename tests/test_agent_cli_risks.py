@@ -209,6 +209,24 @@ def test_inconsistent_cells_are_found_across_a_row_and_next_to_each_other(agent)
     }
 
 
+def test_the_same_slip_made_many_times_is_still_inconsistent(agent):
+    cells = {}
+    for row in range(1, 41):
+        cells[f"A{row}"] = row
+        cells[f"B{row}"] = f"=A{row}*2"
+        # A row of its own formula, copied across, is how a table is laid out.
+        for column, left in (("D", "A"), ("E", "B"), ("F", "C")):
+            factor = 7 if row % 10 == 0 else 2
+            cells[f"{column}{row}"] = f"={left}{row}*{factor}"
+    for row in (5, 17, 30, 35):
+        cells[f"B{row}"] = f"=A{row}*3"
+    save_book(agent.folder / "book.xlsx", {"S": cells})
+    found = risks(agent, "inconsistent")
+    assert {cell: item["expected"] for cell, item in found.items()} == {
+        f"S!B{row}": f"=A{row}*2" for row in (5, 17, 30, 35)
+    }
+
+
 def test_errors_are_saved_errors_and_broken_references(reader):
     found = risks(reader, "error")
     name = found.pop("Gone")
@@ -312,6 +330,17 @@ def test_a_row_of_more_stale_results_than_a_page_holds_is_drained(agent):
     save_book(agent.folder / "book.xlsx", {"S": cells})
     pages = agent.drain("risks", "book.xlsx", "--kind", "stale", "--limit", 3)
     assert ids(*pages) == [f"S!{c}2" for c in "ABCDEFGHIJ"]
+
+
+def test_the_last_page_remembers_what_an_earlier_one_could_not_check(agent):
+    cells = {"A1": 1, "A2": ('=FILTERXML("<a/>","//a")', 1)}
+    cells |= {f"B{row}": ("=A$1", 5) for row in range(3, 9)}
+    save_book(agent.folder / "book.xlsx", {"S": cells})
+    pages = agent.drain("risks", "book.xlsx", "--kind", "stale", "--limit", 2)
+    assert ids(*pages) == [f"S!B{row}" for row in range(3, 9)]
+    for page in pages:
+        assert page["coverage"]["complete"] is False
+        assert "not be checked" in page["coverage"]["reasons"][0]
 
 
 def test_a_calculation_killed_by_its_time_has_a_retry_that_ends(agent):

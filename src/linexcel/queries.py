@@ -386,8 +386,11 @@ def _risks(request: Request) -> Reply:
             draft = replace(
                 draft, coverage=Coverage(False, draft.coverage.scope, (reason,))
             )
-        after, compared = cursors.position(), None
+        after, compared, open_before = cursors.position(), None, False
         if "stale" in kinds:
+            if after:
+                *place, open_before = after
+                after = tuple(place)
             # First: while it waits for its turn, the index can be replaced.
             # The other kinds keep a part of the time.
             share = 1 if kinds == ("stale",) else 0.75
@@ -402,6 +405,12 @@ def _risks(request: Request) -> Reply:
                     f"checked by a calculation, the first in {first}: "
                     + short(_relabelled(index, why))
                 )
+            elif open_before:
+                reason = (
+                    "Saved results met on an earlier page could not be checked by a "
+                    "calculation."
+                )
+            if count or open_before:
                 reasons = (*draft.coverage.reasons, reason)
                 coverage = Coverage(False, draft.coverage.scope, reasons)
                 draft = replace(draft, coverage=coverage)
@@ -409,6 +418,10 @@ def _risks(request: Request) -> Reply:
         rows = file_risks.rows(index.store, kinds, after, clock)
         if compared:
             rows = file_risks.with_results(index.store, rows, compared, after)
+            # Whether something is left open goes with the cursor: the last page
+            # would otherwise pass for a complete answer.
+            left = int(open_before or bool(compared["unchecked"]["cells"]))
+            rows = (((*key, left), item) for key, item in rows)
         return draft.page(_chosen(rows, request))
 
 
@@ -445,6 +458,7 @@ def _diff(request: Request) -> Reply:
             asked,
             renamed,
             Clock(second.deadline, request.check_cancelled),
+            lambda: second.out_of_time("matching the rows", new.snapshot),
         )
         if old.snapshot == new.snapshot:
             rows = iter(())
@@ -468,7 +482,7 @@ def _diff(request: Request) -> Reply:
         if comparison.removed and comparison.added:
             warnings.append(_ONE_SIDED)
         # Room is kept for what only the search can tell.
-        maybe = () if "result" in asked else (_RESULTS,)
+        maybe = (_UPSET,) if "result" in asked else (_UPSET, _RESULTS)
         reply = Draft(
             cursors,
             old.snapshot,
@@ -476,15 +490,19 @@ def _diff(request: Request) -> Reply:
             (*warnings, *maybe),
             new.snapshot,
         ).page(_chosen(rows, request))
-        if maybe and not comparison.unasked:
-            kept = tuple(text for text in reply.warnings if text != _RESULTS)
-            reply = replace(reply, warnings=kept)
-        return reply
+        seen = {_UPSET: comparison.upset, _RESULTS: comparison.unasked}
+        kept = tuple(text for text in reply.warnings if seen.get(text, True))
+        return replace(reply, warnings=kept)
 
 
 _ONE_SIDED = Advice(
     "The cells of a sheet found in one version only are not listed. If a sheet was "
     "renamed, pair its two names, as in --renamed Old=New."
+)
+_UPSET = (
+    "Most of the cells compared in a sheet differ. If a column was inserted or "
+    "deleted there, the cells after it are compared at their address, not with the "
+    "ones they come from."
 )
 _RESULTS = Advice(
     "Saved results changed too, where the formula did not: list them with "

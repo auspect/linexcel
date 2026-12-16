@@ -92,7 +92,7 @@ of the defined names. `--kind` keeps some of them: `--kind error,external`.
 |---|---|---|
 | `constant` | A number typed inside a formula. Not 0 or 1, nor a number that is alone where a function counts columns, digits or places, as in `ROUND(A1,2)`. | `numbers` |
 | `unread` | A typed number, date or boolean that no formula reads, directly, in a range or through a name. A text is not reported: most are labels. | |
-| `inconsistent` | A cell that breaks a formula copied down a column or across a row: up to three cells between two copies of it, which hold another formula or a typed value. | `expected`, the copied formula at that cell |
+| `inconsistent` | A cell that breaks a formula copied down a column or across a row: up to three cells between two copies of it, which hold another formula or a typed value. A row of totals, or any formula that is itself copied the other way, is part of the table and is left out. | `expected`, the copied formula at that cell |
 | `error` | A saved error, or a formula or a name that holds `#REF!`, even when `IFERROR` hides it. | |
 | `external` | A formula or a name that reads another workbook. | `workbooks` |
 | `dynamic` | A formula that builds a reference with `OFFSET` or `INDIRECT`. | `functions` |
@@ -114,7 +114,7 @@ in the isolated process of `calc`, and lists each cell where the two differ. It
 takes far longer than the others: allow it time, or follow the cursor. Results
 that depend on a volatile function are left out, for they never stay the same.
 Those that `calc` would refuse, or that depend on more than 20,000 cells, are
-counted in `coverage`.
+counted in `coverage`, and the pages that follow say that some were met.
 
 A search that reaches `--seconds` returns what it found, perhaps nothing, with
 a cursor to go on from, and `coverage` says that it is not complete. So does
@@ -141,13 +141,18 @@ would have made of the old one. Rows are matched by the values typed in them,
 up to 20,000 rows away. Among rows that are alike, or that hold nothing but
 formulas whose references all moved, inserted rows are not recognized and the
 cells are compared at their address. So are the cells of a sheet where columns
-were inserted.
+were inserted: a warning says when most cells of a sheet differ.
 
 Sheets are matched by name. One found in a single version is one change,
 without its cells. If it was renamed, say so:
 `--renamed "Plan 2025=Plan 2026"`.
 
-Both indexes are built within one `--seconds`. If an import stopped early, the
+To see what an edit in place changed, take the snapshot of a reply from before
+it: `linexcel diff @sha256:… book.xlsx`. Do it before you ask anything else:
+any other build deletes the index of a version that is no longer there.
+
+Both indexes are built within one `--seconds`, and matching the rows can take
+five seconds more. If an import stopped early, the
 reply names the workbook, and no cell is called added or removed for the only
 reason that the other side was not read. Formats, charts, tables, macros and
 validation rules are not compared.
