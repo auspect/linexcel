@@ -300,7 +300,19 @@ def test_group_membership_counts_null_evidence_and_current_pin_confirmation(
             "0 lien synthétique" in page.locator(".library-graph-counts").inner_text()
         )
         page.locator(".library-graph-canvas").scroll_into_view_if_needed()
-        page.wait_for_timeout(100)
+        page.wait_for_function("""() => {
+              const canvas = document.querySelector('.library-graph-canvas');
+              if (!canvas) return false;
+              const c = canvas.getBoundingClientRect();
+              const nodes = [...canvas.querySelectorAll('.react-flow__node')];
+              const labels = [...canvas.querySelectorAll('.react-flow__edge-textbg')];
+              if (nodes.length < 2 || !labels.length) return false;
+              return nodes.every(n => {
+                const b = n.getBoundingClientRect();
+                return b.left >= c.left && b.right <= c.right
+                  && b.top >= c.top && b.bottom <= c.bottom && b.width >= 130;
+              });
+        }""")
         bounds = page.locator(".library-graph-canvas").evaluate("""e => {
               const c=e.getBoundingClientRect();
               return [...e.querySelectorAll('.react-flow__node')].map(n=>{

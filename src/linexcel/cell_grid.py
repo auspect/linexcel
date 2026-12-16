@@ -894,6 +894,28 @@ class GridReader:
         else:
             yield from narrow_cells()
 
+    def value_rows(self, sheet: str, col: int, r1: int, r2: int) -> Iterator[int]:
+        """The rows of one column that hold something other than plain text.
+
+        In order, and read as they are asked for. An error is kept as text
+        too (``#N/A``), so a text that starts like one is listed with them.
+        """
+        info = self.sheets.get(sheet)
+        if info is None or (info.width < col <= GRID_COLUMNS):
+            return
+        if col > GRID_COLUMNS:
+            source, value = "grid_wide", "value"
+            where, args = "sheet_no=? AND col=? AND ", [info.no, col]
+        else:
+            source, value, where, args = f'"{info.table}"', f"c{col}", "", []
+        for (row,) in self.db.execute(
+            f"SELECT row FROM {source} WHERE {where}row BETWEEN ? AND ? "
+            f"AND {value} IS NOT NULL "
+            f"AND (typeof({value})<>'text' OR {value} GLOB '#*') ORDER BY row",
+            (*args, r1, r2),
+        ):
+            yield row
+
     def count(self, sheet: str, bounds=None) -> int:
         info = self.sheets.get(sheet)
         if info is None or not info.cells:

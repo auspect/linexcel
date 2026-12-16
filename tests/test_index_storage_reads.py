@@ -145,8 +145,11 @@ def test_graph_page_counts_inputs(index):
     assert graph_page(index, kind="input")["pagination"]["total"] == 341
     assert graph_page(index, sheet="Labels")["pagination"]["total"] == 12
     assert graph_page(index, sheet="Big", kind="input")["pagination"]["total"] == 300
-    # "North" is a saved value of five text cells, none of them a formula.
-    assert graph_page(index, query="North")["pagination"]["total"] == 5
+    # "North" matches 3 formulas and 8 non-text inputs labelled by it, plus the
+    # 5 text label cells themselves.
+    assert graph_page(index, query="North")["pagination"]["total"] == 16
+    assert graph_page(index, query="North", kind="cell")["pagination"]["total"] == 3
+    assert graph_page(index, query="North", kind="input")["pagination"]["total"] == 13
 
 
 def test_graph_page_lists_inputs_in_import_order(index):
@@ -169,6 +172,17 @@ def test_graph_page_lists_inputs_in_import_order(index):
     assert _ids(across["nodes"]) == ["Calc!B6", "Big!A1", "Big!A2", "Big!A3"]
     found = graph_page(index, query="North")
     assert _ids(found["nodes"]) == [
+        "Data!D2",
+        "Data!D6",
+        "Calc!B2",
+        "Data!B2",
+        "Data!C2",
+        "Data!B6",
+        "Data!C6",
+        "Labels!B2",
+        "Labels!C2",
+        "Labels!B4",
+        "Labels!C4",
         "Data!A2",
         "Data!A6",
         "Calc!A2",

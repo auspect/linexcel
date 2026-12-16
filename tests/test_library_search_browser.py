@@ -830,11 +830,8 @@ def test_pin_unpin_and_direction_changes_replace_the_lineage_verdict(browser):
         page.locator(".library-verdict.is-incomplete").wait_for()
         assert page.locator(".library-verdict.is-complete").count() == 0
         page.get_by_label("Sens").select_option("downstream")
-        page.wait_for_timeout(100)
-        summary = page.locator(".library-trace-summary").inner_text()
-        assert "En aval" in summary, (
-            f"summary={summary!r}; requests={requests}; "
-            f"trace={page.locator('.library-trace li').all_inner_texts()}"
+        playwright.expect(page.locator(".library-trace-summary")).to_contain_text(
+            "En aval"
         )
         assert any(
             "direction=downstream" in path
@@ -1179,10 +1176,21 @@ def test_scoped_attachment_waits_for_catalog_before_loading_links(browser):
             }
         )
         page.locator(".library-attachment-actions button").first.wait_for()
-        for _ in range(60):
-            if scoped_link_calls["ready"]:
-                break
-            page.wait_for_timeout(100)
+        # While status reports "building", links must stay deferred and never fetch.
+        playwright.expect(page.locator(".library-catalog-state")).to_contain_text(
+            "Mise à jour en cours", timeout=15000
+        )
+        playwright.expect(page.locator(".library-links")).to_contain_text(
+            "Les liens apparaîtront lorsque l’indexation sera terminée.",
+            timeout=15000,
+        )
+        # Wait for the actual ready UI state rather than a fixed wall-clock loop.
+        playwright.expect(page.locator(".library-catalog-state")).to_contain_text(
+            "À jour", timeout=25000
+        )
+        playwright.expect(page.locator(".library-links")).to_contain_text(
+            "Aucun lien dans cette portée.", timeout=25000
+        )
         assert scoped_status_calls["count"] >= 5
         assert scoped_link_calls == {"pending": 0, "ready": 1}
         assert not any(
