@@ -14,10 +14,14 @@ from typing import Any, NoReturn
 
 from linexcel.contract import (
     DEFAULT_BYTES,
+    DEFAULT_DEPTH,
     DEFAULT_ITEMS,
+    DEFAULT_NODES,
     DEFAULT_SECONDS,
+    DIRECTIONS,
     MAX_BYTES,
     MAX_ITEMS,
+    MAX_NODES,
     Code,
     QueryError,
     Reply,
@@ -31,6 +35,9 @@ COMMANDS = {
     "index": "Index a workbook now, rather than at its first question.",
     "sheets": "List the sheets, with what the index holds of each.",
     "cell": "Read the formulas and saved values of cells and ranges.",
+    "trace": "List what a cell reads, or what depends on it, nearest first.",
+    "links": "List the links to other workbooks and between sheets.",
+    "calc": "Calculate one cell and compare the result with the saved value.",
 }
 
 
@@ -39,12 +46,17 @@ def add_commands(commands: Any) -> None:
     from linexcel.queries import FIELDS
 
     for op, summary in COMMANDS.items():
+        source = (
+            "Calculates this cell and what it depends on, in an isolated process;"
+            if op == "calc"
+            else "Reads saved facts only: nothing is calculated,"
+        )
         parser = commands.add_parser(
             op,
             help=summary,
-            description=f"{summary} Prints one JSON line. Reads saved facts only: "
-            "nothing is calculated, no macro runs, no link is followed and the "
-            "workbook is never modified.",
+            description=f"{summary} Prints one JSON line. {source} no macro runs, "
+            "no other workbook is opened but those of --refs-dir, and the workbook "
+            "is never modified.",
         )
         path = "Path of the workbook"
         parser.add_argument(
@@ -60,6 +72,44 @@ def add_commands(commands: Any) -> None:
                 metavar="SHEET!A1",
                 help="A cell or a range with its sheet: Sheet1!B2, "
                 "\"'My sheet'!A1:C9\", Sheet1!A:A.",
+            )
+        elif op in {"trace", "calc"}:
+            parser.add_argument(
+                "refs",
+                nargs=1,
+                metavar="SHEET!A1",
+                help="A cell with its sheet: Sheet1!B2, \"'My sheet'!A1\"."
+                + (" A range asks for all its cells." if op == "trace" else ""),
+            )
+        if op == "trace":
+            parser.add_argument(
+                "--direction",
+                choices=DIRECTIONS,
+                default=DIRECTIONS[0],
+                help="What the cell reads, or what reads it (default "
+                f"{DIRECTIONS[0]}).",
+            )
+            parser.add_argument(
+                "--depth",
+                type=int,
+                default=DEFAULT_DEPTH,
+                help="How many cells away to go; ranges and names do not count "
+                f"(default {DEFAULT_DEPTH}, at most {MAX_NODES}).",
+            )
+            parser.add_argument(
+                "--nodes",
+                type=int,
+                default=DEFAULT_NODES,
+                help="Most cells, ranges and names to visit, over all pages "
+                f"(default {DEFAULT_NODES}, at most {MAX_NODES}).",
+            )
+        if op == "links":
+            parser.add_argument(
+                "--from",
+                dest="source",
+                metavar="NAME",
+                help="List the formulas that read this workbook or this sheet, "
+                "instead of a summary.",
             )
         shown, others = FIELDS[op]
         listed = ", ".join(shown) + ("; also " + ", ".join(others) if others else "")
@@ -106,15 +156,15 @@ def add_commands(commands: Any) -> None:
         parser.add_argument(
             "--seconds",
             type=float,
-            help=f"Time allowed to build an index (default {DEFAULT_SECONDS}, "
-            f"at most {MAX_TASK_SECONDS}). A build that runs out of it keeps the "
-            "sheets it has read.",
+            help="Time allowed to the command, most of it to build an index "
+            f"(default {DEFAULT_SECONDS}, at most {MAX_TASK_SECONDS}). A build that "
+            "runs out of it keeps the sheets it has read.",
         )
         parser.add_argument(
             "--memory-mb",
             type=int,
-            help="Memory allowed to build an index, in MiB (default: a quarter of "
-            "this machine's, at least 1024).",
+            help="Memory allowed to build an index or to calculate, in MiB "
+            "(default: a quarter of this machine's, at least 1024).",
         )
         parser.add_argument(
             "--storage-mb",

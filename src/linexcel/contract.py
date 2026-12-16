@@ -30,6 +30,11 @@ DEFAULT_BYTES, MAX_BYTES = 16 * 1024, 1024 * 1024
 #: kills a command after 60 to 120 seconds, and a build killed leaves nothing;
 #: one that stops by itself before that keeps what it read.
 DEFAULT_SECONDS = 50
+#: Cells a trace goes from its start, and nodes it visits at most. The second
+#: bounds its memory and its time; nothing more is gained by bounding the first
+#: apart from it.
+DEFAULT_DEPTH, DEFAULT_NODES, MAX_NODES = 2, 200, 5_000
+DIRECTIONS = ("precedents", "dependents")
 
 
 class Exit(IntEnum):
@@ -53,6 +58,8 @@ class Code(StrEnum):
     STALE_CURSOR = "stale_cursor"
     LIMIT = "limit"
     BUSY = "busy"
+    #: The cell can be read but not calculated.
+    UNSUPPORTED = "unsupported"
     CANCELLED = "cancelled"
     INTERNAL = "internal"
 
@@ -64,6 +71,7 @@ class Code(StrEnum):
 _EXITS = {
     Code.LIMIT: Exit.INCOMPLETE,
     Code.BUSY: Exit.INCOMPLETE,
+    Code.UNSUPPORTED: Exit.INCOMPLETE,
     Code.CANCELLED: Exit.CANCELLED,
     Code.INTERNAL: Exit.INTERNAL,
 }
@@ -77,6 +85,11 @@ class Request:
     #: A path, or ``@sha256:…`` for a snapshot already indexed.
     workbook: str
     refs: tuple[str, ...] = ()
+    direction: str = DIRECTIONS[0]
+    depth: int = DEFAULT_DEPTH
+    nodes: int = DEFAULT_NODES
+    #: The workbook or the sheet whose readers ``links`` lists.
+    source: str | None = None
     fields: tuple[str, ...] | None = None
     limit: int = DEFAULT_ITEMS
     max_bytes: int = DEFAULT_BYTES
@@ -92,6 +105,10 @@ class Request:
         """The command line that asks this, leaving defaults out."""
         words = ["linexcel", self.op, self.workbook, *self.refs]
         for option, value, default in (
+            ("--direction", self.direction, DIRECTIONS[0]),
+            ("--depth", self.depth, DEFAULT_DEPTH),
+            ("--nodes", self.nodes, DEFAULT_NODES),
+            ("--from", self.source, None),
             ("--refs-dir", self.refs_dir, None),
             ("--data-dir", self.data_dir, None),
             ("--fields", ",".join(self.fields or ()) or None, None),
@@ -109,18 +126,25 @@ class Request:
             words.append("--rebuild")
         return tuple(words)
 
+    def instead(self, op: str) -> Request:
+        """Another command about the same workbook, read in the same way.
+
+        It starts from the defaults of everything else: an option of this
+        command would be refused by the other.
+        """
+        return Request(
+            op,
+            self.workbook,
+            refs_dir=self.refs_dir,
+            data_dir=self.data_dir,
+            seconds=self.seconds,
+            memory_mb=self.memory_mb,
+            storage_mb=self.storage_mb,
+        )
+
     def rebuilding(self) -> Request:
         """The command that builds the index of this workbook again."""
-        return replace(
-            self,
-            op="index",
-            refs=(),
-            fields=None,
-            limit=DEFAULT_ITEMS,
-            max_bytes=DEFAULT_BYTES,
-            cursor=None,
-            rebuild=True,
-        )
+        return replace(self.instead("index"), rebuild=True)
 
 
 @dataclass(frozen=True)
@@ -192,6 +216,8 @@ class QueryError(Exception):
     retry: tuple[str, ...] | None = None
     #: An index that can still be read, as ``@<snapshot>``.
     snapshot: str | None = None
+    #: What the workbook says of the item that has no answer.
+    known: dict[str, Any] | None = None
 
     def __str__(self) -> str:
         return self.message
@@ -210,6 +236,8 @@ class QueryError(Exception):
             if (value := getattr(self, name)) is not None:
                 error[name] = value
         error["retry"] = list(self.retry) if self.retry else None
+        if self.known is not None:
+            error["known"] = self.known
         return {
             "v": VERSION,
             "ok": False,
@@ -271,8 +299,8 @@ class Cursors:
         if query != expected_query:
             raise self._refused(
                 Code.INVALID_CURSOR,
-                "This cursor belongs to another query: the command, its cells and "
-                "its fields must not change between pages.",
+                "This cursor belongs to another query: between two pages, only "
+                "--limit and --bytes may change.",
             )
         if revision != expected_revision:
             raise self._refused(

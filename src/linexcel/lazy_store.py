@@ -486,6 +486,27 @@ NOT_ANALYZED = (
 )
 
 
+#: What starts the diagnostic of a formula whose sources cannot be read.
+UNPARSED = "Formula tokenization failed"
+#: Why a formula cannot use a sheet that the import did not read, or not whole.
+SHEET_NOT_IMPORTED = (
+    "Source worksheet was not imported within the import's budget; its cells "
+    "are unknown, never blank."
+)
+SHEET_INCOMPLETE = (
+    "Source worksheet is incomplete; missing cells cannot be treated as blank."
+)
+
+
+def only_import_incomplete(diagnostics) -> bool:
+    """Whether a complete import would remove every one of these diagnostics.
+
+    The evaluator puts the node first, as in ``S!A1: …``.
+    """
+    causes = (NOT_ANALYZED, SHEET_NOT_IMPORTED, SHEET_INCOMPLETE)
+    return bool(diagnostics) and all(d.endswith(causes) for d in diagnostics)
+
+
 def _without_not_analyzed(diagnostics):
     return [d for d in diagnostics if d != NOT_ANALYZED]
 
@@ -650,6 +671,44 @@ def _stream_elements(archive, member: str, tag: str):
                     stack[-2].remove(element)
                 element.clear()
             stack.pop()
+
+
+#: SQL: a blank kept because a formula names it; takes where the import ended.
+_REFERENCED_BLANK = "kind='input' AND search_value IS NULL AND seq>?"
+
+
+def _stands_for_cells(column):
+    """SQL: a name or a span of sheets, which leads its readers to its cells."""
+    return (
+        f"({column}>='name:' AND {column}<'name;' "
+        f"OR {column}>='sheet-span:' AND {column}<'sheet-span;')"
+    )
+
+
+#: The edges that leave one sheet, directly or through names. The identifier of
+#: a cell starts with its sheet, so a sheet is one stretch of the primary key.
+_SHEET_READERS = f"""
+    WITH RECURSIVE through(id) AS (
+        SELECT target FROM edges WHERE source>=:low AND source<:high
+            AND {_stands_for_cells("target")}
+        UNION SELECT e.target FROM through JOIN edges e ON e.source=through.id
+            WHERE {_stands_for_cells("e.target")}),
+    reads(target) AS (
+        SELECT target FROM edges WHERE source>=:low AND source<:high
+            AND NOT (target>=:low AND target<:high)
+        UNION ALL
+        SELECT e.target FROM through JOIN edges e ON e.source=through.id)
+"""
+#: ``[`` is in no name of a sheet: those of supplied workbooks hold one.
+_FROM_OTHER_SHEETS = (
+    "FROM reads JOIN nodes n ON n.id=reads.target WHERE n.kind='cell' "
+    "AND n.sheet<>:sheet AND instr(n.sheet,'[')=0"
+)
+
+
+def _sheet_stretch(sheet):
+    start = quote_sheet(sheet)
+    return {"low": start + "!", "high": start + chr(ord("!") + 1), "sheet": sheet}
 
 
 class WorkbookIndex(Mapping):
@@ -1249,6 +1308,35 @@ class WorkbookIndex(Mapping):
             (sheet, r1, r2, c1, c2),
         ).fetchone()[0] + self.grid.count(sheet, (r1, c1, r2, c2))
 
+    def count_file_cells(self, sheet, bounds):
+        """``count_cells`` without the blanks that only a formula names.
+
+        Those are added once the sheets are read; a cell the reader moved out
+        of a grid is later too, but holds a value.
+        """
+        r1, c1, r2, c2 = bounds
+        return (
+            self.count_cells(sheet, bounds)
+            - self.db.execute(
+                "SELECT count(*) FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
+                f"AND col BETWEEN ? AND ? AND {_REFERENCED_BLANK}",
+                (sheet, r1, r2, c1, c2, self._layout_info()[0]),
+            ).fetchone()[0]
+        )
+
+    def file_members(self, sheet, bounds):
+        """The cells ``count_file_cells`` counts, row by row."""
+        r1, c1, r2, c2 = bounds
+        for row, col, record, _ in self._sheet_merge(
+            sheet,
+            bounds,
+            "SELECT row,col,id FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
+            f"AND col BETWEEN ? AND ? AND {_CELL_KINDS} AND NOT ({_REFERENCED_BLANK}) "
+            "ORDER BY row,col",
+            (sheet, r1, r2, c1, c2, self._layout_info()[0]),
+        ):
+            yield record[2] if record else cell_id(sheet, row, col)
+
     def sheet_cells_after(self, sheet, after, limit):
         """``(position, id, row, col, decode)`` of one sheet's cells.
 
@@ -1449,6 +1537,67 @@ class WorkbookIndex(Mapping):
             "SELECT id,data FROM nodes WHERE kind='range'"
         ):
             yield node_id, _unpack(data)
+
+    def workbook_readers(self):
+        """``(filename, path, formulas, unresolved, first)`` of each linked book.
+
+        ``unresolved`` counts the formulas with any source there that no
+        supplied file gives.
+        """
+        for *found, _ in self.db.execute(
+            "SELECT json_extract(f.data,'$.filename') name,"
+            "json_extract(f.data,'$.relationshipPath'),count(DISTINCT n.id),"
+            "count(DISTINCT CASE WHEN coalesce(json_extract(f.data,"
+            "'$.placeholder'),'') NOT LIKE 'external:%' THEN n.id END),"
+            "n.id,min(n.seq) "
+            "FROM external_facts f JOIN nodes n ON n.id=f.node GROUP BY name"
+        ):
+            yield found
+
+    def formulas_reading_workbook(self, filename, after, limit):
+        """``(position, id, formula)`` past a position, in import order."""
+        return self.db.execute(
+            "SELECT DISTINCT n.seq,n.id,n.formula FROM external_facts f "
+            "JOIN nodes n ON n.id=f.node WHERE json_extract(f.data,'$.filename')=? "
+            "AND n.seq>? ORDER BY n.seq LIMIT ?",
+            (filename, after, limit),
+        ).fetchall()
+
+    def sheets_reading(self, sheet):
+        """``(sheet, formulas, first)`` of the others whose formulas read it."""
+        for *found, _ in self.db.execute(
+            f"{_SHEET_READERS} SELECT n.sheet,count(DISTINCT n.id),n.id,min(n.seq) "
+            f"{_FROM_OTHER_SHEETS} GROUP BY n.sheet",
+            _sheet_stretch(sheet),
+        ):
+            yield found
+
+    def formulas_reading_sheet(self, sheet, after, limit):
+        """``(position, id, formula, sources)`` of other sheets' formulas.
+
+        Past a position, in import order. A source is a cell or a range of this
+        sheet, or a name that leads to one.
+        """
+        stretch = _sheet_stretch(sheet)
+        through = {
+            node
+            for (node,) in self.db.execute(
+                f"{_SHEET_READERS} SELECT id FROM through", stretch
+            )
+        }
+        for position, node, formula in self.db.execute(
+            f"{_SHEET_READERS} SELECT DISTINCT n.seq,n.id,n.formula "
+            f"{_FROM_OTHER_SHEETS} AND n.seq>:after ORDER BY n.seq LIMIT :limit",
+            {**stretch, "after": after, "limit": limit},
+        ).fetchall():
+            sources = [
+                source
+                for (source,) in self.db.execute(
+                    "SELECT source FROM edges WHERE target=? ORDER BY source", (node,)
+                )
+                if source in through or stretch["low"] <= source < stretch["high"]
+            ]
+            yield position, node, formula, sources
 
     def sheet_cells(self, sheet):
         """The stored nodes of one sheet's cells, row by row, as stored.
@@ -2789,6 +2938,25 @@ def _index_local_tokens(tokens, node):
         return set()
 
 
+def _reads_unknown(node) -> bool:
+    """Whether a formula reads something its index cannot name.
+
+    Any cell can be what it reads: an answer about the formulas that depend on
+    a cell is open while one of these exists. A name or a sheet that does not
+    exist reads nothing; a range built from a local name, ``x:A3``, does.
+    """
+    unresolved = (
+        dep.split(":", 2)[2]
+        for dep in node["dependencies"]
+        if dep.startswith("unresolved:")
+    )
+    return (
+        bool(node.get("capabilityDiagnostics"))
+        or any(UNPARSED in diagnostic for diagnostic in node["diagnostics"])
+        or any(":" in reference and "!" not in reference for reference in unresolved)
+    )
+
+
 def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
     """Extract each formula's sources, in reading order, within ``budget``.
 
@@ -2807,6 +2975,8 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
     }
     from linexcel.external_index import ExternalSources
 
+    unknown: dict[str, Any] = {"formulas": 0, "first": []}
+    metadata["unknownReads"] = unknown
     with tempfile.TemporaryDirectory(
         prefix="linexcel-refs-", dir=store.path.parent
     ) as temporary:
@@ -2953,16 +3123,9 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                         "diagnostics": [],
                     }
                 if rect.sheet in not_imported:
-                    node["diagnostics"].append(
-                        "Source worksheet was not imported within the import's "
-                        "budget; its cells are unknown, never blank."
-                    )
+                    node["diagnostics"].append(SHEET_NOT_IMPORTED)
                 elif rect.sheet in partial:
-                    node["diagnostics"].append(
-                        "Source worksheet is incomplete; missing cells "
-                        "cannot be treated as "
-                        "blank."
-                    )
+                    node["diagnostics"].append(SHEET_INCOMPLETE)
                 store.put(node, only_if_absent=True)
                 for member in node["dependencies"]:
                     db.execute(
@@ -3050,11 +3213,15 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                     resolved.get("diagnostics", [])
                                 )
                                 expression = _binding_expression(resolved)
-                                if expression is None or resolved.get("diagnostics"):
-                                    raise ValueError(
+                                problems = resolved.get("diagnostics", [])
+                                if expression is None or problems:
+                                    message = (
                                         "Unresolved dynamic source reference: "
                                         + reference
                                     )
+                                    if only_import_incomplete(problems):
+                                        message += f". {problems[0]}"
+                                    raise ValueError(message)
                                 if member not in node["dependencies"]:
                                     node["dependencies"].append(member)
                                 db.execute(
@@ -3170,9 +3337,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                     (dep, node["id"]),
                                 )
                     except Exception as exc:
-                        node["diagnostics"].append(
-                            f"Formula tokenization failed: {exc}"
-                        )
+                        node["diagnostics"].append(f"{UNPARSED}: {exc}")
                     if node["kind"] == "cell":
                         signature, tokens, reason = _pattern_signature(node, store)
                         identity = ["copied-r1c1-v1", node["sheet"], tokens]
@@ -3200,6 +3365,10 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                             ),
                             (key, node["sheet"], _dump(group)),
                         )
+                    if _reads_unknown(node) and not node.get("external"):
+                        unknown["formulas"] += 1
+                        if len(unknown["first"]) < 3:
+                            unknown["first"].append(node["id"])
                     store.put(node)
                 db.commit()
             if stopped:

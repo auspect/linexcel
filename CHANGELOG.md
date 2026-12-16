@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it read and says how much time the rest needs. See
   [Ask one question at a time](docs/guide/cli.md#ask-one-question-at-a-time).
   `linexcel analyze` is unchanged.
+- `linexcel trace`, `links` and `calc`, in the same form. `trace` lists what a
+  cell reads, or what depends on it, nearest first: through ranges, names,
+  tables, array formulas and the places `OFFSET` and `INDIRECT` lead to. It
+  reports circular references, and says what it could not follow. `links` lists
+  the other workbooks and the sheets that read each other, then the formulas
+  behind one of them. `calc` calculates one cell in an isolated process and
+  compares the result with the saved one; a cell it cannot calculate exits with
+  status 3 and keeps its formula and saved value.
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
   any agent, that changes it.
 - Build-time `llms.txt` and per-page rendered Markdown (`.../index.md`) via
@@ -76,6 +84,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Recalculating a cell in `linexcel serve` no longer gives `#NAME?` as a result
+  when the calculation calls a function the engine does not have, such as
+  `MMULT`, `VDB` or `FILTERXML`, in the formula itself or behind a defined
+  name. It is refused and names the function; one in a branch that is not taken
+  changes nothing.
+- Indexing a workbook with many links to another one no longer slows down with
+  the square of their number.
 - `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
   and recalculating a formula. A local `Rate` can shadow a workbook name
   without adding a false dependency or returning `#VALUE!`. Both `serve` and

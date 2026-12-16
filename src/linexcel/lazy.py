@@ -473,6 +473,66 @@ def _cache_comparison(
     }
 
 
+class _MissingFunctions:
+    """The functions an engine lacks that a calculation called.
+
+    formualizer 0.17.1 gives ``#NAME?`` for such a function, as Excel does for
+    a misspelt one: nothing in the result tells them apart. It refuses to
+    register a function it has, so a call to any other goes to a stand-in that
+    remembers it. One in a branch that is not taken changes nothing.
+
+    The stand-in has a name of its own: registered under the function's, it
+    would also answer for a LAMBDA that another formula binds to that name.
+    """
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.called: set[str] = set()
+        #: The stand-in of each function met, or ``None`` when the engine has it.
+        self.names: dict[str, str | None] = {
+            function["name"]: None for function in engine.list_functions()
+        }
+
+    def watch(self, tokens, local) -> None:
+        """Redirect the calls of a formula, before it enters the engine."""
+        # A LAMBDA bound to a local name is called like a function.
+        bound = {token.value.casefold() for token in local}
+        for token in tokens:
+            if token.type == "FUNC" and token.subtype == "OPEN":
+                function = token.value[:-1]
+                if function and function.casefold() not in bound:
+                    token.value = (self._stand_in(function.upper()) or function) + "("
+
+    def watch_expression(self, expression: str) -> str:
+        """The same for what a defined name puts in the place of its name."""
+        if "(" not in expression:
+            return expression
+        tokens = formula_tokens("=" + expression)
+        self.watch(tokens, local_tokens(tokens))
+        return "".join(token.value for token in tokens)
+
+    def _stand_in(self, name: str) -> str | None:
+        if name in self.names:
+            return self.names[name]
+
+        def absent(*_):
+            self.called.add(name.removeprefix("_XLFN."))
+            return {"type": "Error", "kind": "Name"}
+
+        stand_in = f"LINEXCEL.MISSING.{len(self.names)}"
+        try:
+            self.engine.register_function(name, absent, min_args=0)
+        except RuntimeError as exc:
+            if "conflicts with a global function" not in str(exc):
+                raise
+            self.names[name] = None
+        else:
+            self.engine.unregister_function(name)
+            self.engine.register_function(stand_in, absent, min_args=0)
+            self.names[name] = stand_in
+        return self.names[name]
+
+
 def evaluate_node(
     path: Path,
     node_id: str,
@@ -882,6 +942,7 @@ def _evaluate_index(
             engine.add_sheet(name)
             external_sheets[node["sheet"]] = name
     concerned: dict[str, str] = {}
+    missing = _MissingFunctions(engine)
     for nid in sorted(closure):
         node = nodes[nid]
         if node["kind"] != "cell":
@@ -891,6 +952,7 @@ def _evaluate_index(
         if node.get("formula"):
             tokens = formula_tokens(node.get("evaluationFormula", node["formula"]))
             local = local_tokens(tokens)
+            missing.watch(tokens, local)
             for token in tokens:
                 if (
                     token.type == "OPERAND"
@@ -906,7 +968,7 @@ def _evaluate_index(
                             named, nodes, aliases=external_sheets
                         )
                         assert replacement is not None
-                        token.value = replacement
+                        token.value = missing.watch_expression(replacement)
                     elif named.get("external"):
                         replacement = _binding_expression(named, external_sheets)
                         assert replacement is not None
@@ -1041,6 +1103,25 @@ def _evaluate_index(
         )
         readings = dict(zip(batch, engine.evaluate_cells(batch), strict=True))
         value = readings[target_address]
+    else:
+        value = engine.evaluate_cell(*target_address)
+    for function in sorted(missing.called):
+        message = (
+            f"The calculation engine has no function {function}: the #NAME? it "
+            "gives is not Excel's result."
+        )
+        result["diagnostics"].append(message)
+        result.setdefault("capabilityDiagnostics", []).append(
+            {
+                "nodeId": node_id,
+                "feature": "functions",
+                "code": "function_unavailable",
+                "message": message,
+            }
+        )
+    if missing.called:
+        return result
+    if array_anchors:
         spill_evidence = []
         for anchor in array_anchors:
             address = _id(anchor["sheet"], anchor["cell"])
@@ -1065,8 +1146,6 @@ def _evaluate_index(
         result["arrayEvidence"] = spill_evidence
         if result["diagnostics"]:
             return result
-    else:
-        value = engine.evaluate_cell(*target_address)
     if cyclic:
         telemetry = engine.last_cycle_telemetry()
         result["iteration"] = {
