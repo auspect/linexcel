@@ -50,9 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and jump straight to the matching cell (desktop and 390 px mobile, EN and FR).
 - Beside the views, an index of what to open first: discrepancies and errors
   (recalculations that differ from the saved value, saved Excel errors,
-  unresolved references, formulas without a saved value), then key figures, the
-  labelled formulas of the sheets that read other sheets at least as often as
-  they are read. Each line opens its cell; the counts say what is left out.
+  unresolved references, formulas without a saved value), then labelled
+  results, the formulas with a label on sheets that read other sheets at least as
+  often as they are read. Each line opens its cell; the counts say what is left out.
   `GET /api/projects/<id>/highlights?limit=N` gives the same facts, read from
   the index with a bound on the rows scanned.
 

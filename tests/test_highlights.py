@@ -1,4 +1,4 @@
-"""The problem cells and key figures of the rail, read from a real index."""
+"""The problem cells and labelled results of the rail, read from a real index."""
 
 import base64
 import json
@@ -58,9 +58,9 @@ def test_a_recalculation_that_differs_comes_first_and_is_counted_once(index):
     assert gone["total"] == 2
 
 
-def test_key_figures_are_labelled_formulas_of_the_sheets_that_read_the_others(index):
-    figures = workbook_highlights(index(model_bytes()))["figures"]
-    assert [(i["id"], i["label"]) for i in figures["items"]] == [
+def test_labelled_results_are_the_formulas_of_the_sheets_that_read_the_others(index):
+    results = workbook_highlights(index(model_bytes()))["results"]
+    assert [(i["id"], i["label"]) for i in results["items"]] == [
         ("Summary!B2", "Net revenue"),
         ("Summary!B3", "EBITDA"),
         ("Summary!B5", "Forecast"),
@@ -77,14 +77,14 @@ def test_a_sheet_of_checks_does_not_hide_the_summary_it_reads(index):
         summary.cell(row, 1, f"Figure {row}")
         summary.cell(row, 2, f"=Data!A{row}*2")
     checks["A1"], checks["B1"] = "Tie-out", "='Résumé d''année'!B1-Data!A1*2"
-    figures = workbook_highlights(index(book))["figures"]
-    assert [i["label"] for i in figures["items"]] == [
+    results = workbook_highlights(index(book))["results"]
+    assert [i["label"] for i in results["items"]] == [
         "Figure 1",
         "Figure 2",
         "Figure 3",
         "Tie-out",
     ]
-    assert ids(figures)[0] == "'Résumé d''année'!B1"
+    assert ids(results)[0] == "'Résumé d''année'!B1"
 
 
 def test_a_formula_with_an_unresolved_source_is_a_problem(index):
@@ -102,7 +102,7 @@ def test_the_total_counts_what_the_limit_leaves_out(index):
         book.active.cell(row, 2, f"={row}+1")
     path = index(book)
     few, all_of_them = (workbook_highlights(path, limit=n) for n in (3, 200))
-    for part in ("problems", "figures"):
+    for part in ("problems", "results"):
         assert len(few[part]["items"]) == 3
         assert few[part]["total"] == 40
         assert len(all_of_them[part]["items"]) == 40
@@ -119,7 +119,7 @@ def test_a_bounded_scan_says_that_its_total_is_a_lower_bound(index, monkeypatch)
     module._surveys.clear()
     try:
         found = workbook_highlights(path)
-        assert found["problems"]["partial"] and found["figures"]["partial"]
+        assert found["problems"]["partial"] and found["results"]["partial"]
         assert found["problems"]["total"] <= 40
     finally:
         module._surveys.clear()
@@ -134,8 +134,8 @@ def test_a_partial_import_never_passes_for_a_full_count(tmp_path):
         build_index(path, index, budget=budget)
         found.append(workbook_highlights(index))
     full, cut = found
-    assert not full["problems"]["partial"] and not full["figures"]["partial"]
-    assert cut["problems"]["partial"] and cut["figures"]["partial"]
+    assert not full["problems"]["partial"] and not full["results"]["partial"]
+    assert cut["problems"]["partial"] and cut["results"]["partial"]
 
 
 def test_a_total_is_never_below_the_problems_already_known(index, monkeypatch):
@@ -156,7 +156,7 @@ def test_a_total_is_never_below_the_problems_already_known(index, monkeypatch):
         module._surveys.clear()
 
 
-def test_the_figures_of_all_sheets_share_one_budget(index, monkeypatch):
+def test_the_results_of_all_sheets_share_one_budget(index, monkeypatch):
     """Ledgers come last: the short summary is read whatever their size."""
     book = Workbook()
     for number in range(5):
@@ -190,10 +190,10 @@ def test_the_figures_of_all_sheets_share_one_budget(index, monkeypatch):
     monkeypatch.setattr(module, "MAX_SCANNED", 60)
     module._surveys.clear()
     try:
-        figures = workbook_highlights(path, limit=200)["figures"]
+        results = workbook_highlights(path, limit=200)["results"]
         assert sum(read) <= 61
-        assert figures["partial"]
-        assert "Summary!B1" in ids(figures)
+        assert results["partial"]
+        assert "Summary!B1" in ids(results)
     finally:
         module._surveys.clear()
 

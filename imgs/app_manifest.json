@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-12-16T05:13:24.229146+00:00",
+  "capturedAt": "2026-12-16T05:59:07.477506+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -15,7 +15,7 @@
     "scale": 2
   },
   "sources": {
-    "src/linexcel/assets/app.html": "c733c8d556827ab61ec22af1486cd428cf94590e6daa522733fa2741bdeead66",
+    "src/linexcel/assets/app.html": "c51d5e63db7311e58bd1bc39aff74a3d11d6021ce12793ff6d042c693cfb4443",
     "src/linexcel/assets/app-graph.js": "b4cf528cb3bf03980d19cd345d66e7d85628c14f67c31f939788cc2837228c6b",
     "src/linexcel/assets/app-graph.css": "560143461d6894b2bbf18de658465533ebb7e75197d9e85e43fd0387ddf0713e",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
@@ -31,7 +31,7 @@
   "images": {
     "app_graph.png": {
       "caption": "Interactive dependency graph with deterministic calculation and saved-value comparison",
-      "sha256": "80e98dc251c2ea740170c78f93b04fb3172c576dd149adaafcf736208c522bf8",
+      "sha256": "c67237119458ea49135cc8ba358325c81046132e1e9b11412231a31a7590d63d",
       "pixels": [
         2880,
         1800
@@ -39,7 +39,7 @@
     },
     "app_graph_documented.png": {
       "caption": "Wide graph reader with deterministic dependency values; AI documentation skipped",
-      "sha256": "88acbf189920ee8032934a0932e53e63ff3ac017feca60954106a9ff246cd6d5",
+      "sha256": "e8f3798d605a025330686d9bff54f8769060ab04c0529f4c81929d49fd4533e3",
       "pixels": [
         2880,
         1800
@@ -47,7 +47,7 @@
     },
     "app_node_documented.png": {
       "caption": "List of cells and the record of one: source formula, saved value and targeted calculation; AI documentation skipped",
-      "sha256": "c5626cd656eca0e71f7e22a69c34af637aa679fa5b34a068891e8b8e0927c0a1",
+      "sha256": "8fd66799a2e8f36a29573ed8944a4460d0354a78b31a4c236ce681677bdb188e",
       "pixels": [
         2880,
         1800
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "1d5615d283b2482650d5d362e20f650acc8ccd1d66f842e5d025779d427af4bd",
+      "sha256": "fa8ac6672df77ea6a8817681977a45cf1d0efe64ef006328406eed4ec90128ac",
       "pixels": [
         2880,
         1800
@@ -63,7 +63,7 @@
     },
     "app_import.png": {
       "caption": "Workbook dialog with main-workbook and reference-file selection",
-      "sha256": "abc7d1908253aaa1c4c5ca0ce3b92ece537dee5ad3fbaaf1d7efe9b6bd351260",
+      "sha256": "6b03c242efba94cc53bb886e70110345cb85d50671cbc23056d82f1730203d4f",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "38e0d53bbc0b46d0bea747c8ff18ca82",
+    "taskId": "64574eb03c0f47deab8cd2c7f10ec4dc",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0

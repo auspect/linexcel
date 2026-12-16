@@ -316,7 +316,9 @@ def open_rail(page):
 
 
 @pytest.mark.parametrize("size", VIEWPORTS)
-def test_the_rail_lists_problems_and_key_figures_and_opens_each(browser, live, size):
+def test_the_rail_lists_problems_and_labelled_results_and_opens_each(
+    browser, live, size
+):
     _, url, upload = live
     project = upload("model.xlsx", model_bytes())
     page = open_page(browser, url, size, f"lang=en&project={project['id']}")
@@ -325,18 +327,19 @@ def test_the_rail_lists_problems_and_key_figures_and_opens_each(browser, live, s
         problems = page.locator("#rail-discrepancies")
         reads(problems, "Growth on last year")
         reads(problems, "Forecast")
-        figures = page.locator("#rail-figures")
-        reads(figures, "Net revenue")
-        reads(figures, "EBITDA")
-        reads(figures, "at least as often as they are read")
+        results = page.locator("#rail-results")
+        reads(results, "Labelled results")
+        reads(results, "Net revenue")
+        reads(results, "EBITDA")
+        reads(results, "at least as often as they are read")
         # The same cell exists on every sheet: a line names its sheet, on screen.
         growth = problems.locator("[data-rail-node='Model!B4']")
         reads(growth, "Model")
-        reads(figures.locator("[data-rail-node='Summary!B3']"), "Summary")
-        # Summary reads Model: its totals are steps, not key figures.
-        assert "Total revenue" not in figures.inner_text()
+        reads(results.locator("[data-rail-node='Summary!B3']"), "Summary")
+        # Summary reads Model: its totals are steps, not labelled results.
+        assert "Total revenue" not in results.inner_text()
 
-        figures.get_by_role("button").filter(has_text="EBITDA").press("Enter")
+        results.get_by_role("button").filter(has_text="EBITDA").press("Enter")
         reader = page.locator("#graph-preview")
         playwright.expect(reader).to_be_visible()
         reads(reader, "Model!B2-Model!B3")
@@ -392,7 +395,7 @@ def test_a_scan_that_was_cut_is_never_an_all_clear(
         else "Rien trouvé dans la partie lue du classeur"
     )
     try:
-        for part in ("#rail-discrepancies", "#rail-figures"):
+        for part in ("#rail-discrepancies", "#rail-results"):
             reads(page.locator(part), read)
             text = page.locator(part).inner_text()
             for wrong in ("No saved error", "Aucune erreur", "No labelled", "Aucune f"):
@@ -489,7 +492,7 @@ def test_an_index_to_rebuild_says_so_once_with_its_button(browser, live, size):
         assert box["x"] + box["width"] <= view["x"] + view["width"] - 8
         page.locator("#refresh-structure").click()
         open_rail(page)
-        reads(page.locator("#rail-figures"), "Net revenue", timeout=20000)
+        reads(page.locator("#rail-results"), "Net revenue", timeout=20000)
         playwright.expect(said).to_have_count(0)
         assert not page.failures
     finally:

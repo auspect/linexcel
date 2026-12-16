@@ -76,8 +76,9 @@ the user's machine. The graph includes a minimap on desktop graphs of 15 nodes o
 A workbook has three views: **Lineage** (one cell with its sources and uses, the
 map of the sheets, or the list of cells), **Sheets** (the values as Excel shows
 them, Datasette and the sheet images) and **Health** (diagnostics and operations).
-A narrow index beside them lists discrepancies and errors, then key figures: the
-labelled formulas of the sheets that read the others. It folds into a strip of
+A narrow index beside them lists discrepancies and errors, then labelled results:
+the formulas with a label on sheets that read the others at least as often as they
+are read. It folds into a strip of
 tabs, as on a phone. The name of the workbook, in the header, opens the dialog
 that switches to another one or imports it.
 The separate standalone HTML report retains its Cytoscape renderer. Choose English or French in the interface, or

@@ -13,7 +13,7 @@ the result beside the dependency cells.
 - `calc-dependencies` lists the dependency cells with their own values.
 - `calc-task` records the calculation as a completed operation.
 - `calc-from-list` reaches the same cell from the list of cells.
-- `calc-from-rail` reaches a cell from the discrepancies or the key figures.
+- `calc-from-rail` reaches a cell from the discrepancies or the labelled results.
 
 ## How to get to it (user POV)
 
@@ -22,7 +22,7 @@ the result beside the dependency cells.
 - In the `Lineage` view, choose `Cell list`, search or filter by sheet, choose
   a cell.
 - In the `Health` view, choose `Explore this sheet`, then choose a cell.
-- Choose a line of `Discrepancies & errors` or `Key figures` beside the views
+- Choose a line of `Discrepancies & errors` or `Labelled results` beside the views
   (`Index` first on a narrow screen).
 - Click a node on the graph canvas.
 - Choose `Recalculate` on an already selected cell.
@@ -71,7 +71,7 @@ with these steps in order.
   `text detail :: #graph-preview`, `shot list-detail`.
 - **Rail entry.** In the same session, steps
   `expect-text #rail-discrepancies :: No saved value`,
-  `click #rail-figures [data-rail-node='Summary!C6']` and
+  `click #rail-results [data-rail-node='Summary!C6']` and
   `expect-text #graph-preview :: Selected cell · Summary!C6`.
 - **Mobile.** Repeat the graph session with `--name calc-graph-mobile
   --viewport mobile`. The reader is stacked under the graph with its formula,

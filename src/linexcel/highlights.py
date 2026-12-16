@@ -1,11 +1,11 @@
-"""The cells a reader opens first: those with a problem, and the final figures.
+"""The cells a reader opens first: those with a problem, and labelled results.
 
 Both lists are facts read from a disk index, never a guess about meaning:
 
 * a *problem* is a formula whose recalculation differs from its saved value,
   whose saved value is an Excel error, which reads a reference that was not
   resolved, or which has no saved value;
-* a *key figure* is a labelled formula of an output sheet, that is a sheet that
+* a *labelled result* is a labelled formula of an output sheet, that is a sheet that
   reads other sheets at least as often as they read it. Its saved value is a
   number, or absent.
 
@@ -126,7 +126,7 @@ def _is_output(store: WorkbookIndex, sheet: str, left: int) -> tuple[bool | None
     return reads >= is_read, read
 
 
-def _figures(
+def _results(
     store: WorkbookIndex, sheets: list[str], check: Callable[[], None]
 ) -> tuple[list[dict], int, bool]:
     partial = False
@@ -159,7 +159,7 @@ def _figures(
     candidates.sort(key=lambda item: item[:4])
     found: list[dict] = []
     named = set()
-    # One line of a sheet is one figure: its first column stands for the rest.
+    # One line of a sheet is one result: its first column stands for the rest.
     for _, _, row, column, node_id, sheet, value in candidates[: MAX_ITEMS * 2]:
         check()
         if not (label := _label(store, sheet, row, column)) or (sheet, label) in named:
@@ -206,7 +206,7 @@ def _read_survey(index_path: Path, check: Callable[[], None], stopped) -> dict:
         order = {sheet: rank for rank, sheet in enumerate(sheets)}
         cut = store.meta.get("status") == "partial"
         problems, total, partial = _problems(store, order, check)
-        figures, figure_total, figures_partial = _figures(store, sheets, check)
+        results, result_total, results_partial = _results(store, sheets, check)
         return {
             "problems": [
                 {
@@ -220,9 +220,9 @@ def _read_survey(index_path: Path, check: Callable[[], None], stopped) -> dict:
             ],
             "total": total,
             "partial": partial or cut,
-            "figures": figures,
-            "figureTotal": figure_total,
-            "figuresPartial": figures_partial or cut,
+            "results": results,
+            "resultTotal": result_total,
+            "resultsPartial": results_partial or cut,
         }
 
 
@@ -233,7 +233,7 @@ def workbook_highlights(
     limit: int = 8,
     stopped: Callable[[], bool] | None = None,
 ) -> dict:
-    """The first problems and key figures of an index, with their totals.
+    """The first problems and labelled results of an index, with their totals.
 
     ``mismatches`` are the cells whose last recalculation differs from the
     saved value: the index does not know them. They come first, and are
@@ -285,10 +285,10 @@ def workbook_highlights(
             "total": max(counted, len(differing) + len(rest)),
             "partial": survey["partial"] or len(ids) > MAX_ITEMS,
         },
-        "figures": {
-            "items": survey["figures"][:limit],
-            "total": survey["figureTotal"],
-            "partial": survey["figuresPartial"],
+        "results": {
+            "items": survey["results"][:limit],
+            "total": survey["resultTotal"],
+            "partial": survey["resultsPartial"],
         },
         "maxItems": MAX_ITEMS,
     }
