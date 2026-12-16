@@ -59,6 +59,18 @@ def main():
                 # The command line keeps one index for all its questions.
                 index_path=Path(request.get("index") or project / INDEX_FILENAME),
             )
+        elif request["operation"] == "compare_results":
+            from linexcel._process_budget import wall_clock
+            from linexcel.file_results import stale_results
+            from linexcel.lazy_store import WorkbookIndex
+
+            with WorkbookIndex(Path(request["index"])) as index:
+                result = stale_results(
+                    index,
+                    tuple(request["start"]),
+                    request["limit"],
+                    lambda: wall_clock() >= request["until"],
+                )
         elif request["operation"] == "export_html":
             from linexcel.web_report import write_report
 

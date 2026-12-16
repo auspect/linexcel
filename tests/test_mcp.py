@@ -7,6 +7,7 @@ import re
 import pytest
 from openpyxl import Workbook
 from test_agent_cli import make_heavy, save_wide
+from test_agent_cli_risks import save_book
 from test_agent_cli_trace import save_model
 
 from linexcel.queries import OPERATIONS
@@ -192,6 +193,73 @@ async def test_a_cell_is_calculated_or_the_error_says_what_is_known(client, mode
     error = (await call(client, "calc", args))["error"]
     assert error["code"] == "unsupported" and error["retry"] is None
     assert error["known"]["formula"] == '=FILTERXML(A8,"//a")'
+
+
+async def drain(client, name, arguments):
+    items = []
+    while True:
+        reply = await call(client, name, arguments)
+        items += reply["items"]
+        if not reply["page"]["more"]:
+            return items
+        arguments = {**arguments, "cursor": reply["page"]["cursor"]}
+
+
+async def test_risks_are_chosen_by_kind_paged_and_bounded(client, book, tmp_path):
+    cells = {f"A{row}": f"=B{row}*{row + 1}" for row in range(1, 31)}
+    cells |= {"C1": "€" * 400, "D1": "=A1&NOW()"}
+    save_book(tmp_path / "prix été.xlsx", {"Été": cells})
+    args = {**book, "kind": ["volatile", "constant"], "max_bytes": 900}
+    found = await drain(client, "risks", args)
+    assert {item["id"]: item["risk"] for item in found} == {"'Été'!D1": "volatile"} | {
+        f"'Été'!A{row}": "constant" for row in range(1, 31)
+    }
+    stale = {"A1": 1, "B1": ("=A1*2", 5), "B2": ("=A1*2", 2)}
+    other = tmp_path / "stale.xlsx"
+    save_book(other, {"S": stale})
+    query = {**book, "workbook": str(other), "kind": ["stale"]}
+    (item,) = await drain(client, "risks", query)
+    assert (item["id"], item["calculated"]["value"]) == ("S!B1", 2)
+    await retry(client, "risks", {**query, "seconds": 0.05}, "limit")
+    again = await retry(client, "risks", {**args, "kind": ["colour"]}, "usage")
+    assert again["coverage"]["scope"].startswith("constant,unread")
+    page = await call(client, "risks", {**args, "limit": 1})
+    save(tmp_path / "prix été.xlsx")
+    stale = {**args, "limit": 1, "cursor": page["page"]["cursor"]}
+    new = await retry(client, "risks", stale, "stale_cursor")
+    assert new["items"][0]["id"] == "Data!B1"
+    await retry(client, "risks", {**args, "max_bytes": 10}, "limit")
+
+
+async def test_two_versions_are_compared_page_by_page(client, book, tmp_path):
+    new = tmp_path / "prix été 2.xlsx"
+    cells = {f"A{row}": row for row in range(1, 31)}
+    cells |= {f"B{row}": (f"=A{row}*2", 1) for row in range(1, 31)}
+    save_book(tmp_path / "prix été.xlsx", {"Été": cells, "Old": {"A1": 1}})
+    changed = cells | {f"B{row}": (f"=A{row}*3", 2) for row in range(1, 31)}
+    changed |= {"A1": "€", "B9": (cells["B9"][0], 5)}
+    save_book(new, {"Été": changed, "New": {"A1": 2}})
+    args = {**book, "new_workbook": str(new), "max_bytes": 1_200}
+    found = await drain(client, "diff", args)
+    assert [(item["id"], item["change"]) for item in found[:2]] == [
+        ("Old", "removed"),
+        ("New", "added"),
+    ]
+    edited = [f"'Été'!B{row}" for row in range(1, 31) if row != 9]
+    assert [item["id"] for item in found[2:]] == ["'Été'!A1", *edited]
+    results = await drain(client, "diff", {**args, "kind": ["result"]})
+    assert [item["id"] for item in results[2:]] == ["'Été'!B9"]
+    paired = await drain(client, "diff", {**args, "renamed": ["Old=New"]})
+    assert paired[-1]["id"] == "New!A1"
+    missing = await call(client, "diff", book)
+    assert missing["error"]["code"] == "usage"
+    await retry(client, "diff", {**args, "max_bytes": 10}, "limit")
+    await retry(client, "diff", {**args, "kind": ["colour"]}, "usage")
+    await retry(client, "diff", {**args, "renamed": ["Old=Nowhere"]}, "usage")
+    page = await call(client, "diff", args)
+    save(new)
+    stale = {**args, "cursor": page["page"]["cursor"]}
+    await retry(client, "diff", stale, "stale_cursor")
 
 
 async def retry(client, name, arguments, code):

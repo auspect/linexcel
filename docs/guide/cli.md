@@ -54,7 +54,7 @@ cancellation exits 130 without starting optional stages.
 
 ## Ask one question at a time
 
-Seven commands answer one question about a workbook with one bounded line of
+Nine commands answer one question about a workbook with one bounded line of
 JSON. They are made for a script or a coding agent: no reply exceeds 16 KiB
 unless you ask for more, and a longer answer comes in pages.
 Coding agents can also call these operations through the [MCP server](mcp.md).
@@ -67,6 +67,8 @@ Coding agents can also call these operations through the [MCP server](mcp.md).
 | `linexcel trace book.xlsx 'Sheet1!B2'` | The cells, ranges and names it reads, nearest first; with `--direction dependents`, what reads it. |
 | `linexcel links book.xlsx` | The other workbooks it refers to, and which sheets read which. |
 | `linexcel calc book.xlsx 'Sheet1!B2'` | The result of one cell calculated now, beside the saved one. |
+| `linexcel risks book.xlsx` | What deserves a second look: numbers typed inside formulas, breaks in copied formulas, errors, inputs nothing reads, links. |
+| `linexcel diff old.xlsx new.xlsx` | What changed between two versions: typed values, formulas, rows and sheets. |
 | `linexcel index book.xlsx` | Builds the index now, rather than at the first question. |
 
 ```bash
@@ -80,6 +82,84 @@ All but `calc` read facts saved in the file. No macro runs, no other workbook
 is opened but those of `--refs-dir`, and the workbook is never modified. A range gives the cells
 the file holds; a cell named by its own address is always answered, with the
 saved status `absent` when the file has no value there.
+
+### What deserves a second look
+
+`linexcel risks book.xlsx` lists findings by sheet, row and column, after those
+of the defined names. `--kind` keeps some of them: `--kind error,external`.
+
+| Kind | A finding is | It also gives |
+|---|---|---|
+| `constant` | A number typed inside a formula. Not 0 or 1, nor a number that is alone where a function counts columns, digits or places, as in `ROUND(A1,2)`. | `numbers` |
+| `unread` | A typed number, date or boolean that no formula reads, directly, in a range or through a name. A text is not reported: most are labels. | |
+| `inconsistent` | A cell that breaks a formula copied down a column or across a row: up to three cells between two copies of it, which hold another formula or a typed value. A row of totals, or any formula that is itself copied the other way, is part of the table and is left out. | `expected`, the copied formula at that cell |
+| `error` | A saved error, or a formula or a name that holds `#REF!`, even when `IFERROR` hides it. | |
+| `external` | A formula or a name that reads another workbook. | `workbooks` |
+| `dynamic` | A formula that builds a reference with `OFFSET` or `INDIRECT`. | `functions` |
+| `volatile` | A formula that calls `NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `RANDARRAY`, `CELL` or `INFO`. | `functions` |
+| `stale` | A saved result that a calculation does not give. Only when named: `--kind stale`. | `calculated` |
+
+A finding is a fact to check, not a mistake. One that a copied formula repeats
+is given once, at its first cell, with the number of `cells` and the `last`
+one. Unread inputs that follow each other down a column are one range, cut at
+every 50,000 rows.
+
+`coverage.scope` names the kinds looked for. When the import stopped early,
+`unread` is left out and `coverage` says so, for any formula that was not read
+could be the reader. Charts, pivot tables, validation rules and macros can
+read a cell too, and are not looked at.
+
+`--kind stale` calculates each formula of the workbook that has a saved result,
+in the isolated process of `calc`, and lists each cell where the two differ. It
+takes far longer than the others: allow it time, or follow the cursor. Results
+that depend on a volatile function are left out, for they never stay the same.
+Those that `calc` would refuse, or that depend on more than 20,000 cells, are
+counted in `coverage`, and the pages that follow say that some were met.
+
+A search that reaches `--seconds` returns what it found, perhaps nothing, with
+a cursor to go on from, and `coverage` says that it is not complete. So does
+`diff`.
+
+### What changed between two versions
+
+`linexcel diff old.xlsx new.xlsx` lists the changes in the order of the newer
+workbook: defined names, then sheets that came or went, then cells by sheet,
+row and column. `change` is `added`, `removed` or `changed`, and each cell
+shows its `old` and its `new` side.
+
+| `--kind` | A change is | By default |
+|---|---|---|
+| `input` | A typed value that changed, came or went. The text `"1"` and the number 1 are two values, an empty text is not a blank, and a number format is not compared. | Yes |
+| `formula` | A formula or a defined name that changed, came or went. | Yes |
+| `result` | A saved result that changed while its formula did not. One input can change thousands of them: without this kind, a warning says that there are some. | No |
+
+Excel rewrites references when rows move, and linexcel does the same before it
+compares: rows inserted in the middle of a sheet are one change of the kind
+`rows`, such as `Data!10:11`, and the cells below are matched with the ones
+they come from, named in `was`. A formula is listed when it is not what Excel
+would have made of the old one. Rows are matched by the values typed in them,
+up to 20,000 rows away: the fewer values a sheet has, the more rows have to
+match before they are said to have moved. Where they say too little, as rows
+that are alike or that hold nothing but formulas whose references all moved,
+inserted rows are not recognized and the cells are compared at their address.
+Where neighbouring rows read alike, a block can be placed a row or two beside
+the real one, and a range that ends there is then listed as changed. Compared at
+their address too are the cells of a sheet where columns were inserted or deleted: a warning
+says when the changed cells hold what another cell of their row held.
+
+Sheets are matched by name. One found in a single version is one change,
+without its cells. If it was renamed, say so:
+`--renamed "Plan 2025=Plan 2026"`.
+
+To see what an edit in place changed, take the snapshot of a reply from before
+it: `linexcel diff @sha256:… book.xlsx`. Do it before you ask anything else:
+any other build deletes the index of a version that is no longer there.
+
+Both indexes are built within one `--seconds`, and matching the rows can take
+five seconds more. If an import stopped early, the
+reply names the workbook, and no cell is called added or removed for the only
+reason that the other side was not read. Formats, charts, tables, macros and
+validation rules are not compared.
 
 ### The reply
 

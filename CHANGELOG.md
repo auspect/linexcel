@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `linexcel risks book.xlsx` lists what deserves a second look in a workbook:
+  numbers typed inside formulas, typed numbers no formula reads, cells that
+  break a copied formula, saved errors and lost references, links to other
+  workbooks, `OFFSET` and `INDIRECT`, and volatile functions. `--kind` keeps
+  some of them, and `--kind stale` calculates the workbook to list the saved
+  results that are out of date. A finding repeated by a copied formula is given once, with the
+  number of its cells. On a workbook of one million copied formulas already
+  indexed, the whole answer is 510 bytes and takes a peak of 42 MiB. Coding
+  agents have the same tool over MCP. See
+  [What deserves a second look](docs/guide/cli.md#what-deserves-a-second-look).
+- `linexcel diff old.xlsx new.xlsx` lists what changed between two versions of
+  a workbook: typed values, formulas, defined names, rows and sheets, and saved
+  results on request. Inserted or deleted rows are one change, and a formula is
+  listed only when it is not what Excel would have made of the old one.
+  `--renamed OLD=NEW` pairs a sheet that changed its name. Two versions of a
+  workbook of one million copied formulas, already indexed, are compared in 40
+  seconds with a peak of 62 MiB. Also an MCP tool. See
+  [What changed between two versions](docs/guide/cli.md#what-changed-between-two-versions).
 - Install `linexcel[mcp]` to use `linexcel mcp` over standard input and output.
   Coding agents can ask the same seven bounded questions as the CLI, from
   `inspect` to `trace`, `links` and `calc`, follow a cursor and retry a failed
