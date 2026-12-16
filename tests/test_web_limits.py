@@ -509,7 +509,7 @@ def test_a_folder_deleted_while_it_is_measured_counts_for_nothing(
     scandir, deleted = os.scandir, []
 
     def late(path="."):
-        if os.path.basename(path) == "build" and not deleted:
+        if not deleted and os.path.basename(path) == "build":
             deleted.append(path)
             shutil.rmtree(path)
         return scandir(path)
