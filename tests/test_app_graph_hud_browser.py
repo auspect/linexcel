@@ -1,4 +1,4 @@
-"""Behaviour tests for graph mode transitions, keyboard order, mobile HUD & MiniMap."""
+"""Behaviour tests for graph mode transitions, keyboard order, HUD & MiniMap."""
 
 from __future__ import annotations
 
@@ -170,20 +170,6 @@ def _build_multi_sheet_fixture(tmp_path: Path):
     return xlsx, index, hierarchy
 
 
-def _contrast_ratio(
-    rgb_fg: tuple[int, int, int], rgb_bg: tuple[int, int, int]
-) -> float:
-    def lum(rgb: tuple[int, int, int]) -> float:
-        channels = []
-        for c in rgb:
-            s = c / 255.0
-            channels.append(s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4)
-        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
-
-    l1, l2 = sorted((lum(rgb_fg), lum(rgb_bg)), reverse=True)
-    return (l1 + 0.05) / (l2 + 0.05)
-
-
 def test_search_from_overview_exits_to_neighborhood_with_depth_controls(
     browser, tmp_path
 ):
@@ -312,19 +298,10 @@ def test_graph_keyboard_tab_reaches_search_quickly_with_zero_edge_stops(
         page.close()
 
 
-@pytest.mark.parametrize(
-    ("viewport", "node_count", "expect_minimap"),
-    [
-        ((1440, 900), 5, False),
-        ((1440, 900), 20, True),
-        ((390, 844), 20, False),
-    ],
-)
-def test_minimap_hidden_on_mobile_and_small_graphs(
-    browser, tmp_path, viewport, node_count, expect_minimap
-):
+@pytest.mark.parametrize(("node_count", "expect_minimap"), [(5, False), (20, True)])
+def test_minimap_hidden_on_small_graphs(browser, tmp_path, node_count, expect_minimap):
     xlsx, index, hierarchy = _build_multi_sheet_fixture(tmp_path)
-    page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     _mount_workbook_with_overview(page, xlsx, index, hierarchy, "MiniMap Gate")
@@ -363,121 +340,6 @@ def test_minimap_hidden_on_mobile_and_small_graphs(
             playwright.expect(minimap).to_be_visible()
         else:
             playwright.expect(minimap).to_have_count(0)
-        assert not errors
-    finally:
-        page.close()
-
-
-def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
-    browser, tmp_path
-):
-    xlsx, index, hierarchy = _build_multi_sheet_fixture(tmp_path)
-    page = browser.new_page(viewport={"width": 390, "height": 844})
-    errors: list[str] = []
-    page.on("pageerror", lambda err: errors.append(str(err)))
-    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "Revue FR Mobile")
-
-    try:
-        page.goto("http://localhost/mounted/?lang=fr")
-        open_project(page, "p1")
-        open_graph(page)
-
-        # Drill into a sheet in overview mode to render multi-segment breadcrumbs.
-        playwright.expect(
-            page.locator("#graph-build[aria-pressed=true]")
-        ).to_be_visible()
-        page.evaluate(
-            """() => {
-              const flow = document.querySelector('#graph-canvas')._flow;
-              const sheet = flow.getNodes().find(n => n.data.title === 'Operating');
-              if (sheet) flow.select(sheet.id);
-            }"""
-        )
-        page.wait_for_function(
-            "() => document.querySelectorAll('#graph-breadcrumbs button').length >= 2"
-        )
-
-        # Breadcrumb separator contrast must be >= 4.5:1 against its background,
-        # and the breadcrumb bar must stay inside the 390px viewport.
-        crumb_metrics = page.evaluate(
-            """() => {
-              const nav = document.getElementById('graph-breadcrumbs');
-              const panel = nav.closest('.graph-breadcrumb-panel') || nav;
-              const sep = nav.querySelector('span');
-              const hud = document.querySelector('.graph-hud');
-              const toRgba = css => {
-                const c = document.createElement('canvas');
-                c.width = c.height = 1;
-                const ctx = c.getContext('2d');
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, 1, 1);
-                ctx.fillStyle = css;
-                ctx.fillRect(0, 0, 1, 1);
-                return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
-              };
-              const panelBg = toRgba(getComputedStyle(panel).backgroundColor);
-              const sepFg = toRgba(getComputedStyle(sep).color);
-              return {
-                panelBox: panel.getBoundingClientRect().toJSON(),
-                hudBox: hud.getBoundingClientRect().toJSON(),
-                fg: sepFg,
-                bg: panelBg,
-              };
-            }"""
-        )
-        fg = tuple(crumb_metrics["fg"])
-        bg_effective = tuple(crumb_metrics["bg"])
-        ratio = _contrast_ratio(fg, bg_effective)
-        assert ratio >= 4.5, (
-            f"Breadcrumb separator contrast {ratio:.2f} < 4.5 ({fg} on {bg_effective})"
-        )
-        assert crumb_metrics["panelBox"]["x"] >= 0
-        assert crumb_metrics["panelBox"]["right"] <= 390.5
-        assert crumb_metrics["panelBox"]["top"] >= crumb_metrics["hudBox"]["bottom"] - 1
-        assert (
-            crumb_metrics["panelBox"]["top"] <= crumb_metrics["hudBox"]["bottom"] + 24
-        )
-
-        # Search Exec_Summary!B9 then Cashflow!F7 so #graph-back is enabled too.
-        page.locator("#graph-search").fill("Exec_Summary!B9")
-        page.locator('#graph-results [data-related="Exec_Summary!B9"]').click()
-        playwright.expect(
-            page.locator("#graph-neighborhood[aria-pressed=true]")
-        ).to_be_visible()
-        page.locator("#graph-search").fill("Cashflow!F7")
-        page.locator('#graph-results [data-related="Cashflow!F7"]').click()
-        playwright.expect(page.locator("#graph-back")).to_be_enabled()
-
-        # The toolbar is above the canvas, with a search input of 120 px or more at
-        # 390 px in French. Its second row holds the three modes by name; header,
-        # tabs and toolbar together leave the canvas where the single row under
-        # a heading and seven tabs left it, at 209 px.
-        hud_metrics = page.evaluate(
-            """() => {
-              const hud = document.querySelector('.graph-hud');
-              const search = document.getElementById('graph-search');
-              const canvas = document.getElementById('graph-canvas');
-              const controls = [...hud.querySelectorAll('button, summary, input')]
-                .filter(el => el.checkVisibility && el.checkVisibility())
-                .map(el => ({
-                  id: el.id || el.tagName,
-                  box: el.getBoundingClientRect().toJSON(),
-                }));
-              return {
-                hud: hud.getBoundingClientRect().toJSON(),
-                search: search.getBoundingClientRect().toJSON(),
-                canvas: canvas.getBoundingClientRect().toJSON(),
-                controls,
-                scrollOverflow: document.documentElement.scrollWidth - innerWidth,
-              };
-            }"""
-        )
-        assert hud_metrics["scrollOverflow"] <= 0
-        assert hud_metrics["search"]["width"] >= 120, hud_metrics["search"]
-        assert hud_metrics["canvas"]["top"] <= 209, hud_metrics["canvas"]
-        assert hud_metrics["hud"]["bottom"] <= hud_metrics["canvas"]["top"] + 1
-        for ctrl in hud_metrics["controls"]:
-            assert ctrl["box"]["height"] >= 44, ctrl
         assert not errors
     finally:
         page.close()

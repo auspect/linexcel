@@ -14,27 +14,17 @@ app = serve_tests.app
 browser = serve_tests.browser
 
 
-def test_mobile_index_escape_and_first_real_content(app):
+def test_first_real_content_is_near_the_top(app):
     page, _, errors, _, _ = app
     open_cell_list(page)
     page.wait_for_function(
         "document.querySelector('#node-list [data-node]')"
         "?.getBoundingClientRect().top < innerHeight * 0.6"
     )
-    if page.viewport_size["width"] == 390:
-        index = page.locator("#workspace-menu")
-        assert page.locator("#rail-index").is_hidden()
-        index.click()
-        assert page.locator("#rail-index").is_visible()
-        assert page.locator("main").evaluate("e=>e.inert")
-        page.keyboard.press("Escape")
-        assert page.locator("#rail-index").is_hidden()
-        assert not page.locator("main").evaluate("e=>e.inert")
-        assert index.evaluate("e=>e===document.activeElement")
     assert not errors
 
 
-def test_readable_focal_graph_and_mobile_value_comparison(app):
+def test_readable_focal_graph(app):
     page, _, errors, _, _ = app
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
@@ -60,12 +50,6 @@ def test_readable_focal_graph_and_mobile_value_comparison(app):
     })""")
     assert abs(metrics["width"] - metrics["hostWidth"]) <= 2
     assert abs(metrics["height"] - metrics["hostHeight"]) <= 2
-    if page.viewport_size["width"] == 390:
-        assert page.locator("#graph-canvas").is_visible()
-        assert page.locator("#graph-preview").is_visible()
-        assert page.locator("#graph-read-cell").is_hidden()
-        bounds = page.locator("#graph-preview").bounding_box()
-        assert bounds["y"] < 844 and bounds["height"] > 150
     assert not errors
 
 

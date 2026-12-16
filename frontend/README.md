@@ -75,7 +75,7 @@ using `validation_screenshots/frontend-server` as its data directory, then run:
 uv run --extra screenshots python scripts/validate_frontend.py --workbook /path/to/synthetic.xlsx
 ```
 
-This records every tab at 1440×900, 2560×1440 and 390×844, graph hierarchy levels,
+This records every tab at 1440×900 and 2560×1440, graph hierarchy levels,
 automatic decomposition, browser errors, horizontal overflow, and visible notice
 scoping. Screenshots and manifests stay ignored. This supplements, rather than
 replaces, the full `AGENTS.md` acceptance workflow and independent visual review.

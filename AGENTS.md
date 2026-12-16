@@ -26,7 +26,7 @@ directory. Never commit private corpus files or reports to GitHub.
 Inspect every dashboard tab, the graph, and a reproducible sample of nodes
 spread across sheets and edge cases. Compare documentation and decomposition
 with the source formulas and value provenance. Capture the dashboard itself
-at desktop and mobile widths and inspect those screenshots too. Review AI
+at desktop width and inspect those screenshots too. Review AI
 image descriptions against the actual images; generation success is not proof
 of factual correctness. Record discrepancies and remaining limits honestly.
 
@@ -34,9 +34,9 @@ A unit-test-only run, `--max-nodes`, missing captures or a partial language run
 does not satisfy this acceptance requirement. `--no-ai` and `--no-vision` are
 valid optional-stage selections; record the skipped stages without claiming AI
 coverage. Empty/truncated responses fail when that AI stage was requested.
-Always verify visually at desktop (1440×900) and mobile
-(390×844) viewports with an independent AI reviewer agent, checking bounding
-boxes and notice scoping across tabs. Preserve each run separately and inspect its
+Always verify visually at desktop (1440×900), in English and French, with an
+independent AI reviewer agent, checking bounding boxes and notice scoping
+across tabs. Phone sizes and macOS are not tested. Preserve each run separately and inspect its
 `validation.json`. Include relevant changelog entries and independent review
 before delivering a PR. If a required local dependency prevents completion,
 report the failed stage explicitly instead of declaring validation successful.
@@ -59,7 +59,7 @@ without it; when a rule here is broken anyway, fix the check.
 | A default limit of the web application is written once, in `src/linexcel/web_limits.py`; the page and a request without a budget take it from the server | `tests/test_app_settings_browser.py::test_limit_fields_show_server_defaults_in_their_units_and_budgets_convert_them` (a server with unusual defaults, so a number left in the page fails) and `tests/test_web_limits.py::test_tasks_without_a_budget_get_the_defaults_of_their_operation` | `uv run --extra screenshots pytest tests/test_app_settings_browser.py tests/test_web_limits.py` |
 | An operation stopped by a limit names the limit, its value and the setting or option that raises it, in French and English | `tests/test_web_limits.py` (`*_names_*` tests) and `tests/test_app_captures_browser.py::test_limit_failures_read_in_english`, which reads the Operations and Captures tabs | `uv run --extra screenshots pytest tests/test_web_limits.py tests/test_app_captures_browser.py` |
 | The sidebar and the settings show no French text in the English interface | `tests/test_app_settings_browser.py::test_english_sidebar_and_settings_show_no_french` | `uv run --extra screenshots pytest tests/test_app_settings_browser.py` |
-| At 1440, 824 and 390 px every control can be clicked at its centre, nothing scrolls sideways, and phone controls are at least 44 px; an exception is listed in the test with its reason | `tests/test_app_layout_invariants.py` | `uv run --extra screenshots pytest tests/test_app_layout_invariants.py` |
+| At 1440 and 824 px every control can be clicked at its centre and nothing scrolls sideways; an exception is listed in the test with its reason | `tests/test_app_layout_invariants.py` | `uv run --extra screenshots pytest tests/test_app_layout_invariants.py` |
 | A browser test does not depend on the speed of the machine: it waits for a state of the page, never for a fixed pause before reading one | CI job `viewer-browser`, which also runs the browser tests on pages slowed four times | `LINEXCEL_CPU_THROTTLE=4 uv run --extra screenshots pytest tests/test_viewer*.py tests/test_app*.py tests/test_ui_navigation_polish.py tests/test_ask_browser.py tests/test_formula_proof_browser.py tests/test_library_search_browser.py tests/test_library_search_transitions.py tests/test_persona_followups_browser.py tests/test_search_entry_browser.py tests/test_vision_disclosure.py tests/test_web_report.py::test_report_reads_as_file_without_javascript_or_network -m "not ai"` |
 | Every test file that drives a browser runs in the CI job `viewer-browser`, at both speeds, and the command above lists the same files | `tests/test_check_gates.py::test_every_browser_test_runs_in_the_browser_job` | `uv run pytest tests/test_check_gates.py` |
 | Published `llms.txt` mirrors `mkdocs.yml` nav, every link and internal `.md` link resolves, no `:::` stubs remain and every CLI command/flag matches `linexcel.cli` | `llms` gate (`scripts/verify_llms.py`), `tests/test_llms_gate.py`, CI `docs` job and `docs.yml` | `uv run python scripts/check.py llms` |

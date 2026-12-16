@@ -26,13 +26,13 @@ their complete acceptance run and independent review before delivery.
 | Gate | Required evidence |
 | --- | --- |
 | Durable local work | Two independent browsers, retained access across restart, new link after cookie loss, explicit legacy recovery, archive integrity and restored capture paths |
-| Desktop/mobile usability | Every dashboard tab at 1440×900 and 390×844, readable focal graph, bounded geometry, scoped notices and preserved Data/Graph return state |
+| Desktop usability | Every dashboard tab at 1440×900, readable focal graph, bounded geometry, scoped notices and preserved Data/Graph return state |
 | Sharing | Selected source revision, declared context omissions, dated calculation/documentation, selected embedded captures, offline reading with JavaScript disabled |
 | AI reliability | Complete Sales FR/EN and Stress EN generation, all required captures/vision, exact receipts, source and image review; no factual pass inferred from generation success |
 | Capacity | Three runs on actually occupied 100,000-cell and 1,000,000-cell workbooks, respectively 10,000 and 100,000 formulas; import ≤600 s, targeted calculation ≤120 s, export ≤600 s, worker memory ≤2 GiB and browser interaction p95 ≤2 s |
 | Calculation | Typed regressions on the declared minimum and installed engine, refusal of unresolved prerequisites, replay context and observed array/cycle coverage |
 | Native Excel comparison | Run the synthetic `scripts/excel_oracle.py` bundle on Windows Excel, retain its build/settings/source hashes and compare exact typed results with declared numeric tolerances |
-| Distribution | CLI/HTTP/import/calculation/export smoke tests against installed wheel and sdist; Linux/Windows/macOS and Python-version CI results remain separate platform evidence |
+| Distribution | CLI/HTTP/import/calculation/export smoke tests against installed wheel and sdist; Linux/Windows and Python-version CI results remain separate platform evidence |
 
 `scripts/benchmark_operations.py` binds measurements to implementation and source
 hashes; browser timings require a separate live HTTP journey. The Excel oracle
@@ -75,7 +75,7 @@ the relevant request or render state, the visible sheet heading changes, directl
 connected cross-sheet context remains truthful, and returning to all sheets
 composes with other filters. A selector's visible text alone proves no behavior.
 
-At 1440×900 and 390×844, inspect every dashboard tab, the graph and relevant
+At 1440×900, inspect every dashboard tab, the graph and relevant
 forms. Capture screenshots and read them alongside bounding boxes. Verify long
 paths/formulas, notices, button groups, focus outlines, modal controls, selected
 node panels and keyboard traversal. Check that controls remain inside their

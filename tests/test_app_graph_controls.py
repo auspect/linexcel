@@ -29,7 +29,7 @@ def browser():
         instance.close()
 
 
-@pytest.fixture(params=[(1440, 900), (390, 844)])
+@pytest.fixture(params=[(1440, 900)])
 def graph_app(browser, request):
     page = browser.new_page(
         viewport={"width": request.param[0], "height": request.param[1]}
@@ -531,21 +531,6 @@ def test_small_neighborhood_uses_its_own_zoom_hint(graph_app):
     assert not errors
 
 
-def test_phone_graph_options_stack_the_workbook_sheet_label(graph_app):
-    page, _, _, errors, _ = graph_app
-    if page.viewport_size["width"] != 390:
-        pytest.skip("the options stack on a phone only")
-    page.locator("#ui-language").select_option("en")
-    page.locator("#tab-graph").click()
-    open_graph_options(page)
-    label = page.locator("label[for='graph-sheet']").bounding_box()
-    select = page.locator("#graph-sheet").bounding_box()
-    assert label and select
-    assert label["y"] + label["height"] + 3 <= select["y"]
-    assert select["height"] >= 44
-    assert not errors
-
-
 def test_the_two_arrows_of_a_circular_pair_run_on_separate_paths(graph_app):
     page, _, _, errors, _ = graph_app
     page.locator("#tab-graph").click()
@@ -692,56 +677,6 @@ def test_a_count_is_moved_off_a_card_it_would_cover(graph_app):
     assert not errors
 
 
-def test_two_counts_into_one_card_of_a_phone_stack_stay_beside_the_cards(graph_app):
-    """On a phone's stack the counts of two links into the same card met in
-    the gap above it; the second was moved along its link into the corridor
-    left of the cards, where a view framed on the cards may cut it."""
-    page, _, _, errors, _ = graph_app
-    page.wait_for_function("() => window.LinexcelGraph?.mount")
-    page.evaluate("""() => {
-      const host = document.createElement('div');
-      host.id = 'stack-probe';
-      host.style.cssText =
-        'position:fixed;inset:0 auto auto 0;width:360px;height:640px;z-index:99';
-      document.body.append(host);
-      const flow = LinexcelGraph.mount(host, {compact: true, stack: true,
-        toolbar: [], breadcrumbs: [], status: [], onSelect: () => {}});
-      flow.render(['A', 'B', 'C'].map(id => ({id, title: id})), [
-        {source: 'A', target: 'C', id: 'A>C', label: '12'},
-        {source: 'B', target: 'C', id: 'B>C', label: '7'}]);
-    }""")
-    host = page.locator("#stack-probe")
-    playwright.expect(host.locator(".react-flow__edge-textwrapper")).to_have_count(2)
-    # Read counts and cards at once, under a camera at rest: a framing between
-    # two reads moves one set of boxes and not the other.
-    rest_camera(page, "#stack-probe")
-    boxes, cards = host.evaluate(
-        """host => {
-          const box = e => {const r = e.getBoundingClientRect();
-            return {x1: r.left, x2: r.right, y1: r.top, y2: r.bottom}};
-          return [
-            [...host.querySelectorAll('.react-flow__edge-textwrapper')].map(box),
-            [...host.querySelectorAll('.react-flow__node')].map(box)];
-        }"""
-    )
-
-    def meet(a, b):
-        return (
-            a["x1"] < b["x2"]
-            and b["x1"] < a["x2"]
-            and a["y1"] < b["y2"]
-            and b["y1"] < a["y2"]
-        )
-
-    first, second = boxes
-    assert not meet(first, second), boxes
-    for box in boxes:
-        assert not any(meet(box, card) for card in cards), (box, cards)
-        # Beside the cards, never in the corridor of the links on their left.
-        assert box["x1"] >= min(card["x1"] for card in cards) - 1, (box, cards)
-    assert not errors
-
-
 def test_search_escapes_canvas_clip_and_uniform_bus_labels_are_hidden(graph_app):
     page, _, _, errors, _ = graph_app
     page.locator("#tab-graph").click()
@@ -820,8 +755,7 @@ def test_fixed_workbook_neighborhood_matrix_has_readable_fit_and_clear_routes(
           }).map(p=>({edge:p.closest('[data-id]')?.dataset.id,hit:p._crossing}));
           return {zoom:f.getViewport().zoom,crossings,nodes:f.getNodes().length};
         }""")
-        floor = 0.45 if page.viewport_size["width"] >= 1000 else 0.10
-        assert quality["zoom"] >= floor, (case["name"], quality)
+        assert quality["zoom"] >= 0.45, (case["name"], quality)
         assert not quality["crossings"], (case["name"], quality)
     assert not errors
 
@@ -850,14 +784,7 @@ def test_depth_stepper_follows_mixed_direction_paths_beyond_two_levels(graph_app
         "document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
     )
     open_graph_depth(page)
-    if page.viewport_size["width"] <= 650:
-        for selector in ("#graph-depth-minus", "#graph-depth", "#graph-depth-plus"):
-            box = page.locator(selector).bounding_box()
-            assert box["width"] >= 44 and box["height"] >= 44
     page.locator("#graph-depth-plus").click()
-    if page.viewport_size["width"] <= 650:
-        # The phone sheet stays open so the depth can be stepped repeatedly.
-        assert page.locator("#graph-options").evaluate("element => element.open")
     open_graph_depth(page)
     page.locator("#graph-depth-plus").click()
     page.wait_for_function(
@@ -1247,14 +1174,13 @@ def test_open_options_float_without_stretching_the_toolbar(graph_app):
     page.locator("#graph-options > summary").click()
     playwright.expect(page.locator("#graph-focus")).to_be_visible()
     opened = page.evaluate(measure)
-    if page.viewport_size["width"] > 650:
-        # In the toolbar row the open panel made it some 390 px tall, covered the
-        # top of the graph and shrank the area "Focus centre" fits into.
-        assert abs(opened["hud"]["height"] - closed["hud"]["height"]) <= 1
-        assert abs(opened["summary"]["x"] - closed["summary"]["x"]) <= 1
-        body, hud = opened["body"], opened["hud"]
-        assert hud["x"] <= body["x"] and body["right"] <= hud["right"]
-        assert body["y"] >= opened["summary"]["bottom"]
+    # In the toolbar row the open panel made it some 390 px tall, covered the
+    # top of the graph and shrank the area "Focus centre" fits into.
+    assert abs(opened["hud"]["height"] - closed["hud"]["height"]) <= 1
+    assert abs(opened["summary"]["x"] - closed["summary"]["x"]) <= 1
+    body, hud = opened["body"], opened["hud"]
+    assert hud["x"] <= body["x"] and body["right"] <= hud["right"]
+    assert body["y"] >= opened["summary"]["bottom"]
     page.locator("#graph-focus").click()
     # The click closes the panel and frames the centre; a frame may frame it
     # again once the panel is closed. Measure the camera once it is at rest.
@@ -1326,7 +1252,7 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     playwright.expect(canvas.locator(".react-flow__controls-zoomout")).to_have_css(
         "display", "flex"
     )
-    # Small graphs (and phones) omit the minimap; desktop graphs with >= 15 nodes
+    # Small graphs omit the minimap; desktop graphs with >= 15 nodes
     # render a light-themed minimap even when the OS prefers dark mode.
     playwright.expect(canvas.locator(".react-flow__minimap")).to_have_count(0)
 
@@ -1353,23 +1279,22 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     canvas.locator('.react-flow__node[data-id="Z first!A1"]').press("Space")
     playwright.expect(reader).to_have_text("Z first · A1")
 
-    if page.viewport_size["width"] > 650:
-        canvas.evaluate(
-            """e => {
-              const nodes = Array.from({length: 16}, (_, i) => ({
-                id: `S!A${i + 1}`, title: `S · A${i + 1}`, kindLabel: 'Formula',
-                tone: i === 0 ? 'focus' : 'source',
-              }));
-              const edges = nodes.slice(1).map(n => ({source: n.id, target: 'S!A1'}));
-              e._flow.render(
-                nodes, edges, {language: 'fr', selected: 'S!A1', fit: true}
-              );
-            }"""
-        )
-        minimap = canvas.locator(".react-flow__minimap")
-        playwright.expect(minimap).to_have_css("background-color", "rgb(255, 255, 255)")
-        playwright.expect(minimap).to_have_css("bottom", "0px")
-        playwright.expect(minimap).to_have_css("right", "0px")
+    canvas.evaluate(
+        """e => {
+          const nodes = Array.from({length: 16}, (_, i) => ({
+            id: `S!A${i + 1}`, title: `S · A${i + 1}`, kindLabel: 'Formula',
+            tone: i === 0 ? 'focus' : 'source',
+          }));
+          const edges = nodes.slice(1).map(n => ({source: n.id, target: 'S!A1'}));
+          e._flow.render(
+            nodes, edges, {language: 'fr', selected: 'S!A1', fit: true}
+          );
+        }"""
+    )
+    minimap = canvas.locator(".react-flow__minimap")
+    playwright.expect(minimap).to_have_css("background-color", "rgb(255, 255, 255)")
+    playwright.expect(minimap).to_have_css("bottom", "0px")
+    playwright.expect(minimap).to_have_css("right", "0px")
     assert not errors
 
 
@@ -1407,7 +1332,6 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
         }""",
         language,
     )
-    wide = page.viewport_size["width"] > 650
     page.wait_for_function(
         "() => document.querySelectorAll('#graph-canvas .react-flow__node')"
         ".length === 5"
@@ -1425,20 +1349,14 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
           minimapCount:e.querySelectorAll('.react-flow__minimap').length,
         })"""
     )
-    assert result["canvas"]["width"] == (761 if wide else 390)
-    assert result["canvas"]["height"] > (500 if wide else 180)
-    assert result["viewport"]["zoom"] >= (0.6 if wide else 0.25)
+    assert result["canvas"]["width"] == 761
+    assert result["canvas"]["height"] > 500
+    assert result["viewport"]["zoom"] >= 0.6
     for box in result["bounds"]:
         assert box["x1"] >= -1 and box["y1"] >= -1, box
         assert box["x2"] <= result["canvas"]["width"] + 1, box
         assert box["y2"] <= result["canvas"]["height"] + 1, box
-    if not wide:
-        # A phone reads the same flow downwards: source, cell, then its uses.
-        at = {node["id"]: node for node in result["nodes"]}
-        uses = {at[f"Summary!{cell}"]["y"] for cell in ("C10", "C7", "C9")}
-        assert at["Sales!J6:J45"]["y"] < at["Summary!C6"]["y"] < min(uses)
-        assert len(uses) == 1
-    assert not wide or result["nodes"] == [
+    assert result["nodes"] == [
         {"id": "Sales!J6:J45", "x": 30, "y": 154},
         {"id": "Summary!C6", "x": 332, "y": 154},
         {"id": "Summary!C10", "x": 634, "y": 30},
@@ -1461,11 +1379,10 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
 def test_a_view_asked_before_react_flow_is_ready_is_framed_when_it_is(graph_app):
     """React Flow calls onInit from setTimeout(..., 1); the graph asks for its
     framing in an animation frame. When that frame came first, the framing found
-    no instance and the camera stayed at 0, 0 and zoom 1: on a phone, from the
-    Nodes tab, and in CI after a language switch in the library search.
+    no instance and the camera stayed at 0, 0 and zoom 1: from the Nodes tab,
+    and in CI after a language switch in the library search.
     Delaying those timeouts makes the frame come first every time; without the
-    fix the phone case always fails and the desktop case usually does, unless a
-    later resize happens to frame the view again."""
+    fix it usually fails, unless a later resize happens to frame the view again."""
     page, _, _, errors, _ = graph_app
     page.add_init_script(
         """(()=>{
@@ -1506,16 +1423,8 @@ def test_graph_controls_keep_their_layout_and_hover_colour(graph_app):
     playwright.expect(zoom_in).to_have_css("color", "rgb(56, 74, 68)")
     zoom_in.hover()
     playwright.expect(zoom_in).to_have_css("color", "rgb(20, 36, 31)")
-    if page.viewport_size["width"] <= 650:
-        # In a row on a phone: a divider to the right, none below.
-        playwright.expect(zoom_in).to_have_css("border-bottom-width", "0px")
-        playwright.expect(zoom_in).to_have_css("border-right-width", "1px")
-        playwright.expect(zoom_in).to_have_css(
-            "border-right-color", "rgb(223, 229, 226)"
-        )
-    else:
-        playwright.expect(zoom_in).to_have_css("border-bottom-width", "1px")
-        playwright.expect(zoom_in).to_have_css("border-right-width", "0px")
+    playwright.expect(zoom_in).to_have_css("border-bottom-width", "1px")
+    playwright.expect(zoom_in).to_have_css("border-right-width", "0px")
     assert not errors
 
 

@@ -78,8 +78,6 @@ Preconditions:
   `text` dump taken immediately records the transient state.
 - `Choose an Excel workbook` exists only on the welcome screen, while no
   workspace is open. Once one is open, use `#workbook-switch`.
-- On `mobile` the import form of the dialog is folded when workspaces exist.
-  Add `click #import-panel > summary` before any step that touches it.
 - Each import adds a workspace to the dialog, newest first. A recipe that
   expects `Verify sales` to be open must run before one that imports another
   workbook, or reopen it with `click #workbook-switch` and `click #projects [data-project] >> text=Verify sales`.

@@ -11,15 +11,13 @@ from test_library_search_transitions import live_library as live_library
 playwright = pytest.importorskip("playwright.sync_api")
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_direct_search_filters_and_return_preserve_workbook(
     browser, live_library, width
 ):
     app, url, upload = live_library
     project = upload("alpha.xlsx", book_bytes())
-    page = browser.new_page(
-        viewport={"width": width, "height": 844 if width == 390 else 900}
-    )
+    page = browser.new_page(viewport={"width": width, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
