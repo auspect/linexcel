@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, TextIO, cast
 
+from linexcel._deprecated import live_engine, warn
 from linexcel.analyzer import DEFAULT_STEP_SECONDS, ExecutionPolicy, analyze_workbook
 from linexcel.contract import QueryError
 from linexcel.limits import validate_limits
@@ -102,6 +104,9 @@ def analyze(
     max_nodes: int | None = None,
     max_nodes_per_sheet: int | None = None,
     execution: ExecutionPolicy | None = None,
+    max_cells_per_sheet: int | None = None,
+    max_chain_depth: int | None = None,
+    max_dense_cells: int | None = None,
 ) -> LineageResult:
     """Analyze an Excel workbook and return a :class:`LineageResult`.
 
@@ -129,9 +134,9 @@ def analyze(
         lose only their breakdown, and a warning says so.
     refs_dir : str | Path, optional
         Folder holding the workbooks this one links to, and the add-ins whose
-        VBA it calls. Without it a cell reading ``'[Budget.xlsx]Annual'!B4`` is
-        named and keeps its saved value; with it the referenced file is read
-        and the formula is calculated.
+        VBA it calls. Without it a formula reading ``'[Budget.xlsx]Annual'!B4``
+        is calculated from the value Excel kept of that cell, and its
+        ``linkCache`` names the file; with it the referenced file is read.
     targets : sequence of str, optional
         Sheet-qualified cells (``["Sheet1!A1", ...]``). When given, the graph
         holds only what these cells depend on.
@@ -140,8 +145,21 @@ def analyze(
         the workbook (default 2,000) and in each sheet (default 400). The rest
         of a sheet is counted in one ``misc`` node, and a warning says so.
         Inputs and names are additional nodes.
+    max_cells_per_sheet : int, optional
+        Deprecated, removed in linexcel 2.0: use ``max_nodes_per_sheet``. Draws
+        only the formulas among the first cells of each sheet, row by row.
+    max_chain_depth, max_dense_cells : int, optional
+        Deprecated, removed in linexcel 2.0: use the limits of ``execution``.
+        They are accepted and have no effect. Sources are followed however far
+        they go, and one reader takes workbooks of any size.
     """
-    validate_limits(max_nodes=max_nodes, max_nodes_per_sheet=max_nodes_per_sheet)
+    validate_limits(
+        max_nodes=max_nodes,
+        max_nodes_per_sheet=max_nodes_per_sheet,
+        max_cells_per_sheet=max_cells_per_sheet,
+        max_chain_depth=max_chain_depth,
+        max_dense_cells=max_dense_cells,
+    )
     if execution is not None and not isinstance(execution, ExecutionPolicy):
         raise TypeError("execution must be an ExecutionPolicy")
     data, name = _read_source(source, filename)
@@ -156,12 +174,21 @@ def analyze(
             max_nodes=max_nodes,
             max_nodes_per_sheet=max_nodes_per_sheet,
             execution=execution,
+            max_cells_per_sheet=max_cells_per_sheet,
+            max_chain_depth=max_chain_depth,
+            max_dense_cells=max_dense_cells,
         )
     except QueryError as error:
         raise ValueError(f"Could not analyze {name!r}: {error}") from error
-    return LineageResult(
-        payload["graph"], payload["analysisId"], source_data=data, filename=name
+    result = LineageResult(
+        payload["graph"],
+        analysis_id=payload["analysisId"],
+        source_data=data,
+        filename=name,
     )
+    if execution is not None and not execution.isolated:
+        result._open_engine = partial(live_engine, data, name, refs_dir)
+    return result
 
 
 class LineageResult:
@@ -175,6 +202,7 @@ class LineageResult:
     def __init__(
         self,
         graph: dict[str, Any],
+        engine: Any = None,
         analysis_id: str | None = None,
         source_data: bytes | None = None,
         filename: str | None = None,
@@ -188,6 +216,24 @@ class LineageResult:
         )
         self._workbook_context: dict[str, Any] | None = None
         self._token_usage: TokenUsage | None = None
+        self._engine = engine
+        self._open_engine: Callable[[], Any] | None = None
+
+    @property
+    def engine(self) -> Any:
+        """A live formualizer workbook, or ``None`` after an isolated analysis.
+
+        Deprecated, removed in linexcel 2.0: read the values of :attr:`nodes`,
+        run ``linexcel calc`` for one cell, or open the file with formualizer.
+        ``ExecutionPolicy(isolated=False)`` gives one, built at its first use.
+        """
+        warn(
+            "LineageResult.engine",
+            "read the values of result.nodes, or run linexcel calc for one cell",
+        )
+        if self._engine is None and self._open_engine is not None:
+            self._engine = self._open_engine()
+        return self._engine
 
     # -- convenience accessors --------------------------------------------
     @property

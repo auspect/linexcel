@@ -180,16 +180,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   incomplete) in both the Nodes list and Graph search popover whenever a label
   or table cap is reached.
 
+### Deprecated
+
+- Six names of the Python API still work and give a `DeprecationWarning` that names
+  what to use instead. linexcel 2.0 will remove them:
+  - `LineageResult.engine`: read the values of `result.nodes`, or run
+    `linexcel calc`.
+  - `ExecutionPolicy(memory_retries=...)`: allow more with `memory_mb`. It now gives
+    a smaller graph with the saved values when the calculations take too much memory.
+  - `max_cells_per_sheet` of `linexcel.analyze()`: use `max_nodes_per_sheet`.
+  - `max_chain_depth` and `max_dense_cells` of `linexcel.analyze()`: use the limits
+    of `ExecutionPolicy`. They are accepted and have no effect, for the reader they
+    bounded is gone.
+  - `linexcel.analyzer.inspect_workbook()`: run `linexcel inspect`.
+
 ### Removed
 
-- `ExecutionPolicy(memory_retries=...)` and `--memory-retries`: the sample of cells
-  they read after a memory failure is no longer needed, for `linexcel cell` reads
-  any cell. `ExecutionPolicy(isolated=False)` works in the process of the caller, and
-  `LineageResult.engine`, the live engine it gave, is gone.
-- The limits `max_cells_per_sheet`, `max_chain_depth` and `max_dense_cells` of
-  `linexcel.analyze()`, which bounded the reader it no longer has, and
-  `linexcel.analyzer.inspect_workbook()`. `linexcel inspect` says what a file
-  declares.
+- The option `--memory-retries` of `linexcel analyze`: the sample of cells it read
+  after a memory failure is no longer needed, for `linexcel cell` reads any cell.
 
 ### Fixed
 

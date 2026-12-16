@@ -39,7 +39,7 @@ deletes it.
 | Status | What happened |
 |---|---|
 | `timed_out` | The time ran out: while indexing, and the graph holds the sheets that were read, or while calculating, and some results are missing. |
-| `memory_limit` | The worker needed more memory than allowed. The graph is empty. |
+| `memory_limit` | The worker needed more memory than allowed. The graph is empty, unless the deprecated `memory_retries` asked for one with saved values. |
 | `storage_limit` | The data directory would hold more than allowed. |
 | `busy` | Another command is replacing the index. |
 | `cancelled` | The command was interrupted. |

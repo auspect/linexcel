@@ -18,6 +18,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from linexcel._deprecated import (
+    inspect_workbook,  # noqa: F401  (deprecated, removed in 2.0)
+    warn_limits,
+)
 from linexcel.contract import Code, QueryError, Request
 from linexcel.execution import (
     DEFAULT_ANALYSIS_SECONDS,
@@ -26,7 +30,9 @@ from linexcel.execution import (
     runtime_versions,
 )
 from linexcel.file_index import FileIndexes, Index
+from linexcel.limits import validate_limits
 from linexcel.refs import Rect, parse_ref
+from linexcel.report_graph import DEFAULT_NODES
 
 DEFAULT_STEP_SECONDS = 300.0
 
@@ -48,6 +54,9 @@ class ReportOptions:
     nodes: int | None = None
     nodes_per_sheet: int | None = None
     step_seconds: float | None = None
+    #: Two deprecated options of the Python API.
+    cells_per_sheet: int | None = None
+    memory_retries: int = 0
 
 
 def parse_targets(targets: Sequence[str]) -> tuple[Rect, ...]:
@@ -113,11 +122,26 @@ def analyze_workbook(
     max_nodes_per_sheet: int | None = None,
     execution: ExecutionPolicy | None = None,
     verbose: bool = False,
+    max_cells_per_sheet: int | None = None,
+    max_chain_depth: int | None = None,
+    max_dense_cells: int | None = None,
 ) -> dict[str, Any]:
     """The graph of a workbook held in memory: see :func:`linexcel.analyze`."""
+    old = {
+        "max_cells_per_sheet": max_cells_per_sheet,
+        "max_chain_depth": max_chain_depth,
+        "max_dense_cells": max_dense_cells,
+    }
+    validate_limits(max_nodes=max_nodes, max_nodes_per_sheet=max_nodes_per_sheet, **old)
+    warn_limits(**old)
     policy = execution if execution is not None else ExecutionPolicy()
     options = ReportOptions(
-        parse_targets(targets or ()), max_nodes, max_nodes_per_sheet, step_seconds
+        parse_targets(targets or ()),
+        max_nodes,
+        max_nodes_per_sheet,
+        step_seconds,
+        max_cells_per_sheet,
+        policy.memory_retries or 0,
     )
     with tempfile.TemporaryDirectory(
         prefix="linexcel-analyze-", ignore_cleanup_errors=True
@@ -137,6 +161,8 @@ def analyze_workbook(
         )
         if policy.isolated:
             graph, error = analyze_file(request, options, verbose=verbose)
+            if targets and error is not None and "max_cells_per_sheet=" in str(error):
+                raise ValueError(str(error))
             if error is not None and error.retry is not None:
                 # The copy read here is gone when someone runs it.
                 again = replace(error.retry, workbook=filename, data_dir=None)
@@ -173,8 +199,11 @@ def analyze_file(
         say("index")
         with files.open_for_report() as index:
             say("report" if index.reused else "report (indexed)")
-            graph = files.report(index, _question(options, index, request))
-            if index.stopped:
+            question = _question(options, index, request)
+            graph, error = _report(files, index, question, options.memory_retries)
+            if error is not None:
+                pass  # It tells why the graph has no results.
+            elif index.stopped:
                 error = files.incomplete(index)
             elif _unfinished(graph):
                 error = files.out_of_time("calculation", index.snapshot)
@@ -234,7 +263,31 @@ def _question(options: ReportOptions, index: Index, request: Request) -> dict[st
         "nodes": options.nodes,
         "nodesPerSheet": options.nodes_per_sheet,
         "stepSeconds": options.step_seconds,
+        "cellsPerSheet": options.cells_per_sheet,
     }
+
+
+def _report(
+    files: FileIndexes, index: Index, question: dict[str, Any], retries: int
+) -> tuple[dict[str, Any], QueryError | None]:
+    """The graph; or a smaller one without results, and what was short of memory.
+
+    Without the deprecated ``memory_retries``, the error is raised.
+    """
+    try:
+        return files.report(index, question), None
+    except QueryError as error:
+        if error.limit != "--memory-mb":
+            raise
+        nodes = DEFAULT_NODES if question["nodes"] is None else question["nodes"]
+        for attempt in range(retries):
+            smaller = {**question, "nodes": nodes // 4**attempt, "savedOnly": True}
+            try:
+                return files.report(index, smaller), error
+            except QueryError as again:
+                if again.limit != "--memory-mb":
+                    raise
+        raise
 
 
 def _in_process(request: Request, options: ReportOptions) -> dict[str, Any]:
