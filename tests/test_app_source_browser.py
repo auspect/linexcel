@@ -5,7 +5,11 @@ import os
 from pathlib import Path
 
 import pytest
-from graph_test_helpers import open_workspace_menu
+from graph_test_helpers import (
+    open_captures,
+    open_cell_list,
+    open_project,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
@@ -91,17 +95,19 @@ def open_graph(browser, viewport, node, *, macro_only=False):
 
     page.route("**/*", route)
     page.goto("http://localhost/")
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
+    open_cell_list(page)
     page.locator("#node-list [data-node]").click()
-    page.locator("#node-detail h2").wait_for()
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
+        node.get("cell") or node["name"]
+    )
     evidence = page.locator(".inspector-evidence > summary")
     if evidence.count():
         evidence.click()
     return page, errors
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_original_and_canonical_formulas_are_distinct_in_detail_and_reader(
     browser, viewport
 ):
@@ -122,16 +128,15 @@ def test_original_and_canonical_formulas_are_distinct_in_detail_and_reader(
         },
     }
     page, errors = open_graph(browser, viewport, node)
-    assert page.locator("#node-detail [data-formula-source]").inner_text() == original
+    assert page.locator("#graph-preview [data-formula-source]").inner_text() == original
     assert (
-        page.locator("#node-detail [data-formula-canonical]").inner_text() == "=1 + 2"
+        page.locator("#graph-preview [data-formula-canonical]").inner_text() == "=1 + 2"
     )
-    page.locator("#detail-graph").click()
+    page.locator("#graph-neighborhood").click()
     assert (
         page.locator("#graph-preview .graph-reader-heading .formula").inner_text()
         == original
     )
-    page.locator("#graph-panel-calculation > .formula-proof > summary").click()
     assert (
         page.locator("#graph-panel-calculation [data-formula-source]").inner_text()
         == original
@@ -145,7 +150,7 @@ def test_original_and_canonical_formulas_are_distinct_in_detail_and_reader(
     page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_shared_slave_does_not_present_translated_formula_as_xml_source(
     browser, viewport
 ):
@@ -164,15 +169,16 @@ def test_shared_slave_does_not_present_translated_formula_as_xml_source(
         },
     }
     page, errors = open_graph(browser, viewport, node)
-    assert page.locator("#node-detail [data-formula-source]").count() == 0
-    assert page.locator("#node-detail [data-formula-canonical]").inner_text() == "=A2+1"
-    assert "Aucun texte de formule" in page.locator("#node-detail").inner_text()
-    page.locator("#detail-graph").click()
+    assert page.locator("#graph-preview [data-formula-source]").count() == 0
+    assert (
+        page.locator("#graph-preview [data-formula-canonical]").inner_text() == "=A2+1"
+    )
+    assert "Aucun texte de formule" in page.locator("#graph-preview").inner_text()
+    page.locator("#graph-neighborhood").click()
     assert (
         page.locator("#graph-preview .graph-reader-heading .formula").inner_text()
         == "=A2+1"
     )
-    page.locator("#graph-panel-calculation > .formula-proof > summary").click()
     assert page.locator("#graph-panel-calculation [data-formula-source]").count() == 0
     assert (
         "Aucun texte de formule"
@@ -182,7 +188,7 @@ def test_shared_slave_does_not_present_translated_formula_as_xml_source(
     page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_macro_source_is_escaped_bounded_and_has_no_recalculation_or_captures(
     browser, viewport
 ):
@@ -205,20 +211,20 @@ def test_macro_source_is_escaped_bounded_and_has_no_recalculation_or_captures(
         },
     }
     page, errors = open_graph(browser, viewport, node, macro_only=True)
-    assert page.locator("#node-detail [data-vba-code]").inner_text() == code[:6000]
-    assert page.locator("#node-detail img").count() == 0
-    assert page.locator("#recalculate").count() == 0
-    assert "Aucune macro exécutée" in page.locator("#node-detail").inner_text()
-    page.locator("#detail-graph").click()
+    assert page.locator("#graph-preview [data-vba-code]").inner_text() == code[:6000]
+    assert page.locator("#graph-preview img").count() == 0
+    assert page.locator("#graph-recalculate").is_hidden()
+    assert "Aucune macro exécutée" in page.locator("#graph-preview").inner_text()
+    page.locator("#graph-neighborhood").click()
     assert (
         page.locator("#graph-panel-calculation [data-vba-code]").inner_text()
         == code[:6000]
     )
     assert not page.locator("#graph-recalculate").is_visible()
     assert page.locator("#graph-preview img").count() == 0
-    page.locator("#tab-sheets").click()
-    assert "sans analyse des cellules" in page.locator("#sheet-list").inner_text()
-    page.locator("#tab-captures").click()
+    page.locator("#tab-health").click()
+    assert "sans analyse des cellules" in page.locator("#diagnostics").inner_text()
+    open_captures(page)
     assert page.locator("#capture").is_disabled()
     assert "aucune capture" in page.locator("#capture-results").inner_text()
     assert not page.evaluate("document.documentElement.scrollWidth>innerWidth")

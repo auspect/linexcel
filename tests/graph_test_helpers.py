@@ -16,21 +16,79 @@ def french_words(text):
     return sorted({match.group(0) for match in FRENCH.finditer(text)})
 
 
-def open_workspace_menu(page):
-    menu = page.locator("#workspace-menu")
-    if menu.is_visible() and menu.get_attribute("aria-expanded") != "true":
-        menu.click()
+# What a stubbed server answers when a test is not about the rail.
+NO_HIGHLIGHTS = {
+    part: {"items": [], "total": 0, "partial": False}
+    for part in ("problems", "figures")
+} | {"maxItems": 200}
 
 
-def close_workspace_menu(page):
-    close = page.locator("#workspace-close")
-    if close.is_visible():
-        close.click()
+def open_rail(page):
+    """Show the rail lists: beside the view, or behind Index on a narrow screen."""
+    if not page.locator("#rail-index").is_visible():
+        page.locator("#workspace-menu").click()
+    page.locator("#rail-index").wait_for()
+
+
+def open_workbooks(page, importing=False):
+    """Open the workbook dialog, with its import form when asked."""
+    if not page.locator("#workbooks").is_visible():
+        page.locator("#workbook-switch").click()
+    form = page.locator("#import-form")
+    if importing and not form.is_visible():
+        page.locator("#import-panel > summary").click()
+        form.wait_for()
+
+
+def close_workbooks(page):
+    if page.locator("#workbooks").is_visible():
+        page.locator("#workbooks-close").click()
+
+
+def open_project(page, project_id):
+    """Open a workbook from the dialog, as from any view."""
+    page.locator("#connection[data-state='ok']").wait_for(state="attached")
+    open_workbooks(page)
+    page.locator(f"#projects [data-project='{project_id}']").click()
+
+
+def open_cell_list(page):
+    """The list of cells of the lineage view, not the record of one of them."""
+    page.locator("#tab-graph").click()
+    if page.locator("#graph-list-mode").get_attribute("aria-pressed") != "true":
+        page.locator("#graph-list-mode").click()
+    back = page.locator("#node-back-list")
+    if back.is_visible():
+        back.click()
+    page.locator("#cell-list").wait_for()
+
+
+def open_graph(page):
+    """The canvas of the lineage view, also when the list of cells is shown."""
+    page.locator("#tab-graph").click()
+    if page.locator("#graph-list-mode").get_attribute("aria-pressed") == "true":
+        page.locator("#graph-neighborhood").click()
+
+
+def open_ai(page):
+    """The AI documentation of the cell in the reader."""
+    page.locator("#graph-tab-ai").click()
+    page.locator("#graph-ai").wait_for()
+
+
+def open_workbook_ai(page):
+    page.locator("#tab-health").click()
+    if not page.locator("#workbook-ai").is_visible():
+        page.locator("#workbook-ai-panel > summary").click()
+
+
+def open_captures(page):
+    page.locator("#tab-data").click()
+    page.locator("#pane-captures").click()
 
 
 def open_settings(page, section="limits"):
-    """Open the settings dialog from the sidebar, on one of its sections."""
-    open_workspace_menu(page)
+    """Open the settings dialog from the header, on one of its sections."""
     page.locator("#settings-open").click()
     page.locator(f"#settings [data-settings='{section}']").click()
     page.locator(f"#settings-{section}").wait_for()
@@ -60,7 +118,7 @@ def open_graph_options(page):
 
 
 def close_graph_options(page):
-    """Close the options; on phones they are a bottom sheet over the page."""
+    """Close the options."""
     options = page.locator("#graph-options")
     if options.evaluate("element => element.open"):
         options.locator(":scope > summary").click()
@@ -127,15 +185,8 @@ def tap_graph_node(page, node_id):
 def open_neighborhood(page):
     """Choose the explicit cell mode after the automatic workbook overview."""
     page.locator("#tab-graph").click()
-    page.wait_for_function("""() => {
-      const back=document.querySelector('#graph-neighborhood');
-      const status=document.querySelector('#graph-build-status');
-      return !document.querySelector('#graph-build').disabled ||
-        (back&&!back.hidden) || status.textContent.includes('unavailable');
-    }""")
-    button = page.locator("#graph-neighborhood")
-    if button.is_visible():
-        button.click()
+    page.wait_for_function("!document.querySelector('#graph-build').disabled")
+    page.locator("#graph-neighborhood").click()
     if page.locator("#graph-sheet").is_hidden():
         open_graph_options(page)
 

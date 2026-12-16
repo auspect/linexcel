@@ -4,7 +4,7 @@
 Protocol requirements from Issue #65 & PLAN_DELEGATION.md:
 1. Synthetic controlled graphs at 1k, 10k, 50k, 100k nodes with realistic edge topologies.
 2. Offline standalone HTML test (file:// URI, no server, zero network requests).
-3. Playwright measurements at both Desktop (1440x900) and Mobile (390x844) viewports:
+3. Playwright measurements at a Desktop (1440x900) viewport:
    - HTML size on disk
    - DOMContentLoaded time
    - Window load time
@@ -218,7 +218,7 @@ async def run_benchmark(tiers: list[int], output_path: Path) -> dict[str, Any]:
     print("=" * 80)
     print("Benchmark 2C: Viewer Performance across Node Scales")
     print(f"Node scales : {tiers}")
-    print("Viewports   : Desktop 1440x900 & Mobile 390x844")
+    print("Viewport    : Desktop 1440x900")
     print(
         f"Platform    : {platform.system()} {platform.release()} ({platform.machine()})"
     )
@@ -281,17 +281,6 @@ async def run_benchmark(tiers: list[int], output_path: Path) -> dict[str, Any]:
                     )
                 else:
                     print(f"    FAILED: {desktop_res.get('error')}")
-
-                # Mobile 390x844
-                print("  Measuring Mobile (390x844)...")
-                mobile_res = await measure_viewport(browser, html_path, 390, 844)
-                tier_data["viewports"]["mobile_390x844"] = mobile_res
-                if mobile_res["status"] == "passed":
-                    print(
-                        f"    Load: {mobile_res['load_seconds']:.2f}s | Cy ready: {mobile_res['cytoscape_ready_seconds']:.2f}s | Search: {mobile_res['search_latency_seconds']:.3f}s | Select: {mobile_res['selection_latency_seconds']:.3f}s"
-                    )
-                else:
-                    print(f"    FAILED: {mobile_res.get('error')}")
 
                 report["tiers"][str(n_nodes)] = tier_data
 

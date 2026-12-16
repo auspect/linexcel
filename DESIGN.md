@@ -28,7 +28,7 @@ rounded: { xs: 4px, sm: 6px, md: 8px, lg: 10px }
 
 # Linexcel
 
-Taken from `frontend/src/theme.css` on 14 December 2026. The investigation report
+Taken from `frontend/src/app.css` on 14 December 2026. The investigation report
 (`src/linexcel/assets/report.css`) uses the same values.
 
 - The ink is a near-black green, and the hairlines derive from it. The brand green

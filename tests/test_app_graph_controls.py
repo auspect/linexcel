@@ -7,9 +7,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from graph_test_helpers import (
+    open_captures,
     open_graph_depth,
     open_graph_options,
-    open_workspace_menu,
+    open_project,
     rest_camera,
     wait_until,
 )
@@ -28,7 +29,7 @@ def browser():
         instance.close()
 
 
-@pytest.fixture(params=[(1440, 900), (390, 844)])
+@pytest.fixture(params=[(1440, 900)])
 def graph_app(browser, request):
     page = browser.new_page(
         viewport={"width": request.param[0], "height": request.param[1]}
@@ -171,8 +172,7 @@ def graph_app(browser, request):
 
     page.route("**/*", handle)
     page.goto("http://localhost/")
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
     yield page, sheets, requests, errors, state
     page.close()
 
@@ -189,9 +189,9 @@ def test_sheet_picker_retains_complete_workbook_order_and_option_identity(graph_
     open_graph_options(page)
     assert "31" in page.locator("#graph-sheet-inventory").inner_text()
     page.locator("#graph-sheet").select_option(sheets[-1])
-    playwright.expect(
-        page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text(sheets[-1])
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
+        sheets[-1]
+    )
     playwright.expect(page.locator("#graph-sheet-status")).to_contain_text(sheets[-1])
     playwright.expect(page.locator("#graph-notice")).to_contain_text(
         "Aucune relation indexée"
@@ -209,8 +209,10 @@ def test_search_dismissal_focus_overlay_and_bidirectional_routes(graph_app):
     assert not page.locator("#graph-results").inner_text()
     page.locator("#graph-search").fill("A2")
     page.locator("#graph-results [data-related]").first.wait_for()
-    page.locator("#project-title").click()
+    page.locator("#connection").click()
     assert not page.locator("#graph-results").inner_text()
+    if page.locator("#graph-fullscreen").is_hidden():
+        open_graph_options(page)
     page.locator("#graph-fullscreen").click()
     bounds = page.locator("#view-graph").bounding_box()
     assert bounds["x"] == 0 and bounds["y"] == 0
@@ -367,11 +369,10 @@ def test_pan_keeps_text_nodes_and_translation_ignores_flow_owned_mutations(graph
       const flow=document.querySelector('#graph-canvas')._flow;
       await flow.setViewport({...flow.getViewport(),zoom:.2});
       for(let i=0;i<3;i++)await frame();
-      const zoom=document.querySelector('#graph-zoom-level');
       const hint=document.querySelector('#graph-readability');
-      const before=[zoom.firstChild,hint.firstChild];
+      const before=hint.firstChild;
       for(let i=0;i<6;i++){flow.panBy({x:i%2?2:-2,y:0});await frame();}
-      const preserved=before[0]===zoom.firstChild&&before[1]===hint.firstChild;
+      const preserved=!!before&&before===hint.firstChild;
       const original=document.createTreeWalker;let walks=0;
       document.createTreeWalker=function(...args){
         walks++;return original.apply(this,args)};
@@ -530,21 +531,6 @@ def test_small_neighborhood_uses_its_own_zoom_hint(graph_app):
     assert not errors
 
 
-def test_phone_graph_options_stack_the_workbook_sheet_label(graph_app):
-    page, _, _, errors, _ = graph_app
-    if page.viewport_size["width"] != 390:
-        pytest.skip("the options stack on a phone only")
-    page.locator("#ui-language").select_option("en")
-    page.locator("#tab-graph").click()
-    open_graph_options(page)
-    label = page.locator("label[for='graph-sheet']").bounding_box()
-    select = page.locator("#graph-sheet").bounding_box()
-    assert label and select
-    assert label["y"] + label["height"] + 3 <= select["y"]
-    assert select["height"] >= 44
-    assert not errors
-
-
 def test_the_two_arrows_of_a_circular_pair_run_on_separate_paths(graph_app):
     page, _, _, errors, _ = graph_app
     page.locator("#tab-graph").click()
@@ -691,56 +677,6 @@ def test_a_count_is_moved_off_a_card_it_would_cover(graph_app):
     assert not errors
 
 
-def test_two_counts_into_one_card_of_a_phone_stack_stay_beside_the_cards(graph_app):
-    """On a phone's stack the counts of two links into the same card met in
-    the gap above it; the second was moved along its link into the corridor
-    left of the cards, where a view framed on the cards may cut it."""
-    page, _, _, errors, _ = graph_app
-    page.wait_for_function("() => window.LinexcelGraph?.mount")
-    page.evaluate("""() => {
-      const host = document.createElement('div');
-      host.id = 'stack-probe';
-      host.style.cssText =
-        'position:fixed;inset:0 auto auto 0;width:360px;height:640px;z-index:99';
-      document.body.append(host);
-      const flow = LinexcelGraph.mount(host, {compact: true, stack: true,
-        toolbar: [], breadcrumbs: [], status: [], onSelect: () => {}});
-      flow.render(['A', 'B', 'C'].map(id => ({id, title: id})), [
-        {source: 'A', target: 'C', id: 'A>C', label: '12'},
-        {source: 'B', target: 'C', id: 'B>C', label: '7'}]);
-    }""")
-    host = page.locator("#stack-probe")
-    playwright.expect(host.locator(".react-flow__edge-textwrapper")).to_have_count(2)
-    # Read counts and cards at once, under a camera at rest: a framing between
-    # two reads moves one set of boxes and not the other.
-    rest_camera(page, "#stack-probe")
-    boxes, cards = host.evaluate(
-        """host => {
-          const box = e => {const r = e.getBoundingClientRect();
-            return {x1: r.left, x2: r.right, y1: r.top, y2: r.bottom}};
-          return [
-            [...host.querySelectorAll('.react-flow__edge-textwrapper')].map(box),
-            [...host.querySelectorAll('.react-flow__node')].map(box)];
-        }"""
-    )
-
-    def meet(a, b):
-        return (
-            a["x1"] < b["x2"]
-            and b["x1"] < a["x2"]
-            and a["y1"] < b["y2"]
-            and b["y1"] < a["y2"]
-        )
-
-    first, second = boxes
-    assert not meet(first, second), boxes
-    for box in boxes:
-        assert not any(meet(box, card) for card in cards), (box, cards)
-        # Beside the cards, never in the corridor of the links on their left.
-        assert box["x1"] >= min(card["x1"] for card in cards) - 1, (box, cards)
-    assert not errors
-
-
 def test_search_escapes_canvas_clip_and_uniform_bus_labels_are_hidden(graph_app):
     page, _, _, errors, _ = graph_app
     page.locator("#tab-graph").click()
@@ -819,8 +755,7 @@ def test_fixed_workbook_neighborhood_matrix_has_readable_fit_and_clear_routes(
           }).map(p=>({edge:p.closest('[data-id]')?.dataset.id,hit:p._crossing}));
           return {zoom:f.getViewport().zoom,crossings,nodes:f.getNodes().length};
         }""")
-        floor = 0.45 if page.viewport_size["width"] >= 1000 else 0.10
-        assert quality["zoom"] >= floor, (case["name"], quality)
+        assert quality["zoom"] >= 0.45, (case["name"], quality)
         assert not quality["crossings"], (case["name"], quality)
     assert not errors
 
@@ -843,21 +778,13 @@ def test_copied_formula_chains_are_not_folded_into_siblings(graph_app):
 def test_depth_stepper_follows_mixed_direction_paths_beyond_two_levels(graph_app, lazy):
     page, _, requests, errors, state = graph_app
     state["lazy"] = lazy
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
     page.locator("#tab-graph").click()
     page.wait_for_function(
         "document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
     )
     open_graph_depth(page)
-    if page.viewport_size["width"] <= 650:
-        for selector in ("#graph-depth-minus", "#graph-depth", "#graph-depth-plus"):
-            box = page.locator(selector).bounding_box()
-            assert box["width"] >= 44 and box["height"] >= 44
     page.locator("#graph-depth-plus").click()
-    if page.viewport_size["width"] <= 650:
-        # The phone sheet stays open so the depth can be stepped repeatedly.
-        assert page.locator("#graph-options").evaluate("element => element.open")
     open_graph_depth(page)
     page.locator("#graph-depth-plus").click()
     page.wait_for_function(
@@ -893,11 +820,13 @@ def test_server_budget_truncation_remains_visible_when_missing_nodes_are_not_sen
 ):
     page, _, _, errors, state = graph_app
     state["truncated"] = True
+    # Opening the workbook asked for the neighborhood already: ask again.
+    page.goto("http://localhost/?project=p")
     page.locator("#tab-graph").click()
     playwright.expect(page.locator("#graph-notice")).to_contain_text(
         "Limite d’affichage atteinte"
     )
-    page.locator("#tab-captures").click()
+    open_captures(page)
     assert page.locator("#graph-notice").is_hidden()
     assert not errors
 
@@ -981,7 +910,7 @@ def test_depth_failure_stops_loading_and_retains_previous_graph(graph_app):
     assert "Chargement" not in page.locator("#graph-depth-help").inner_text()
     assert "profondeur 1" in page.locator("#graph-notice").inner_text()
     assert page.locator("#message").inner_text() == ""
-    page.locator("#tab-captures").click()
+    open_captures(page)
     assert page.locator("#graph-depth-help").is_hidden()
     page.locator("#tab-graph").click()
     open_graph_depth(page)
@@ -1054,15 +983,13 @@ def test_lazy_range_in_another_node_page_cannot_invent_neighborhood_edges(graph_
     held = []
 
     def load_neighborhood(route):
-        if not held:
+        if not held and "QRA" in route.request.url:
             held.append(route)
         else:
             route.fulfill(json=neighborhood)
 
     page.route("**/api/projects/p/neighborhood?*", load_neighborhood)
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
-    page.locator("#tab-graph").click()
+    open_project(page, "p")
     canvas = page.locator("#graph-canvas")
     wait_until(page, lambda: held)
     assert len(held) == 1
@@ -1099,9 +1026,7 @@ def test_lazy_range_in_another_node_page_cannot_invent_neighborhood_edges(graph_
     assert "1 source(s), 0 usage(s)" in page.locator("#graph-notice").inner_text()
     page.locator("#graph-list summary").click()
     page.locator("#graph [data-graph-node='QRA!H2']").click()
-    playwright.expect(
-        page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("H2")
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text("H2")
     assert_exact_neighborhood()
     assert "0 source(s), 1 usage(s)" in page.locator("#graph-notice").inner_text()
     open_graph_depth(page)
@@ -1137,7 +1062,7 @@ def test_pending_overlay_leaves_the_search_and_sheet_picker_readable(graph_app):
           visible: r.width > 0}; };
       return {overlay: box(document.querySelector('.graph-pending-overlay')),
         canvas: box(document.getElementById('graph-canvas')),
-        controls: ['graph-search', 'graph-sheet', 'graph-fit']
+        controls: ['graph-search', 'graph-sheet', 'graph-build']
           .map(id => document.getElementById(id)).filter(Boolean).map(box)
           .filter(b => b.visible)};
     }""")
@@ -1249,14 +1174,13 @@ def test_open_options_float_without_stretching_the_toolbar(graph_app):
     page.locator("#graph-options > summary").click()
     playwright.expect(page.locator("#graph-focus")).to_be_visible()
     opened = page.evaluate(measure)
-    if page.viewport_size["width"] > 650:
-        # In the toolbar row the open panel made it some 390 px tall, covered the
-        # top of the graph and shrank the area "Focus centre" fits into.
-        assert abs(opened["hud"]["height"] - closed["hud"]["height"]) <= 1
-        assert abs(opened["summary"]["x"] - closed["summary"]["x"]) <= 1
-        body, canvas = opened["body"], opened["canvas"]
-        assert canvas["x"] <= body["x"] and body["right"] <= canvas["right"]
-        assert body["y"] >= opened["summary"]["bottom"]
+    # In the toolbar row the open panel made it some 390 px tall, covered the
+    # top of the graph and shrank the area "Focus centre" fits into.
+    assert abs(opened["hud"]["height"] - closed["hud"]["height"]) <= 1
+    assert abs(opened["summary"]["x"] - closed["summary"]["x"]) <= 1
+    body, hud = opened["body"], opened["hud"]
+    assert hud["x"] <= body["x"] and body["right"] <= hud["right"]
+    assert body["y"] >= opened["summary"]["bottom"]
     page.locator("#graph-focus").click()
     # The click closes the panel and frames the centre; a frame may frame it
     # again once the panel is closed. Measure the camera once it is at rest.
@@ -1328,7 +1252,7 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     playwright.expect(canvas.locator(".react-flow__controls-zoomout")).to_have_css(
         "display", "flex"
     )
-    # Small graphs (and phones) omit the minimap; desktop graphs with >= 15 nodes
+    # Small graphs omit the minimap; desktop graphs with >= 15 nodes
     # render a light-themed minimap even when the OS prefers dark mode.
     playwright.expect(canvas.locator(".react-flow__minimap")).to_have_count(0)
 
@@ -1344,7 +1268,7 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     card.press("Enter")
     playwright.expect(selected).to_be_visible()
     # Activating a card with the keyboard follows the same path as a click.
-    reader = page.locator("#graph-preview .graph-reader-heading h3")
+    reader = page.locator(".graph-reader-heading h3")
     playwright.expect(reader).to_have_text("Z first · A2")
     # Opening a card draws its neighbourhood again around it, selected. Escape
     # pressed before that drawing would be undone by it.
@@ -1355,23 +1279,22 @@ def test_graph_keeps_light_colors_and_keyboard_selection_in_dark_mode(graph_app)
     canvas.locator('.react-flow__node[data-id="Z first!A1"]').press("Space")
     playwright.expect(reader).to_have_text("Z first · A1")
 
-    if page.viewport_size["width"] > 650:
-        canvas.evaluate(
-            """e => {
-              const nodes = Array.from({length: 16}, (_, i) => ({
-                id: `S!A${i + 1}`, title: `S · A${i + 1}`, kindLabel: 'Formula',
-                tone: i === 0 ? 'focus' : 'source',
-              }));
-              const edges = nodes.slice(1).map(n => ({source: n.id, target: 'S!A1'}));
-              e._flow.render(
-                nodes, edges, {language: 'fr', selected: 'S!A1', fit: true}
-              );
-            }"""
-        )
-        minimap = canvas.locator(".react-flow__minimap")
-        playwright.expect(minimap).to_have_css("background-color", "rgb(255, 255, 255)")
-        playwright.expect(minimap).to_have_css("bottom", "0px")
-        playwright.expect(minimap).to_have_css("right", "0px")
+    canvas.evaluate(
+        """e => {
+          const nodes = Array.from({length: 16}, (_, i) => ({
+            id: `S!A${i + 1}`, title: `S · A${i + 1}`, kindLabel: 'Formula',
+            tone: i === 0 ? 'focus' : 'source',
+          }));
+          const edges = nodes.slice(1).map(n => ({source: n.id, target: 'S!A1'}));
+          e._flow.render(
+            nodes, edges, {language: 'fr', selected: 'S!A1', fit: true}
+          );
+        }"""
+    )
+    minimap = canvas.locator(".react-flow__minimap")
+    playwright.expect(minimap).to_have_css("background-color", "rgb(255, 255, 255)")
+    playwright.expect(minimap).to_have_css("bottom", "0px")
+    playwright.expect(minimap).to_have_css("right", "0px")
     assert not errors
 
 
@@ -1409,7 +1332,6 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
         }""",
         language,
     )
-    wide = page.viewport_size["width"] > 650
     page.wait_for_function(
         "() => document.querySelectorAll('#graph-canvas .react-flow__node')"
         ".length === 5"
@@ -1421,14 +1343,15 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
           viewport:e._flow.getViewport(),
           nodes:e._flow.getNodes().map(n=>({id:n.id,x:n.position.x,y:n.position.y})),
           bounds:e._flow.getNodes().map(n=>e._flow.getNodeBounds(n.id,true)),
-          cards:[...e.querySelectorAll('.flow-card')]
-            .map(card=>getComputedStyle(card).backgroundColor),
+          cards:[...e.querySelectorAll('.flow-card')].map(card=>{
+            const style=getComputedStyle(card),bar=/ (-?4)px 0px 0px 0px inset$/;
+            return [style.backgroundColor,Number(bar.exec(style.boxShadow)?.[1]||0)]}),
           minimapCount:e.querySelectorAll('.react-flow__minimap').length,
         })"""
     )
-    assert result["canvas"]["width"] == (703 if wide else 372)
-    assert result["canvas"]["height"] > (500 if wide else 180)
-    assert result["viewport"]["zoom"] >= (0.6 if wide else 0.25)
+    assert result["canvas"]["width"] == 761
+    assert result["canvas"]["height"] > 500
+    assert result["viewport"]["zoom"] >= 0.6
     for box in result["bounds"]:
         assert box["x1"] >= -1 and box["y1"] >= -1, box
         assert box["x2"] <= result["canvas"]["width"] + 1, box
@@ -1440,13 +1363,14 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
         {"id": "Summary!C7", "x": 634, "y": 154},
         {"id": "Summary!C9", "x": 634, "y": 278},
     ]
-    # The page is designed for a light theme, whatever the system prefers.
+    # The page is designed for a light theme, whatever the system prefers. A role
+    # is told by a bar on one edge; the only filled card is the selected cell.
     assert result["cards"] == [
-        "rgb(227, 242, 234)",
-        "rgb(20, 91, 75)",
-        "rgb(251, 241, 221)",
-        "rgb(251, 241, 221)",
-        "rgb(251, 241, 221)",
+        ["rgb(255, 255, 255)", 4],
+        ["rgb(20, 91, 75)", 0],
+        ["rgb(255, 255, 255)", -4],
+        ["rgb(255, 255, 255)", -4],
+        ["rgb(255, 255, 255)", -4],
     ]
     assert result["minimapCount"] == 0
     assert not errors
@@ -1455,11 +1379,10 @@ def test_fit_view_frames_a_neighbourhood_where_react_flow_12_did(
 def test_a_view_asked_before_react_flow_is_ready_is_framed_when_it_is(graph_app):
     """React Flow calls onInit from setTimeout(..., 1); the graph asks for its
     framing in an animation frame. When that frame came first, the framing found
-    no instance and the camera stayed at 0, 0 and zoom 1: on a phone, from the
-    Nodes tab, and in CI after a language switch in the library search.
+    no instance and the camera stayed at 0, 0 and zoom 1: from the Nodes tab,
+    and in CI after a language switch in the library search.
     Delaying those timeouts makes the frame come first every time; without the
-    fix the phone case always fails and the desktop case usually does, unless a
-    later resize happens to frame the view again."""
+    fix it usually fails, unless a later resize happens to frame the view again."""
     page, _, _, errors, _ = graph_app
     page.add_init_script(
         """(()=>{
@@ -1470,8 +1393,7 @@ def test_a_view_asked_before_react_flow_is_ready_is_framed_when_it_is(graph_app)
         })()"""
     )
     page.reload()
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
     page.locator("#tab-graph").click()
     page.wait_for_function(
         """()=>{
@@ -1501,16 +1423,8 @@ def test_graph_controls_keep_their_layout_and_hover_colour(graph_app):
     playwright.expect(zoom_in).to_have_css("color", "rgb(56, 74, 68)")
     zoom_in.hover()
     playwright.expect(zoom_in).to_have_css("color", "rgb(20, 36, 31)")
-    if page.viewport_size["width"] <= 650:
-        # In a row on a phone: a divider to the right, none below.
-        playwright.expect(zoom_in).to_have_css("border-bottom-width", "0px")
-        playwright.expect(zoom_in).to_have_css("border-right-width", "1px")
-        playwright.expect(zoom_in).to_have_css(
-            "border-right-color", "rgb(238, 238, 238)"
-        )
-    else:
-        playwright.expect(zoom_in).to_have_css("border-bottom-width", "1px")
-        playwright.expect(zoom_in).to_have_css("border-right-width", "0px")
+    playwright.expect(zoom_in).to_have_css("border-bottom-width", "1px")
+    playwright.expect(zoom_in).to_have_css("border-right-width", "0px")
     assert not errors
 
 

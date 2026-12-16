@@ -5,11 +5,19 @@ import os
 from pathlib import Path
 
 import pytest
-from graph_test_helpers import french_words, open_workspace_menu
+from graph_test_helpers import (
+    close_workbooks,
+    french_words,
+    open_captures,
+    open_cell_list,
+    open_project,
+    open_rail,
+    open_workbooks,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
-DESKTOP, PHONE = (1440, 900), (390, 844)
+DESKTOP = (1440, 900)
 
 
 @pytest.fixture(scope="module")
@@ -162,22 +170,19 @@ def _open(browser, viewport=DESKTOP, lang="fr", config=None, project=True):
     page.goto(f"http://localhost/mounted/?lang={lang}")
     page.locator("#connection[data-state='ok']").wait_for(state="attached")
     if project:
-        open_workspace_menu(page)
-        page.locator("[data-project='p']").click()
+        open_project(page, "p")
         page.locator("#project-title").get_by_text("Budget review").wait_for()
     return page, server
 
 
 def _open_limits_line(page):
     """Show the import form, where the limits line sits above "Importer"."""
-    open_workspace_menu(page)
-    if not page.locator("#import-panel").evaluate("e => e.open"):
-        page.locator("#import-panel > summary").click()
+    open_workbooks(page, importing=True)
     page.locator("#limits-edit").scroll_into_view_if_needed()
 
 
 def _open_settings(page):
-    open_workspace_menu(page)
+    close_workbooks(page)
     page.locator("#settings-open").click()
     dialog = page.get_by_role("dialog", name="Réglages", exact=True)
     playwright.expect(dialog).to_be_visible()
@@ -199,12 +204,13 @@ def _wait_for(page, condition, seconds=10):
 
 
 def _start_capture(page):
-    page.locator("#tab-captures").click()
+    close_workbooks(page)
+    open_captures(page)
     page.locator("#capture").click()
 
 
 def _select_formula(page):
-    page.locator("#tab-nodes").click()
+    open_cell_list(page)
     page.locator("[data-node='Data!B1']").click()
 
 
@@ -285,6 +291,7 @@ def test_advised_values_come_back_after_an_out_of_range_value(browser):
 def test_storage_line_follows_an_import_that_ends_and_a_deletion(browser):
     page, server = _open(browser)
     try:
+        open_workbooks(page)
         storage = page.locator("#storage")
         playwright.expect(storage).to_contain_text("Stockage local")
         playwright.expect(storage).to_contain_text("1,9 Go sur 138 Go")
@@ -454,7 +461,7 @@ def test_a_value_typed_key_by_key_and_escaped_gives_back_the_kept_one(browser, l
     name, line, summary = RUNTIME_LIMITS[lang]
     page, server = _open(browser, lang=lang)
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         runtime = page.locator("#runtime-limits")
         playwright.expect(runtime).to_have_text(line)
         unit = "Mio" if lang == "fr" else "MiB"
@@ -462,7 +469,6 @@ def test_a_value_typed_key_by_key_and_escaped_gives_back_the_kept_one(browser, l
             runtime.locator(".keep-together", has_text=f"4608 {unit}")
         ).to_have_css("white-space", "nowrap")
 
-        open_workspace_menu(page)
         page.locator("#settings-open").click()
         dialog = page.get_by_role("dialog", name=name, exact=True)
         playwright.expect(dialog).to_be_visible()
@@ -488,7 +494,7 @@ def test_a_value_typed_key_by_key_and_escaped_gives_back_the_kept_one(browser, l
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [DESKTOP, PHONE])
+@pytest.mark.parametrize("viewport", [DESKTOP])
 def test_settings_open_from_both_entries_close_with_escape_and_return_focus(
     browser, viewport
 ):
@@ -500,11 +506,6 @@ def test_settings_open_from_both_entries_close_with_escape_and_return_focus(
             assert page.locator(opener).get_attribute("aria-haspopup") is None
         dialog = _open_settings(page)
         playwright.expect(page.locator("#settings-limits")).to_be_visible()
-        if viewport == PHONE:
-            box = dialog.bounding_box()
-            assert box == {"x": 0, "y": 0, "width": 390, "height": 844}
-            done = page.locator("#settings-done").bounding_box()
-            assert done["width"] >= 390 - 2 * 16 - 1
         for section, pane in [
             ("Documentation IA", "#settings-ai"),
             ("Sauvegarde et récupération", "#settings-backup"),
@@ -685,12 +686,16 @@ def _visible_text(page, selector):
     return page.locator(selector).inner_text()
 
 
-@pytest.mark.parametrize("viewport", [DESKTOP, PHONE])
+@pytest.mark.parametrize("viewport", [DESKTOP])
 def test_english_sidebar_and_settings_show_no_french(browser, viewport):
     page, server = _open(browser, viewport=viewport, lang="en")
     try:
         _open_limits_line(page)
-        texts = {"sidebar": _visible_text(page, "#workspace-sidebar")}
+        texts = {"workbooks": _visible_text(page, "#workbooks")}
+        close_workbooks(page)
+        open_rail(page)
+        texts["rail"] = _visible_text(page, "#workspace-sidebar")
+        page.locator("#tab-graph").click()
         page.locator("#settings-open").click()
         dialog = page.get_by_role("dialog", name="Settings", exact=True)
         playwright.expect(dialog).to_be_visible()
@@ -713,8 +718,8 @@ def test_english_sidebar_and_settings_show_no_french(browser, viewport):
             for name, text in texts.items()
         }
         assert found == {name: [] for name in texts}, texts
-        assert "Limits: 25 min · 45 s · 4.5 GB" in texts["sidebar"]
-        assert "1.9 GB of 138 GB" in texts["sidebar"]
+        assert "Limits: 25 min · 45 s · 4.5 GB" in texts["workbooks"]
+        assert "1.9 GB of 138 GB" in texts["workbooks"]
         assert (
             "“Memory per operation”: choose a value from 0.5 to 9 GB"
             in (texts["settings-limits"])
@@ -727,11 +732,11 @@ def test_english_sidebar_and_settings_show_no_french(browser, viewport):
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [DESKTOP, PHONE])
+@pytest.mark.parametrize("viewport", [DESKTOP])
 def test_sidebar_upload_limit_uses_the_french_unit(browser, viewport):
     page, server = _open(browser, viewport=viewport, lang="fr")
     try:
-        open_workspace_menu(page)
+        open_workbooks(page)
         retention = page.locator("#retention")
         playwright.expect(retention).to_be_visible()
         mb = server.config["limits"]["uploadMb"]

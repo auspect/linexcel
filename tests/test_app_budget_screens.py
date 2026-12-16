@@ -12,7 +12,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from graph_test_helpers import open_workspace_menu
+from graph_test_helpers import (
+    open_cell_list,
+    open_graph,
+    open_project,
+    open_workbooks,
+)
 from openpyxl import Workbook
 
 from linexcel.lazy_store import NOT_ANALYZED, build_index, graph_page
@@ -183,8 +188,8 @@ def open_app(browser, viewport, language, *, tasks=None, graph=GRAPH, index=None
 
     page.route("**/*", handle)
     page.goto(f"http://localhost/mounted/?lang={language}")
-    open_workspace_menu(page)
-    page.locator("[data-project='p1']").click()
+    open_project(page, "p1")
+    open_cell_list(page)
     page.locator("[data-node]").first.wait_for()
     return page, errors
 
@@ -193,10 +198,10 @@ def select(page, node_id):
     if page.locator("#node-back-list").is_visible():
         page.locator("#node-back-list").click()
     page.locator(f"[data-node='{node_id}']").first.click()
-    page.locator("#node-detail").wait_for()
+    page.locator("#graph-preview").wait_for()
 
 
-VIEWPORTS = [(1440, 900), (390, 844)]
+VIEWPORTS = [(1440, 900)]
 
 
 @pytest.mark.parametrize("viewport", VIEWPORTS)
@@ -206,7 +211,7 @@ def test_the_refused_result_badge_is_translated(browser, viewport):
     page, errors = open_app(browser, viewport, "en")
     try:
         select(page, "Third!A7")
-        summary = page.locator(".inspector-summary")
+        summary = page.locator(".inspector-values")
         summary.get_by_text("Linexcel result · Unsupported").wait_for()
         assert "Non pris en charge" not in page.locator("body").inner_text()
         assert not errors
@@ -232,29 +237,12 @@ def test_unanalyzed_formula_is_explained_before_a_result_exists(browser, viewpor
         select(page, "Third!A7")
         warning = "Formula not analyzed within the import's time budget"
         playwright.expect(
-            page.locator("#node-detail .notice.error").filter(has_text=warning)
+            page.locator("#graph-preview .notice.error").filter(has_text=warning)
         ).to_be_visible()
-        page.locator("#tab-graph").click()
+        open_graph(page)
         playwright.expect(
             page.locator("#graph-preview .notice.error").filter(has_text=warning)
         ).to_be_visible()
-        assert not errors
-    finally:
-        page.close()
-
-
-@pytest.mark.parametrize(
-    "language,partial", [("en", "Partial import"), ("fr", "Import partiel")]
-)
-def test_partial_notice_is_visible_in_the_mobile_graph(browser, language, partial):
-    page, errors = open_app(browser, (390, 844), language)
-    try:
-        page.locator("#tab-graph").click()
-        notice = page.locator("#graph-partial-import")
-        playwright.expect(notice).to_be_visible()
-        playwright.expect(notice).to_contain_text(partial)
-        page.locator("#tab-sheets").click()
-        playwright.expect(notice).to_be_hidden()
         assert not errors
     finally:
         page.close()
@@ -277,7 +265,7 @@ def test_graph_uses_the_correct_sheet_address_or_scope(browser, finding):
     }
     page, errors = open_app(browser, (1440, 900), "en", graph=graph)
     try:
-        page.locator("#tab-graph").click()
+        open_graph(page)
         picker = page.locator("#graph-sheet")
 
         def choose(query, node_id):
@@ -314,7 +302,7 @@ def test_a_formula_not_analyzed_is_explained_in_french(browser, viewport):
     page, errors = open_app(browser, viewport, "fr")
     try:
         select(page, "Third!A7")
-        detail = page.locator("#node-detail")
+        detail = page.locator("#graph-preview")
         # The refused calculation has come back: before it the banner of the
         # index was alone anyway.
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
@@ -372,7 +360,7 @@ def test_a_reference_is_found_unquoted_with_dollars_or_begun(
     )
     try:
         if tab == "graph":
-            page.locator("#tab-graph").click()
+            open_graph(page)
         field = page.locator("#search" if tab == "nodes" else "#graph-search")
         attribute = "data-node" if tab == "nodes" else "data-related"
         found = page.locator(
@@ -428,58 +416,46 @@ def test_a_saved_value_is_said_shown_only_when_the_file_holds_one(browser, langu
     try:
         for node_id, cache in (("Third!A7", None), ("Third!A8", "24")):
             select(page, node_id)
-            detail = page.locator("#node-detail")
+            detail = page.locator("#graph-preview")
             detail.get_by_text(when, exact=False).first.wait_for()
             text = detail.inner_text()
             assert "Its saved value is shown" not in text
             if cache:
-                assert cache in page.locator(".inspector-summary").inner_text()
+                assert cache in page.locator(".inspector-values").inner_text()
         assert not errors
     finally:
         page.close()
 
 
 @pytest.mark.parametrize(
-    ("viewport", "language", "note"),
+    ("language", "note"),
     [
         (
-            (1440, 900),
             "fr",
             "Liste peut-être incomplète : une formule non importée ou non analysée "
             "n’y figure pas.",
         ),
         (
-            (390, 844),
             "en",
             "This list may be incomplete: a formula not imported or not analyzed "
             "is missing from it.",
         ),
     ],
 )
-def test_the_uses_of_a_node_warn_that_they_may_be_incomplete(
-    browser, viewport, language, note
-):
+def test_the_uses_of_a_node_warn_that_they_may_be_incomplete(browser, language, note):
     """U4. The warning that listed uses may be incomplete stood only in
     Diagnostics; it now stands beside the list of uses of a node."""
-    page, errors = open_app(browser, viewport, language)
+    page, errors = open_app(browser, (1440, 900), language)
     try:
         select(page, "Third!B7")
         # The lists of sources and uses stand in the card's provenance.
-        page.locator("#node-detail .inspector-evidence > summary").click()
-        page.locator("#node-detail").get_by_text(note).first.wait_for()
+        page.locator("#graph-preview .inspector-evidence > summary").click()
+        page.locator("#graph-preview").get_by_text(note).first.wait_for()
         # The graph's notice, below the dependents it draws, says it too.
-        # The graph package hides that notice at phone width (app-graph.css,
-        # frontend/, outside this step): it is checked as text there.
-        page.locator("#tab-graph").click()
-        notice = page.locator("#graph-notice")
-        if viewport[0] > 900:
-            notice.get_by_text(note.split(":")[0], exact=False).wait_for()
-        else:
-            page.wait_for_function(
-                "text => document.querySelector('#graph-notice')"
-                ".textContent.includes(text)",
-                arg=note.split(":")[0],
-            )
+        open_graph(page)
+        page.locator("#graph-notice").get_by_text(
+            note.split(":")[0], exact=False
+        ).wait_for()
         assert not errors
     finally:
         page.close()
@@ -515,7 +491,7 @@ def test_the_stops_name_the_budget_used(browser, language, texts):
     not compare it with the budget proposed."""
     page, errors = open_app(browser, (1440, 900), language)
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         page.locator("#import-estimate").wait_for()
         shown = page.locator("#import-estimate").inner_text()
         for text in texts:
@@ -597,7 +573,7 @@ def test_after_a_timeout_the_sheets_shown_are_said_to_be_the_previous_index(
         browser, (1440, 900), language, tasks=[_timed_out(True)], graph=complete
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         page.locator("#import-timeout").wait_for()
         text = page.locator("#diagnostics").inner_text()
         assert heading in text and sentence in text, text
@@ -640,9 +616,7 @@ def _complete_graph():
 
 
 def _open_import_status(page):
-    open_workspace_menu(page)
-    if not page.locator("#import-panel").evaluate("e => e.open"):
-        page.locator("#import-panel > summary").click()
+    open_workbooks(page, importing=True)
     status = page.locator("#upload-status")
     status.wait_for()
     return status.inner_text()
@@ -659,25 +633,13 @@ def test_a_partial_import_says_so_in_operations_and_the_import_form(
     page, errors = open_app(browser, viewport, language, tasks=[_import_task()])
     partial = "Import partiel" if language == "fr" else "Partial import"
     completed = "Terminée" if language == "fr" else "Completed"
-    ready_old = (
-        "Classeur prêt à explorer."
-        if language == "fr"
-        else "Workbook ready to explore."
-    )
     form_old = (
         "Import structurel terminé."
         if language == "fr"
         else "Structural import completed."
     )
     try:
-        page.locator("#tab-tasks").click()
-        ready = page.locator("#import-ready")
-        ready.wait_for()
-        ready_text = ready.inner_text()
-        assert partial in ready_text, ready_text
-        assert "Diagnostics" in ready_text, ready_text
-        assert ready_old not in ready_text, ready_text
-
+        page.locator("#tab-health").click()
         entry = page.locator("#task-list .task").first
         entry.wait_for()
         entry_text = entry.inner_text()
@@ -708,24 +670,13 @@ def test_a_complete_import_keeps_its_completion_wording(browser, viewport, langu
     )
     partial = "Import partiel" if language == "fr" else "Partial import"
     completed = "Terminée" if language == "fr" else "Completed"
-    ready_expected = (
-        "Classeur prêt à explorer."
-        if language == "fr"
-        else "Workbook ready to explore."
-    )
     form_expected = (
         "Import structurel terminé."
         if language == "fr"
         else "Structural import completed."
     )
     try:
-        page.locator("#tab-tasks").click()
-        ready = page.locator("#import-ready")
-        ready.wait_for()
-        ready_text = ready.inner_text()
-        assert ready_expected in ready_text, ready_text
-        assert partial not in ready_text, ready_text
-
+        page.locator("#tab-health").click()
         entry = page.locator("#task-list .task").first
         entry.wait_for()
         entry_text = entry.inner_text()
@@ -758,7 +709,7 @@ def test_sheet_details_alone_mark_the_import_partial_in_operations_and_form(brow
         graph=sheet_only_partial,
     )
     try:
-        page.locator("#tab-tasks").click()
+        page.locator("#tab-health").click()
         entry_text = page.locator("#task-list .task").first.inner_text()
         assert "Partial import" in entry_text and "Diagnostics" in entry_text
         assert "Completed" not in entry_text

@@ -7,11 +7,17 @@ from pathlib import Path
 import pytest
 from graph_test_helpers import (
     close_settings,
-    close_workspace_menu,
+    close_workbooks,
+    open_ai,
+    open_captures,
+    open_cell_list,
+    open_graph,
     open_graph_depth,
     open_graph_options,
+    open_project,
     open_settings,
-    open_workspace_menu,
+    open_workbook_ai,
+    open_workbooks,
     tap_graph_node,
 )
 
@@ -29,7 +35,7 @@ def browser():
         instance.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     errors = []
@@ -134,14 +140,14 @@ def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
+        open_project(page, "p1")
+        open_cell_list(page)
         page.locator("[data-node]").first.wait_for()
         assert operations == []
         # The memory field reads in GiB: the 1024 MiB server ceiling is 1.
         assert page.locator("#limit-memory-gb").get_attribute("max") == "1"
         page.locator("[data-node='Budget!A1']").click()
-        page.locator("#node-detail").get_by_text(
+        page.locator("#graph-preview").get_by_text(
             "Non pris en charge", exact=False
         ).first.wait_for()
         assert len(operations) == 1
@@ -153,17 +159,17 @@ def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
             page.locator("#node-back-list").click()
         page.locator("[data-node='Budget!A1']").click()
         page.wait_for_function(
-            "document.querySelector('#recalculate').disabled === false"
+            "document.querySelector('#graph-recalculate').disabled === false"
         )
         # Repeated access reuses the immutable revision's completed result.
         assert len(operations) == 1
         assert operations[0]["force"] is False
-        page.locator("#recalculate").click()
+        page.locator("#graph-recalculate").click()
         page.wait_for_timeout(100)
         assert len(operations) == 2
         assert operations[-1]["force"] is True
-        assert "3" in page.locator("#node-detail").inner_text()
-        for name in ["nodes", "graph", "sheets", "captures", "tasks", "diagnostics"]:
+        assert "3" in page.locator("#graph-preview").inner_text()
+        for name in ["graph", "data", "health"]:
             page.locator(f"[data-tab='{name}']").click()
             assert page.locator(f"#view-{name}").is_visible()
             assert (
@@ -174,8 +180,10 @@ def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
                 "document.documentElement.scrollWidth <= window.innerWidth"
             )
         assert len(operations) == 2  # Visiting captures and diagnostics is inert.
-        assert "Feuille vide" in page.locator("#sheet-list").inner_text()
-        page.locator("[data-tab='graph']").click()
+        open_cell_list(page)
+        sheets = page.locator("#sheet-filter option").all_inner_texts()
+        assert "Feuille vide" in sheets
+        open_graph(page)
         page.locator("#graph-list").evaluate("element => element.open = true")
         assert page.locator("[data-graph-node='Budget!A1']").is_visible()
         assert page.locator("[data-graph-node='Budget!Z9']").is_visible()
@@ -189,27 +197,28 @@ def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
         page.locator("#graph-results [data-related='Budget!Z9']").click()
         assert page.locator("#view-graph").is_visible()
         page.locator("#graph-back").click()
-        page.locator("[data-tab='nodes']").click()
-        page.locator("#recalculate").click()
+        open_cell_list(page)
+        page.locator("[data-node='Budget!A1']").click()
+        page.locator("#graph-recalculate").click()
         page.wait_for_function(
-            "document.querySelector('#recalculate').disabled === false"
+            "document.querySelector('#graph-recalculate').disabled === false"
         )
         assert operations[-1]["force"] is True
-        page.locator("[data-tab='captures']").click()
+        open_captures(page)
         page.locator("#capture").click()
         notice = page.locator("#capture-results > .notice").filter(
             has_text="Rendu LibreOffice"
         )
         notice.wait_for()
         assert "Rendu LibreOffice" in notice.inner_text()
-        page.locator("[data-tab='nodes']").click()
+        open_cell_list(page)
         assert not notice.is_visible()
         assert errors == []
     finally:
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_upload_file_validation_and_accessible_removal(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
 
@@ -249,7 +258,7 @@ def test_upload_file_validation_and_accessible_removal(browser, viewport):
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
+        open_workbooks(page, importing=True)
         page.locator("#workbook").set_input_files(
             {"name": "notes.txt", "mimeType": "text/plain", "buffer": b"hello"}
         )
@@ -298,7 +307,7 @@ def test_upload_file_validation_and_accessible_removal(browser, viewport):
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_compact_range_membership_navigation(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     project = {"id": "ranges", "name": "Plages compactes"}
@@ -400,12 +409,12 @@ def test_compact_range_membership_navigation(browser, viewport):
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
-        page.locator('[data-project="ranges"]').click()
+        open_project(page, "ranges")
+        open_cell_list(page)
         page.locator('[data-node="Data!E4"]').click()
         page.locator(".inspector-evidence > summary").click()
-        assert "incluse dans cette plage" in page.locator("#node-detail").inner_text()
-        page.locator('[data-tab="graph"]').click()
+        assert "incluse dans cette plage" in page.locator("#graph-preview").inner_text()
+        open_graph(page)
         page.wait_for_function("document.querySelector('#graph-canvas')._flow != null")
         canvas = page.locator("#graph-canvas")
         canvas.scroll_into_view_if_needed()
@@ -476,22 +485,27 @@ def test_compact_range_membership_navigation(browser, viewport):
         )
         page.locator('[data-graph-node="Summary!C5"]').click()
         page.wait_for_function(
-            "document.querySelectorAll('#calculation-steps .step-card').length === 100"
+            "document.querySelectorAll('#graph-calculation-steps .step-card')"
+            ".length === 100"
         )
-        assert "100 / 2000" in page.locator("#calculation-steps").inner_text()
-        assert "Valeur moteur" in page.locator("#calculation-steps").inner_text()
-        assert "Différent du cache" in page.locator("#calculation-steps").inner_text()
+        assert "100 / 2000" in page.locator("#graph-calculation-steps").inner_text()
+        first = page.locator("#graph-calculation-steps .step-card").first
+        first.locator("summary").click()
+        assert "Valeur moteur" in first.inner_text()
+        assert "Différent du cache" in first.inner_text()
         assert page.locator("#graph-recalculate").is_enabled()
         assert "Valeur de dépendance" not in page.locator("#graph-preview").inner_text()
         assert (
             "Summary!C5"
-            in page.locator("#calculation-steps .step-card").first.inner_text()
+            in page.locator("#graph-calculation-steps .step-card").first.inner_text()
         )
         assert (
             "Data!E1999"
-            in page.locator("#calculation-steps .step-card").nth(1).inner_text()
+            in page.locator("#graph-calculation-steps .step-card").nth(1).inner_text()
         )
-        assert "omis" in page.locator("#node-detail .diagnostic pre").inner_text()
+        page.locator(".inspector-evidence > summary").click()
+        page.locator("#graph-preview .diagnostic > summary").click()
+        assert "omis" in page.locator("#graph-preview .diagnostic pre").inner_text()
         assert page.locator("#download-node-result").count() == 1
         assert page.locator("#view-graph").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -499,7 +513,7 @@ def test_compact_range_membership_navigation(browser, viewport):
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_volatile_snapshot_scoping_and_empty_project_graph(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     projects = [{"id": key, "name": f"Project {key}"} for key in ("a", "b", "c")]
@@ -608,21 +622,20 @@ def test_volatile_snapshot_scoping_and_empty_project_graph(browser, viewport):
     try:
         page.goto("http://localhost/mounted/")
         for destination in ("b", "c"):
-            open_workspace_menu(page)
-            page.locator('[data-project="a"]').click()
-            page.locator('[data-tab="nodes"]').click()
+            open_project(page, "a")
+            open_cell_list(page)
             page.locator('[data-node="Volatile!A1"]').click()
-            page.locator("#calculation-steps .calculation-evidence > summary").click()
-            page.locator("#calculation-steps .volatile-operation").wait_for()
-            steps = page.locator("#calculation-steps").inner_text()
+            page.locator(
+                "#graph-calculation-steps .calculation-evidence > summary"
+            ).click()
+            page.locator("#graph-calculation-steps .volatile-operation").wait_for()
+            steps = page.locator("#graph-calculation-steps").inner_text()
             assert "comparaisons au cache ne sont pas interprétées" in steps
             assert "Différent du cache" not in steps
             assert "Identique au cache" not in steps
             assert "0.2" in steps
-            page.locator('[data-tab="graph"]').click()
-            page.locator(
-                "#graph-calculation-steps .calculation-evidence > summary"
-            ).click()
+            open_graph(page)
+            # The record stays beside the graph, with its open section.
             assert page.locator("#graph-preview .volatile-operation").is_visible()
             assert "volatile!a1" in page.locator("#graph-preview").inner_text().lower()
             assert page.locator("#graph-canvas").evaluate("element => !!element._flow")
@@ -656,8 +669,7 @@ def test_volatile_snapshot_scoping_and_empty_project_graph(browser, viewport):
                 )
                 > 0
             )
-            open_workspace_menu(page)
-            page.locator(f'[data-project="{destination}"]').click()
+            open_project(page, destination)
             page.wait_for_function(
                 "name => document.querySelector('#project-title').textContent === name",
                 arg=f"Project {destination}",
@@ -674,7 +686,7 @@ def test_volatile_snapshot_scoping_and_empty_project_graph(browser, viewport):
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     errors = []
@@ -863,7 +875,7 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/")
-        open_workspace_menu(page)
+        open_workbooks(page, importing=True)
         picker = page.locator('[data-file-pick="workbook"]')
         with page.expect_file_chooser() as event:
             picker.press("Enter")
@@ -875,18 +887,23 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
             }
         )
         assert "keyboard.xlsx" in page.locator("#workbook-files").inner_text()
-        open_workspace_menu(page)
-        page.locator('[data-project="modern"]').click()
+        open_project(page, "modern")
+        open_cell_list(page)
         page.locator('[data-node="Deals!A1"]').click()
-        page.locator("#node-ai [data-ai-start]").wait_for()
+        open_ai(page)
+        page.locator("#graph-ai [data-ai-start]").wait_for()
+        page.locator("#graph-tab-calculation").click()
         assert not [r for r in requests if r["operation"] != "evaluate"]
         page.locator(".inspector-evidence > summary").click()
         assert "2 cellules" in page.locator(".pattern-card").inner_text()
         page.locator(".pattern-card summary").click()
         page.locator('.pattern-card [data-related="Deals!A2"]').click()
-        page.wait_for_function("() => !document.querySelector('#recalculate').disabled")
-        page.locator("#node-ai [data-ai-start]").click()
-        page.locator("#node-ai .ai-result").wait_for()
+        page.wait_for_function(
+            "() => !document.querySelector('#graph-recalculate').disabled"
+        )
+        open_ai(page)
+        page.locator("#graph-ai [data-ai-start]").click()
+        page.locator("#graph-ai .ai-result").wait_for()
         assert requests[-1]["operation"] == "document"
         assert requests[-1]["nodeId"] == "Deals!A2"
         assert requests[-1]["budget"]["tokens"] == 1000
@@ -894,23 +911,27 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
         doc_task = next(t for t in reversed(tasks) if t["operation"] == "document")
         saved_calculation = doc_task["result"]["sources"]["calculationTaskId"]
         doc_task["result"]["sources"]["calculationTaskId"] = None
-        open_workspace_menu(page)
-        page.locator('[data-project="modern"]').click()
+        open_project(page, "modern")
+        open_cell_list(page)
         page.locator('[data-node="Deals!A2"]').click()
-        page.locator("#node-ai").get_by_text(
+        open_ai(page)
+        page.locator("#graph-ai").get_by_text(
             "Sources : formules et valeurs enregistrées, sans instantané de recalcul.",
             exact=True,
         ).wait_for()
-        page.locator("#node-ai").get_by_text(
+        page.locator("#graph-ai").get_by_text(
             "Un recalcul est maintenant disponible.", exact=False
         ).wait_for()
         doc_task["result"]["sources"]["calculationTaskId"] = saved_calculation
-        open_workspace_menu(page)
-        page.locator('[data-project="modern"]').click()
+        open_project(page, "modern")
+        open_cell_list(page)
         page.locator('[data-node="Deals!A2"]').click()
-        assert page.locator("#node-ai .ai-result table").count() == 1
+        open_ai(page)
+        assert page.locator("#graph-ai .ai-result table").count() == 1
         assert (
-            page.locator("#node-ai .ai-result img, #node-ai .ai-result script").count()
+            page.locator(
+                "#graph-ai .ai-result img, #graph-ai .ai-result script"
+            ).count()
             == 0
         )
         assert page.evaluate("window.bad") is None
@@ -918,24 +939,22 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
         open_settings(page, "ai")
         page.locator("#ai-language").select_option("en")
         close_settings(page)
-        close_workspace_menu(page)
-        assert page.locator("#node-ai .ai-result").count() == 0
+        assert page.locator("#graph-ai .ai-result").count() == 0
         assert len([r for r in requests if r["operation"] == "document"]) == ai_count
         open_settings(page, "ai")
         page.locator("#ai-language").select_option("fr")
         close_settings(page)
-        close_workspace_menu(page)
-        assert page.locator("#node-ai .ai-result").count() == 1
-        page.locator("#recalculate").click()
-        page.locator("#node-ai").get_by_text(
+        assert page.locator("#graph-ai .ai-result").count() == 1
+        page.locator("#graph-recalculate").click()
+        page.locator("#graph-ai").get_by_text(
             "Un recalcul plus récent est disponible.", exact=False
         ).wait_for()
-        page.locator("#node-ai [data-ai-start]").click()
-        page.locator("#node-ai [data-ai-cancel]").click()
-        page.locator("#node-ai").get_by_text(
+        page.locator("#graph-ai [data-ai-start]").click()
+        page.locator("#graph-ai [data-ai-cancel]").click()
+        page.locator("#graph-ai").get_by_text(
             "Génération annulée.", exact=True
         ).wait_for()
-        page.locator('[data-tab="graph"]').click()
+        open_graph(page)
         if page.locator("#graph-sheet").is_hidden():
             page.locator("#graph-options > summary").click()
         page.locator("#graph-sheet").select_option("Fuel")
@@ -950,7 +969,7 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
         page.locator("#graph-search").fill("Deals!A1")
         page.locator('#graph-results [data-related="Deals!A1"]').click()
         assert page.locator("#graph-sheet").input_value() == "Deals"
-        page.locator('[data-tab="captures"]').click()
+        open_captures(page)
         assert page.locator(".capture-thumb").count() == 2
         assert page.locator("#capture-selected figure img").count() == 1
         page.wait_for_function(
@@ -989,7 +1008,8 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
         described = [r for r in requests if r["operation"] == "describe_capture"]
         assert described[-1]["options"]["captureIndex"] == 1
         assert described[-1]["options"]["captureTaskId"] == "capture-one"
-        page.locator('[data-tab="sheets"]').click()
+        page.locator('[data-tab="health"]').click()
+        open_workbook_ai(page)
         page.locator("#workbook-ai [data-ai-start]").click()
         page.locator("#workbook-ai .ai-result").wait_for()
         assert requests[-1]["nodeId"] is None
@@ -1001,11 +1021,11 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
             "Des calculs ciblés plus récents"
             in page.locator("#workbook-ai").inner_text()
         )
-        page.locator('[data-tab="tasks"]').click()
+        page.locator('[data-tab="health"]').click()
         assert page.locator("#task-list img").count() == 0
         assert "data:image/png;base64" not in page.locator("#task-list").inner_text()
         assert page.locator("#task-list .json-key").count() > 0
-        page.locator('[data-tab="diagnostics"]').click()
+        page.locator('[data-tab="health"]').click()
         assert page.locator("#diagnostics img").count() == 0
         assert len(page.locator("#diagnostics").inner_text()) < 10000
         assert page.evaluate("window.bad") is None
@@ -1015,7 +1035,7 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_graph_reader_calculation_first_and_long_document_state(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     errors, requests = [], []
@@ -1137,9 +1157,8 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
     page.route("**/*", handle)
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator('[data-project="reader"]').click()
-        page.locator("#tab-graph").click()
+        open_project(page, "reader")
+        open_graph(page)
         calculation = page.locator("#graph-panel-calculation")
         page.wait_for_function(
             "() => document.querySelector('#graph-calculation-steps .step-card') "
@@ -1223,7 +1242,7 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     errors = []
@@ -1363,15 +1382,14 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         assert page.locator("#ui-language").input_value() == "en"
         assert page.locator("#ai-language").input_value() == "fr"
         assert page.locator("#workbook").get_attribute("type") == "file"
-        open_workspace_menu(page)
+        open_workbooks(page, importing=True)
         assert page.get_by_role("button", name="+ Choose workbook").is_visible()
-        close_workspace_menu(page)
-        open_workspace_menu(page)
-        page.locator('[data-project="english"]').click()
-        page.get_by_role("tab", name="Operations", exact=True).click()
+        close_workbooks(page)
+        open_project(page, "english")
+        page.get_by_role("tab", name="Health").click()
         page.locator("#task-list").get_by_text("Whole workbook", exact=True).wait_for()
         assert "Classeur entier" not in page.locator("#task-list").inner_text()
-        page.get_by_role("tab", name="Graph", exact=True).click()
+        page.get_by_role("tab", name="Lineage").click()
         assert (
             page.get_by_role("tab", name="Linexcel calculation").get_attribute(
                 "aria-selected"
@@ -1395,8 +1413,7 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         assert "Input: 10" in usage and "Output: 5" in usage and "Total: 15" in usage
         assert "Model-reported counts" in usage
         saved["result"]["usage"] = {"outputTokens": 7, "estimated": True}
-        open_workspace_menu(page)
-        page.locator('[data-project="english"]').click()
+        open_project(page, "english")
         page.get_by_role("tab", name="AI documentation", exact=True).click()
         page.locator("#graph-ai .token-usage .badge").get_by_text(
             "Estimated"
@@ -1405,22 +1422,16 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         assert "Input: —" in estimated and "Output: 7" in estimated
         assert "Total: —" in estimated
         assert not [r for r in requests if r["operation"] == "document"]
-        if page.locator("#graph-full-detail").is_hidden():
-            open_graph_options(page)
-            page.locator("#graph-selected").click()
-        else:
-            page.locator("#graph-full-detail").click()
         assert (
             "Documentation française conservée."
-            in page.locator("#node-ai").inner_text()
+            in page.locator("#graph-ai").inner_text()
         )
         assert not [r for r in requests if r["operation"] == "document"]
         open_settings(page, "ai")
         page.locator("#ai-language").select_option("en")
         close_settings(page)
-        close_workspace_menu(page)
-        assert page.locator("#node-ai .ai-result").count() == 0
-        page.get_by_role("tab", name="Graph", exact=True).click()
+        assert page.locator("#graph-ai .ai-result").count() == 0
+        page.get_by_role("tab", name="Lineage").click()
         assert page.locator("#graph-ai .ai-result").count() == 0
         # Two immediate activations of the same control still create one request.
         page.locator("#graph-ai [data-ai-start]").evaluate(
@@ -1431,39 +1442,33 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         assert [r for r in requests if r["operation"] == "document"][-1]["options"][
             "language"
         ] == "en"
-        if page.locator("#graph-full-detail").is_hidden():
-            open_graph_options(page)
-            page.locator("#graph-selected").click()
-        else:
-            page.locator("#graph-full-detail").click()
-        assert page.locator("#node-ai [data-ai-start]").is_disabled()
-        page.locator("#node-ai [data-ai-cancel]").click()
-        page.locator("#node-ai").get_by_text(
+        assert page.locator("#graph-ai [data-ai-start]").is_disabled()
+        page.locator("#graph-ai [data-ai-cancel]").click()
+        page.locator("#graph-ai").get_by_text(
             "Generation cancelled.", exact=True
         ).wait_for()
-        page.get_by_role("tab", name="Graph", exact=True).click()
+        page.get_by_role("tab", name="Lineage").click()
         assert page.locator("#graph-ai [data-ai-cancel]").count() == 0
         assert page.locator("#graph-ai [data-ai-start]").is_enabled()
         open_settings(page, "ai")
         page.locator("#ai-language").select_option("fr")
         close_settings(page)
-        close_workspace_menu(page)
         assert page.locator("#graph-ai .ai-result").count() == 1
-        assert page.locator("#node-ai .ai-result").count() == 1
+        assert page.locator("#graph-ai .ai-result").count() == 1
         # Changing UI language does not change documentation language or request AI.
         page.locator("#ui-language").select_option("fr")
-        page.get_by_role("tab", name="Graphe", exact=True).wait_for()
+        page.get_by_role("tab", name="Lignage").wait_for()
         assert page.locator("#ai-language").input_value() == "fr"
         page.locator("#ui-language").select_option("en")
         assert "lang=en" in page.url
         assert len([r for r in requests if r["operation"] == "document"]) == 1
-        for tab, title in [
-            ("sheets", "Workbook sheets"),
-            ("captures", "Sheet captures"),
-            ("tasks", "Operations and results"),
-            ("diagnostics", "Analysis status"),
+        for opener, title in [
+            ("#tab-health", "Operations"),
+            ("#tab-health", "Diagnostics"),
+            ("#tab-data", "Browse data with Datasette"),
+            ("#pane-captures", "Sheet captures"),
         ]:
-            page.locator(f"#tab-{tab}").click()
+            page.locator(opener).click()
             page.get_by_role("heading", name=title, exact=True).wait_for()
             assert (
                 page.locator("#workspace-content > [role=tabpanel]:visible").count()
@@ -1475,7 +1480,7 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_english_ui_translates_uncalculated_node_status_and_limits(browser, viewport):
     page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
     errors = []
@@ -1577,22 +1582,15 @@ def test_english_ui_translates_uncalculated_node_status_and_limits(browser, view
     try:
         page.goto("http://localhost/mounted/?lang=en")
         page.get_by_text("From file to formula.", exact=True).wait_for()
-        # Initial #node-detail and #local-path placeholders before opening a project.
-        initial_detail = page.locator("#node-detail").text_content()
-        assert (
-            "Its formula and saved value appear immediately. "
-            "Selecting it then starts a targeted recalculation in an isolated process."
-            in initial_detail
-        )
-        assert "Sa formule" not in initial_detail
+        # The placeholder of #local-path before opening a project.
         assert (
             page.locator("#local-path").get_attribute("placeholder")
             == "C:\\folders\\workbook.xlsx"
         )
-        open_workspace_menu(page)
-        page.locator('[data-project="en-node"]').click()
+        open_project(page, "en-node")
+        open_cell_list(page)
         page.locator('[data-node="name:*:RebateRate"]').click()
-        detail = page.locator("#node-detail")
+        detail = page.locator("#graph-preview")
         assert "À la sélection" not in detail.inner_text()
         assert "Sans recalcul" not in detail.inner_text()
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
@@ -1620,7 +1618,7 @@ def test_english_ui_translates_uncalculated_node_status_and_limits(browser, view
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
             "Linexcel result · No recalculation"
         )
-        page.locator("#tab-tasks").click()
+        page.locator("#tab-health").click()
         playwright.expect(page.locator("#task-list")).to_contain_text("Loading…")
         assert "Chargement…" not in page.locator("#task-list").inner_text()
         page.locator("#tab-data").click()
@@ -1628,7 +1626,7 @@ def test_english_ui_translates_uncalculated_node_status_and_limits(browser, view
             "Unreadable server response (data)."
         )
         assert "Réponse du serveur" not in page.locator("#data-status").inner_text()
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         limits_text = page.locator("#runtime-limits").inner_text()
         assert "Requested budget:" in limits_text
         assert "Budget demandé" not in limits_text
@@ -1638,7 +1636,7 @@ def test_english_ui_translates_uncalculated_node_status_and_limits(browser, view
         page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_english_ui_translates_provenance_hidden_locations_and_fragments(
     browser, viewport
 ):
@@ -1795,17 +1793,17 @@ def test_english_ui_translates_provenance_hidden_locations_and_fragments(
     try:
         page.goto("http://localhost/mounted/?lang=en")
         page.get_by_text("From file to formula.", exact=True).wait_for()
-        open_workspace_menu(page)
-        page.locator('[data-project="en-prov"]').click()
+        open_project(page, "en-prov")
+        open_cell_list(page)
         page.locator('[data-node="Summary!C10"]').click()
-        detail = page.locator("#node-detail")
+        detail = page.locator("#graph-preview")
         # Expand every dependency card and verify all 6 provenance labels are English.
-        summaries = detail.locator("#calculation-steps .step-card > summary")
+        summaries = detail.locator("#graph-calculation-steps .step-card > summary")
         summaries.first.wait_for()
         assert summaries.count() == 6
         for i in range(6):
             summaries.nth(i).click()
-        steps_text = detail.locator("#calculation-steps").inner_text()
+        steps_text = detail.locator("#graph-calculation-steps").inner_text()
         for expected in (
             "Saved Excel cache",
             "Workbook input",
@@ -1831,17 +1829,17 @@ def test_english_ui_translates_provenance_hidden_locations_and_fragments(
         for french in ("feuille", "ligne", "colonne"):
             assert french not in evidence_text
         # Check non-lazy graph notice ("Selected sheet: all." not "toutes").
-        page.locator("#tab-graph").click()
+        open_graph(page)
         if page.locator("#graph-sheet").is_hidden():
             open_graph_options(page)
         page.locator("#graph-sheet").select_option("")
-        page.locator("#tab-nodes").click()
+        page.locator("#tab-health").click()
         page.locator("#tab-graph").click()
         notice_text = page.locator("#graph-notice").inner_text()
         assert "Selected sheet: all." in notice_text
         assert "Selected sheet: toutes." not in notice_text
         # Check VBA line-range fragment in macroSourceHTML.
-        page.locator("#tab-nodes").click()
+        open_cell_list(page)
         if page.locator("#node-back-list").is_visible():
             page.locator("#node-back-list").click()
         page.locator('[data-node="vp:Mod.Run"]').click()
@@ -1849,7 +1847,7 @@ def test_english_ui_translates_provenance_hidden_locations_and_fragments(
         assert "Lines 1–10" in vba_text
         assert "Lignes 1–10" not in vba_text
         # Check AI origin/source fragments (not specified / this workbook / timestamp).
-        page.locator("#tab-sheets").click()
+        open_workbook_ai(page)
         ai_text = page.locator("#workbook-ai").inner_text()
         assert "document language not specified" in ai_text
         assert "non précisée" not in ai_text

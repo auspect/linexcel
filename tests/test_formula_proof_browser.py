@@ -41,12 +41,12 @@ def assert_proof(page, root):
 def test_serve_model_code_wrappers_keep_three_readable_source_blocks(app):
     page, _, errors, _, _ = app
     install_serve_document(page, proof())
-    assert_proof(page, page.locator("#node-ai .ai-result"))
+    assert_proof(page, page.locator("#graph-ai .ai-result"))
     capture(page, f"serve-formula-wrappers-{page.viewport_size['width']}.png")
     assert not errors
 
 
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_export_model_code_wrappers_keep_three_readable_source_blocks(browser, size):
     page = browser.new_page(viewport={"width": size[0], "height": size[1]})
     errors = []

@@ -6,7 +6,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from graph_test_helpers import open_data_options, open_workspace_menu
+from graph_test_helpers import (
+    open_cell_list,
+    open_data_options,
+    open_project,
+)
 
 from linexcel.web_limits import import_timeout_remedy
 
@@ -139,13 +143,12 @@ def open_app(
 
     page.route("**/*", handle)
     page.goto("http://localhost/?lang=" + language)
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
     page.locator("#tab-data").click()
     return page, requests, errors, pending, data
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 @pytest.mark.parametrize("language", ["fr", "en"])
 def test_sheet_and_provenance_navigation_keep_the_frame_when_switching_tabs(
     browser, viewport, language
@@ -159,7 +162,7 @@ def test_sheet_and_provenance_navigation_keep_the_frame_when_switching_tabs(
     )
     open_data_options(page)
     assert "5" in page.locator("#data-source").inner_text()
-    page.locator("#tab-nodes").click()
+    open_cell_list(page)
     page.locator("#tab-data").click()
     assert requests.count("/api/projects/p/data") == 1
     assert page.locator("#data-sheet option:checked").inner_text() == "Inputs"
@@ -178,8 +181,7 @@ def test_late_data_reply_cannot_replace_the_next_projects_frame(browser):
     page.wait_for_function(
         "document.getElementById('data-status').textContent.includes('Chargement')"
     )
-    open_workspace_menu(page)
-    page.locator("[data-project='q']").click()
+    open_project(page, "q")
     page.locator("#data-status").filter(has_text="complément").wait_for()
     assert len(pending) == 1
     pending[0].fulfill(body=json.dumps(data), content_type="application/json")
@@ -212,7 +214,7 @@ def test_multiple_wide_sheets_keep_separate_filtered_cells_views(browser):
             },
         ],
     }
-    page, _, errors, _, _ = open_app(browser, (390, 844), payload=payload)
+    page, _, errors, _, _ = open_app(browser, (1440, 900), payload=payload)
     page.locator("#data-sheet option").first.wait_for(state="attached")
     page.locator("#data-sheet").select_option(label="Wide Two")
     assert "sheet__exact=Wide+Two" in page.locator("#data-frame").get_attribute("src")
@@ -233,7 +235,7 @@ def test_multiple_wide_sheets_keep_separate_filtered_cells_views(browser):
 )
 def test_only_the_current_projects_datasette_url_can_be_embedded(browser, url):
     page, requests, errors, _, _ = open_app(
-        browser, (390, 844), payload={"available": True, "url": url, "sheets": []}
+        browser, (1440, 900), payload={"available": True, "url": url, "sheets": []}
     )
     page.locator("#data-status").filter(has_text="illisible").wait_for()
     assert page.locator("#data-frame").is_hidden()
@@ -312,7 +314,7 @@ def presentation_payload():
     }
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 @pytest.mark.parametrize("language", ["fr", "en"])
 def test_excel_presentation_preserves_source_details_and_datasette(
     browser, viewport, language
@@ -417,7 +419,7 @@ PRESENTATION_WORDS = {
 }
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_a_language_switch_rewrites_the_words_of_an_open_presentation(
     browser, viewport
 ):
@@ -476,15 +478,14 @@ def test_late_presentation_reply_cannot_cross_projects(browser):
         ],
     }
     page, _, errors, _, _ = open_app(
-        browser, (390, 844), payload=data, presentation=pending.append
+        browser, (1440, 900), payload=data, presentation=pending.append
     )
     try:
         page.wait_for_function(
             "document.querySelector('#excel-window')"
             ".getAttribute('aria-busy') === 'true'"
         )
-        open_workspace_menu(page)
-        page.locator("[data-project='q']").click()
+        open_project(page, "q")
         page.locator("#data-status").filter(has_text="complément").wait_for()
         assert len(pending) == 1
         pending[0].fulfill(
@@ -499,23 +500,23 @@ def test_late_presentation_reply_cannot_cross_projects(browser):
 
 
 def test_main_tabs_support_keyboard_navigation_and_scoped_calculation_notice(browser):
-    page, _, errors, _, _ = open_app(browser, (390, 844))
+    page, _, errors, _, _ = open_app(browser, (1440, 900))
     try:
         page.locator("#tab-data").focus()
         page.keyboard.press("End")
-        assert page.locator("#tab-diagnostics").get_attribute("aria-selected") == "true"
+        assert page.locator("#tab-health").get_attribute("aria-selected") == "true"
         assert page.locator("#calculation-policy").is_hidden()
         page.keyboard.press("ArrowRight")
-        assert page.locator("#tab-nodes").get_attribute("aria-selected") == "true"
-        assert (
-            page.locator("#calculation-policy").locator("xpath=..").get_attribute("id")
-            == "view-nodes"
-        )
+        assert page.locator("#tab-graph").get_attribute("aria-selected") == "true"
+        # The notice goes with the list of cells, where a choice calculates.
+        assert page.locator("#calculation-policy").is_hidden()
         assert page.locator("[data-tab][tabindex='0']").count() == 1
         page.keyboard.press("ArrowLeft")
-        assert page.locator("#tab-diagnostics").get_attribute("aria-selected") == "true"
+        assert page.locator("#tab-health").get_attribute("aria-selected") == "true"
         page.keyboard.press("Home")
-        assert page.locator("#tab-nodes").get_attribute("aria-selected") == "true"
+        assert page.locator("#tab-graph").get_attribute("aria-selected") == "true"
+        open_cell_list(page)
+        assert page.locator("#calculation-policy").is_visible()
         assert not errors
     finally:
         page.close()
@@ -534,7 +535,7 @@ BUILDING = {
     ("viewport", "language", "text"),
     [
         ((1440, 900), "fr", "Préparation de la vue des données en arrière-plan"),
-        ((390, 844), "en", "Preparing the data view in the background"),
+        ((1440, 900), "en", "Preparing the data view in the background"),
     ],
 )
 def test_a_data_view_in_preparation_is_announced_then_opens_by_itself(
@@ -568,7 +569,7 @@ def test_a_data_view_in_preparation_is_announced_then_opens_by_itself(
     page.locator("#data-status").filter(has_text=text).wait_for()
     assert page.locator("#data-controls").is_hidden()
     # The task the server started is shown in Operations at once.
-    page.locator("#tab-tasks").click()
+    page.locator("#tab-health").click()
     label, phase = (
         ("Vue des données", "Préparation de la vue des données")
         if language == "fr"
@@ -683,7 +684,7 @@ STOPPED_IMPORT = {
             ("Import complet", "Réessayez"),
         ),
         (
-            (390, 844),
+            (1440, 900),
             "en",
             "No index published",
             "Import did not complete",
@@ -709,9 +710,13 @@ def test_after_a_stopped_import_the_tabs_say_that_no_index_was_published(
         # The same neutral notice as the other tabs: nothing failed here.
         assert "error" not in (status.get_attribute("class") or "")
         views = {"data": status.inner_text()}
-        for name in ("nodes", "graph", "diagnostics"):
-            page.locator(f"#tab-{name}").click()
-            view = page.locator(f"#view-{name}")
+        for name, opener, selector in (
+            ("graph", "#tab-graph", "#view-graph"),
+            ("list", "#graph-list-mode", "#cell-list"),
+            ("health", "#tab-health", "#view-health"),
+        ):
+            page.locator(opener).click()
+            view = page.locator(selector)
             view.filter(has_text=text).wait_for()
             # Visible text only: a message in a collapsed section is not shown.
             views[name] = view.inner_text()
@@ -793,7 +798,7 @@ def test_storage_quota_messages_are_translated(browser, answer, english):
             "Actualiser les données la relance.",
         ),
         (
-            (390, 844),
+            (1440, 900),
             "en",
             "Data view preparation cancelled. Refresh data starts it again.",
         ),
@@ -882,7 +887,7 @@ def test_the_file_advice_says_only_what_the_interface_shows(
         project={"graph": {"nodes": [], "edges": [], "meta": meta}},
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         view = page.locator("#diagnostics")
         view.filter(has_text=advice).wait_for()
         assert advice in view.inner_text()
@@ -958,10 +963,10 @@ def test_operations_name_a_running_operation_phase_in_words(browser, language, l
         "createdAt": 1,
     }
     page, _, errors, _, _ = open_app(
-        browser, (390, 844), language=language, project={"tasks": [running]}
+        browser, (1440, 900), language=language, project={"tasks": [running]}
     )
     try:
-        page.locator("#tab-tasks").click()
+        page.locator("#tab-health").click()
         tasks = page.locator("#task-list")
         tasks.locator(".task").filter(has_text=label).wait_for()
         assert "build_graph" not in tasks.inner_text()
@@ -1013,45 +1018,6 @@ def test_presentation_refusals_reach_english_in_english(browser, reason, english
         status = page.locator("#excel-status")
         status.filter(has_text=english).wait_for()
         assert status.inner_text().strip() == english
-        assert not errors
-    finally:
-        page.close()
-
-
-@pytest.mark.parametrize("language", ["fr", "en"])
-def test_a_presentation_reason_is_visible_on_a_phone(browser, language):
-    """Batch 2 bis, F22: at 390 px the reason must not wait behind the
-    collapsed data options; the user would see an empty grid."""
-    data = {
-        "available": True,
-        "presentationAvailable": True,
-        "sourceSha256": "a" * 64,
-        "cellsUrl": "/api/projects/p/datasette/source/cells",
-        "sheets": [
-            {"sheet": "Lost", "url": "/api/projects/p/datasette/source/sheet_001"}
-        ],
-    }
-    reason = (
-        "La partie XML de cette feuille est absente du fichier : elle n’a pas pu "
-        "être lue à l’import. Les autres feuilles restent consultables ; voir "
-        "Diagnostics."
-    )
-    page, _, errors, _, _ = open_app(
-        browser,
-        (390, 844),
-        payload=data,
-        language=language,
-        presentation=lambda route: route.fulfill(
-            status=409, json={"error": {"message": reason}}
-        ),
-    )
-    try:
-        text = "absente du fichier" if language == "fr" else "missing from the file"
-        status = page.locator("#excel-status")
-        status.filter(has_text=text).wait_for(state="attached")
-        assert not page.locator("#data-options").evaluate("element => element.open")
-        assert status.is_visible()
-        assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
         assert not errors
     finally:
         page.close()
@@ -1110,7 +1076,7 @@ ESTIMATE_META = {
             "Réimporter avec un budget de 1080 s",
         ),
         (
-            (390, 844),
+            (1440, 900),
             "en",
             "Reading the sheets gets 60% of the import's budget, 360 s of 600 s: "
             "it stopped after 355 s, with 71% of their content read.",
@@ -1141,7 +1107,7 @@ def test_a_time_stop_proposes_a_reimport_with_an_estimated_budget(
         ),
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         proposal = page.locator("#import-estimate")
         proposal.wait_for()
         assert rate in proposal.inner_text()
@@ -1225,7 +1191,7 @@ ANALYSIS_META = {
             ],
         ),
         (
-            (390, 844),
+            (1440, 900),
             "en",
             [
                 "Dependency analysis stopped by the 20 s budget: 70 of 1220 formulas "
@@ -1255,7 +1221,7 @@ def test_an_analysis_stop_says_what_was_left_and_proposes_a_budget(
         },
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         page.locator("#import-estimate").wait_for()
         shown = page.locator("#diagnostics").inner_text()
         for text in texts:
@@ -1285,7 +1251,7 @@ def test_an_analysis_stop_says_what_was_left_and_proposes_a_budget(
             "Import partiel ; voir Diagnostics. Les feuilles et formules manquantes",
         ),
         (
-            (390, 844),
+            (1440, 900),
             "en",
             "the uses listed for a cell may be incomplete",
             "Partial import; see Diagnostics",
@@ -1309,11 +1275,11 @@ def test_a_partial_import_says_that_listed_uses_may_be_incomplete(
         },
     )
     try:
-        page.locator("#tab-nodes").click()
+        open_cell_list(page)
         assert nodes in page.locator("#node-count").inner_text()
         page.locator("#tab-data").click()
         page.locator("#data-status").get_by_text(data, exact=False).wait_for()
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         status = page.locator("#index-status")
         status.wait_for()
         assert banner in status.inner_text()
@@ -1348,7 +1314,7 @@ def _timed_out_import(previous, seconds=60):
             "Réimporter avec un budget de 120 s",
         ),
         (
-            (390, 844),
+            (1440, 900),
             "en",
             False,
             "this workbook has no index yet. Try a larger budget, for example "
@@ -1356,7 +1322,7 @@ def _timed_out_import(previous, seconds=60):
             "Reimport with a budget of 120 s",
         ),
         (
-            (390, 844),
+            (1440, 900),
             "fr",
             True,
             "l’index précédent reste consultable.",
@@ -1399,7 +1365,7 @@ def test_an_import_that_timed_out_proposes_a_larger_budget(
         ),
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         remedy = page.locator("#import-timeout")
         remedy.wait_for()
         assert text in remedy.inner_text()
@@ -1468,7 +1434,7 @@ def test_an_import_stopped_near_the_longest_duration_is_offered_what_remains(
         project={"graph": graph, "tasks": [_timed_out_import(True, seconds=seconds)]},
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         remedy = page.locator("#import-timeout")
         remedy.wait_for()
         if button is None:

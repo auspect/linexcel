@@ -4,10 +4,11 @@
     uv run --extra screenshots python scripts/benchmark_search.py --source ../main/src
 
 Builds a ledger ("Revenue n" in A, numbers in B and C, a formula in D), imports
-it into a disposable `linexcel serve`, types "Revenue" in the Nodes tab at
+it into a disposable `linexcel serve`, types "Revenue" in the list of cells at
 250 ms a letter and, as soon as the last letter is in, opens another cell. Then
-times searches alone and deep pages of the cells that match "1". ``--source`` measures another checkout
-with the same script and browser. Prints one JSON object; exits 1 when a
+times searches alone and deep pages of the cells that match "1". ``--source``
+measures another checkout with the same script and browser, also one whose list
+of cells is the Nodes tab. Prints one JSON object; exits 1 when a
 ``--max-*`` limit given on the command line is passed.
 """
 
@@ -108,7 +109,7 @@ def typing(url: str, project: str, delay: int) -> dict:
             lambda r: sent.append(r.url) if "/nodes?" in r.url else None,
         )
         page.goto(f"{url}/?project={project}")
-        page.locator("#tab-nodes").click()
+        page.locator("#tab-nodes, #graph-list-mode").first.click()
         page.locator("#node-list [data-node]").first.wait_for()
         sent.clear()
         started = time.perf_counter()
@@ -125,8 +126,18 @@ def typing(url: str, project: str, delay: int) -> dict:
             }""",
             project,
         )
-        page.locator("#node-list[aria-busy=false] [data-node]:enabled").first.wait_for(
-            timeout=300_000
+        # The count says when the list loads, in every version of the page; the
+        # last letter is searched for only after a pause.
+        deadline = time.monotonic() + 300
+        while not any("q=Revenue&" in url + "&" for url in sent):
+            if time.monotonic() > deadline:
+                raise SystemExit("The page never searched for the whole word")
+            page.wait_for_timeout(20)
+        page.wait_for_function(
+            """() => document.querySelector('#node-list [data-node]:enabled')
+              && !/Chargement|Loading/.test(
+                document.querySelector('#node-count').textContent)""",
+            timeout=300_000,
         )
         ready = time.perf_counter()
         count = page.locator("#node-count").inner_text()
@@ -153,6 +164,9 @@ def main() -> int:
     parser.add_argument("--max-other-cell", type=float, help="seconds")
     parser.add_argument("--max-deep-page", type=float, help="seconds")
     args = parser.parse_args()
+    if not (args.source / "linexcel").is_dir():
+        # The installed linexcel would be measured under the name of another.
+        parser.error(f"no linexcel package in {args.source}")
     sys.path.insert(0, str(args.source.resolve()))
 
     import linexcel

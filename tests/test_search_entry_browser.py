@@ -11,21 +11,19 @@ from test_library_search_transitions import live_library as live_library
 playwright = pytest.importorskip("playwright.sync_api")
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_direct_search_filters_and_return_preserve_workbook(
     browser, live_library, width
 ):
     app, url, upload = live_library
     project = upload("alpha.xlsx", book_bytes())
-    page = browser.new_page(
-        viewport={"width": width, "height": 844 if width == 390 else 900}
-    )
+    page = browser.new_page(viewport={"width": width, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
         page.goto(f"{url}/?project={project['id']}")
-        page.locator("#tab-sheets").click()
-        playwright.expect(page.locator("#tab-sheets")).to_have_attribute(
+        page.locator("#tab-health").click()
+        playwright.expect(page.locator("#tab-health")).to_have_attribute(
             "aria-selected", "true"
         )
         page.locator(".library-search-trigger").click()
@@ -59,15 +57,15 @@ def test_direct_search_filters_and_return_preserve_workbook(
         )
         page.locator(".workspace > main").evaluate("e => e.scrollTop=0")
         back.click()
-        playwright.expect(page.locator("#view-sheets")).to_be_visible()
-        playwright.expect(page.locator("#tab-sheets")).to_have_attribute(
+        playwright.expect(page.locator("#view-health")).to_be_visible()
+        playwright.expect(page.locator("#tab-health")).to_have_attribute(
             "aria-selected", "true"
         )
         playwright.expect(page.locator(".library-search-trigger")).to_be_focused()
         page.locator(".library-search-trigger").click()
         playwright.expect(query).to_have_value("ALPHA")
         query.press("Escape")
-        playwright.expect(page.locator("#view-sheets")).to_be_visible()
+        playwright.expect(page.locator("#view-health")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
     finally:

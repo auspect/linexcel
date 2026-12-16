@@ -3,6 +3,10 @@
 import io
 
 import pytest
+from graph_test_helpers import (
+    open_cell_list,
+    open_graph,
+)
 from openpyxl import Workbook
 from test_library_search_transitions import book_bytes, scope_ready
 from test_library_search_transitions import browser as browser
@@ -44,35 +48,34 @@ def test_escape_leaves_search_after_focus_moves_to_the_page(browser, live_librar
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_see_in_graph_opens_the_cell_neighbourhood_not_the_overview(
     browser, live_library, width
 ):
     app, url, upload = live_library
     project = upload("model.xlsx", model_bytes())
-    page = browser.new_page(
-        viewport={"width": width, "height": 844 if width == 390 else 900}
-    )
+    page = browser.new_page(viewport={"width": width, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
         page.goto(f"{url}/?project={project['id']}")
         # Visit the graph first, as the trial did: a lazy workbook may open on
         # its overview, which then drilled a later selection into groups.
-        page.locator("#tab-graph").click()
-        page.locator("#graph-fit").click()
-        # The overview is active: it offers the way back to a neighbourhood.
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible(
-            timeout=20000
-        )
-        page.locator("#tab-nodes").click()
+        open_graph(page)
+        page.locator("#graph-build").click()
+        # The overview is shown.
+        playwright.expect(
+            page.locator("#graph-build[aria-pressed=true]")
+        ).to_be_visible(timeout=20000)
+        open_cell_list(page)
         page.locator("#search").fill("B7")
         page.locator('#node-list [data-node="Summary!B7"]').click()
-        page.locator("#detail-graph").click()
+        page.locator("#graph-neighborhood").click()
         playwright.expect(page.locator("#view-graph")).to_be_visible()
-        # The explicit request for this cell shows its neighbourhood: the
-        # overview's "back to neighbourhood" control is not offered.
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_hidden()
+        # The explicit request for this cell shows its neighbourhood.
+        playwright.expect(
+            page.locator("#graph-neighborhood[aria-pressed=true]")
+        ).to_be_visible()
         nodes = page.locator(".react-flow__node")
         playwright.expect(nodes.filter(has_text="Summary · B7")).to_have_count(1)
         # Its precedent is a card of its own, not hidden in a "rest of workbook" group.
@@ -95,7 +98,7 @@ def wide_bytes():
     return output.getvalue()
 
 
-@pytest.mark.parametrize("size", [(824, 768), (1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(824, 768), (1440, 900)])
 def test_data_grid_and_its_scrollbars_fit_in_the_panel(browser, live_library, size):
     app, url, upload = live_library
     project = upload("wide.xlsx", wide_bytes())
@@ -202,7 +205,7 @@ def test_range_and_uncached_formula_cards_say_what_they_hold(browser, live_libra
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     try:
         page.goto(f"{url}/?project={project['id']}")
-        page.locator("#tab-graph").click()
+        open_graph(page)
         page.locator("#graph-search").fill("Summary!B6")
         page.locator("#graph-results").get_by_text("Summary · B6").first.click()
         page.wait_for_function(

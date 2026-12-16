@@ -1,0 +1,40 @@
+id: 11-large-risks
+name: Breaks, lost references and unread inputs in a large workbook
+description: Find three broken rows among 60,000, a hidden lost reference and an input nothing reads.
+tags:
+  - positive
+  - large
+
+inputs:
+  prompt: |
+    Audit `plant_model.xlsx`:
+    1. Which cells of `Readings!D2:D60001` break the formula copied down that column?
+    2. Which formulas of the workbook hold a lost reference (`#REF!`), even when an error handler hides it?
+    3. Which typed numbers of `Assumptions!B2:B12` does no formula read?
+    End your answer with one fenced JSON block of this form:
+    {"pattern_breaks": ["Readings!D1"], "lost_references": ["Sheet!A1"], "unread_assumptions": ["Assumptions!B1"]}
+  files:
+    - path: plant_model.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "11-large-risks", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "11-large-risks", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "11-large-risks", "--check", "cli_usage"]
+      timeout: 30

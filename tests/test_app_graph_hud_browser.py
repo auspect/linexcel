@@ -1,4 +1,4 @@
-"""Behaviour tests for graph mode transitions, keyboard order, mobile HUD & MiniMap."""
+"""Behaviour tests for graph mode transitions, keyboard order, HUD & MiniMap."""
 
 from __future__ import annotations
 
@@ -8,7 +8,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from graph_test_helpers import open_graph_depth, open_workspace_menu
+from graph_test_helpers import (
+    open_cell_list,
+    open_graph,
+    open_graph_depth,
+    open_project,
+)
+
+from linexcel.highlights import workbook_highlights
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -117,6 +124,8 @@ def _mount_workbook_with_overview(
                 }
                 tasks.append(task)
                 body = {"task": task}
+        elif path == "projects/p1/highlights":
+            body = workbook_highlights(index_path)
         elif path.startswith("tasks/"):
             task_id = path.split("/")[1]
             body = {"task": next(t for t in tasks if t["id"] == task_id)}
@@ -186,19 +195,22 @@ def test_search_from_overview_exits_to_neighborhood_with_depth_controls(
 
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
-        page.locator("#tab-graph").click()
+        open_project(page, "p1")
+        open_graph(page)
 
         # Overview opens automatically on a fresh lazy workbook.
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible()
+        playwright.expect(
+            page.locator("#graph-build[aria-pressed=true]")
+        ).to_be_visible()
         playwright.expect(page.locator("#graph-depth-plus")).to_be_disabled()
 
         # Searching a specific cell exits overview and lands in its neighborhood.
         page.locator("#graph-search").fill("Exec_Summary!B9")
         page.locator('#graph-results [data-related="Exec_Summary!B9"]').click()
 
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_hidden()
+        playwright.expect(
+            page.locator("#graph-neighborhood[aria-pressed=true]")
+        ).to_be_visible()
         assert not page.locator("#view-graph").evaluate(
             "el => el.classList.contains('hierarchy-view')"
         )
@@ -240,11 +252,11 @@ def test_graph_keyboard_tab_reaches_search_quickly_with_zero_edge_stops(
 
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
+        open_project(page, "p1")
+        open_cell_list(page)
         page.locator("#search").fill("Cashflow!F7")
         page.locator("[data-node='Cashflow!F7']").click()
-        page.locator("#tab-graph").click()
+        open_graph(page)
         page.wait_for_function(
             "() => (document.querySelector('#graph-canvas')._flow?.getEdges()"
             ".length || 0) >= 2"
@@ -300,30 +312,21 @@ def test_graph_keyboard_tab_reaches_search_quickly_with_zero_edge_stops(
         page.close()
 
 
-@pytest.mark.parametrize(
-    ("viewport", "node_count", "expect_minimap"),
-    [
-        ((1440, 900), 5, False),
-        ((1440, 900), 20, True),
-        ((390, 844), 20, False),
-    ],
-)
-def test_minimap_hidden_on_mobile_and_small_graphs(
-    browser, tmp_path, viewport, node_count, expect_minimap
-):
+@pytest.mark.parametrize(("node_count", "expect_minimap"), [(5, False), (20, True)])
+def test_minimap_hidden_on_small_graphs(browser, tmp_path, node_count, expect_minimap):
     xlsx, index, hierarchy = _build_multi_sheet_fixture(tmp_path)
-    page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     _mount_workbook_with_overview(page, xlsx, index, hierarchy, "MiniMap Gate")
 
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
+        open_project(page, "p1")
+        open_cell_list(page)
         page.locator("#search").fill("Cashflow!F7")
         page.locator("[data-node='Cashflow!F7']").click()
-        page.locator("#tab-graph").click()
+        open_graph(page)
         page.wait_for_function("() => !!document.querySelector('#graph-canvas')._flow")
 
         page.locator("#graph-canvas").evaluate(
@@ -356,23 +359,22 @@ def test_minimap_hidden_on_mobile_and_small_graphs(
         page.close()
 
 
-def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
-    browser, tmp_path
-):
+def test_fr_graph_toolbar_search_width_and_breadcrumb_contrast(browser, tmp_path):
     xlsx, index, hierarchy = _build_multi_sheet_fixture(tmp_path)
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
-    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "Revue FR Mobile")
+    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "Revue FR")
 
     try:
         page.goto("http://localhost/mounted/?lang=fr")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
-        page.locator("#tab-graph").click()
+        open_project(page, "p1")
+        open_graph(page)
 
         # Drill into a sheet in overview mode to render multi-segment breadcrumbs.
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible()
+        playwright.expect(
+            page.locator("#graph-build[aria-pressed=true]")
+        ).to_be_visible()
         page.evaluate(
             """() => {
               const flow = document.querySelector('#graph-canvas')._flow;
@@ -385,7 +387,7 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
         )
 
         # Breadcrumb separator contrast must be >= 4.5:1 against its background,
-        # and the breadcrumb bar must stay inside the 390px viewport.
+        # and the breadcrumb bar must stay inside the viewport.
         crumb_metrics = page.evaluate(
             """() => {
               const nav = document.getElementById('graph-breadcrumbs');
@@ -419,7 +421,7 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
             f"Breadcrumb separator contrast {ratio:.2f} < 4.5 ({fg} on {bg_effective})"
         )
         assert crumb_metrics["panelBox"]["x"] >= 0
-        assert crumb_metrics["panelBox"]["right"] <= 390.5
+        assert crumb_metrics["panelBox"]["right"] <= 1440.5
         assert crumb_metrics["panelBox"]["top"] >= crumb_metrics["hudBox"]["bottom"] - 1
         assert (
             crumb_metrics["panelBox"]["top"] <= crumb_metrics["hudBox"]["bottom"] + 24
@@ -428,12 +430,15 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
         # Search Exec_Summary!B9 then Cashflow!F7 so #graph-back is enabled too.
         page.locator("#graph-search").fill("Exec_Summary!B9")
         page.locator('#graph-results [data-related="Exec_Summary!B9"]').click()
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_hidden()
+        playwright.expect(
+            page.locator("#graph-neighborhood[aria-pressed=true]")
+        ).to_be_visible()
         page.locator("#graph-search").fill("Cashflow!F7")
         page.locator('#graph-results [data-related="Cashflow!F7"]').click()
         playwright.expect(page.locator("#graph-back")).to_be_enabled()
 
-        # Check 1-row toolbar above canvas and >= 120px search input width on 390px FR.
+        # The toolbar is above the canvas, with a search input of 120 px or more
+        # in French.
         hud_metrics = page.evaluate(
             """() => {
               const hud = document.querySelector('.graph-hud');
@@ -456,10 +461,7 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
         )
         assert hud_metrics["scrollOverflow"] <= 0
         assert hud_metrics["search"]["width"] >= 120, hud_metrics["search"]
-        assert hud_metrics["hud"]["height"] <= 60, hud_metrics["hud"]
         assert hud_metrics["hud"]["bottom"] <= hud_metrics["canvas"]["top"] + 1
-        for ctrl in hud_metrics["controls"]:
-            assert ctrl["box"]["height"] >= 44, ctrl
         assert not errors
     finally:
         page.close()
@@ -496,15 +498,18 @@ def test_search_isolated_cell_from_overview_clears_loading_overlay(browser, tmp_
 
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
-        page.locator("#tab-graph").click()
+        open_project(page, "p1")
+        open_graph(page)
 
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible()
+        playwright.expect(
+            page.locator("#graph-build[aria-pressed=true]")
+        ).to_be_visible()
         page.locator("#graph-search").fill("Summary!G15")
         page.locator('#graph-results [data-related="Summary!G15"]').click()
 
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_hidden()
+        playwright.expect(
+            page.locator("#graph-neighborhood[aria-pressed=true]")
+        ).to_be_visible()
         playwright.expect(page.locator("#graph-notice")).to_contain_text(
             "0 source(s), 0 dependent(s)"
         )
@@ -542,11 +547,12 @@ def test_clicking_cell_in_overview_group_keeps_group_while_search_exits(
 
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
-        page.locator("#tab-graph").click()
+        open_project(page, "p1")
+        open_graph(page)
 
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible()
+        playwright.expect(
+            page.locator("#graph-build[aria-pressed=true]")
+        ).to_be_visible()
         page.wait_for_function(
             """() => (document.querySelector('#graph-canvas')._flow?.getNodes() || [])
               .some(n => n.data?.title === 'Summary')"""
@@ -580,7 +586,9 @@ def test_clicking_cell_in_overview_group_keeps_group_while_search_exits(
         playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
             "Summary · G16"
         )
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_visible()
+        playwright.expect(
+            page.locator("#graph-build[aria-pressed=true]")
+        ).to_be_visible()
         playwright.expect(page.locator("#graph-breadcrumbs")).to_be_visible()
         playwright.expect(page.locator("#graph-breadcrumbs button")).to_have_count(4)
         playwright.expect(
@@ -593,7 +601,9 @@ def test_clicking_cell_in_overview_group_keeps_group_while_search_exits(
         # Searching that same cell from #graph-search still exits overview cleanly.
         page.locator("#graph-search").fill("Summary!G16")
         page.locator('#graph-results [data-related="Summary!G16"]').click()
-        playwright.expect(page.locator("#graph-neighborhood")).to_be_hidden()
+        playwright.expect(
+            page.locator("#graph-neighborhood[aria-pressed=true]")
+        ).to_be_visible()
         playwright.expect(page.locator("#graph-breadcrumbs")).to_be_hidden()
         assert not page.locator("#view-graph").evaluate(
             "el => el.classList.contains('hierarchy-view')"

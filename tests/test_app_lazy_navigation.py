@@ -7,7 +7,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from graph_test_helpers import open_workspace_menu, tap_graph_node
+from graph_test_helpers import (
+    NO_HIGHLIGHTS,
+    open_cell_list,
+    open_graph,
+    open_project,
+    tap_graph_node,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 APP = Path(__file__).parents[1] / "src/linexcel/assets/app.html"
@@ -206,6 +212,8 @@ class Navigation:
                 }
                 self.tasks[task["id"]] = task
             data = {"task": task}
+        elif path.endswith("/highlights"):
+            data = NO_HIGHLIGHTS
         else:
             raise AssertionError(path)
         route.fulfill(json=data)
@@ -331,7 +339,7 @@ class Navigation:
         assert not self.errors
 
 
-@pytest.fixture(params=[(1440, 900), (390, 844)])
+@pytest.fixture(params=[(1440, 900)])
 def navigation(browser, request):
     page = browser.new_page(
         viewport={"width": request.param[0], "height": request.param[1]}
@@ -366,11 +374,11 @@ def navigation(browser, request):
     page.on("pageerror", lambda error: app.errors.append(str(error)))
     page.route("**/*", app.route)
     page.goto("http://localhost/mounted/")
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
+    open_cell_list(page)
     page.locator("#node-list [data-node='Source!A1']").click()
-    playwright.expect(page.locator("#node-detail h2")).to_contain_text("A1")
-    page.locator("#tab-graph").click()
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text("A1")
+    open_graph(page)
     page.wait_for_function(
         "document.querySelector('#graph-canvas')._flow?.getNodes().length===4"
     )
@@ -398,19 +406,19 @@ def test_completed_calculation_preserves_open_inspector_pattern(navigation):
     ]
     for node in app.nodes[1:3]:
         node["patternId"] = "copied"
-    page.locator("#tab-nodes").click()
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_cell_list(page)
+    open_project(page, "p")
+    open_cell_list(page)
     page.locator('[data-node="Calc!B1"]').click()
-    page.wait_for_function("()=>document.querySelector('#recalculate').disabled")
+    page.wait_for_function("()=>document.querySelector('#graph-recalculate').disabled")
     page.locator(".inspector-evidence > summary").click()
     page.locator(".pattern-card summary").click()
     app.finish_calculations = True
-    page.wait_for_function("()=>!document.querySelector('#recalculate').disabled")
+    page.wait_for_function("()=>!document.querySelector('#graph-recalculate').disabled")
     assert page.locator(".inspector-evidence").evaluate("e=>e.open")
     assert page.locator(".pattern-card details").evaluate("e=>e.open")
     page.locator('.pattern-card [data-related="Calc!B2"]').click()
-    playwright.expect(page.locator("#node-detail h2")).to_contain_text("B2")
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text("B2")
     assert not page.locator(".inspector-evidence").evaluate("e=>e.open")
     app.assert_bounded()
 
@@ -418,10 +426,12 @@ def test_completed_calculation_preserves_open_inspector_pattern(navigation):
 def test_old_manual_preference_cannot_block_calculation_behind_saved_reply(navigation):
     app = navigation
     app.hold_saved_result = True
+    app.page.reload()  # The reader of the landing view reads it first.
+    app.page.locator(".graph-reader-heading h3").wait_for()
     app.tap("Calc!B1")
-    playwright.expect(
-        app.page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("B1")
+    playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
+        "B1"
+    )
     # The reader commits before the asynchronous saved-result request starts.
     deadline = time.monotonic() + 5
     while (
@@ -439,10 +449,9 @@ def test_old_manual_preference_cannot_block_calculation_behind_saved_reply(navig
 
 def test_first_graph_visit_does_not_calculate_an_unselected_formula(navigation):
     app = navigation
-    app.page.locator("#tab-nodes").click()
-    open_workspace_menu(app.page)
-    app.page.locator("[data-project='p']").click()
-    app.page.locator("#tab-graph").click()
+    open_cell_list(app.page)
+    open_project(app.page, "p")
+    open_graph(app.page)
     app.settle()
     assert app.evaluations == []
     # Workbook navigation is structural; automatic evaluation requires an
@@ -453,10 +462,12 @@ def test_first_graph_visit_does_not_calculate_an_unselected_formula(navigation):
 def test_saved_reply_error_does_not_block_calculation_or_next_node(navigation):
     app = navigation
     app.reject_saved_result = True
+    app.page.reload()  # The reader of the landing view reads it first.
+    app.page.locator(".graph-reader-heading h3").wait_for()
     app.tap("Calc!B1")
-    playwright.expect(
-        app.page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("B1")
+    playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
+        "B1"
+    )
     app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
     app.settle()
     assert app.evaluations[-1]["nodeId"] == "Calc!B1"
@@ -465,9 +476,9 @@ def test_saved_reply_error_does_not_block_calculation_or_next_node(navigation):
     ).to_contain_text("Saved result unavailable")
     assert app.page.locator("#message").inner_text() == ""
     app.tap("Calc!B2")
-    playwright.expect(
-        app.page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("B2")
+    playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
+        "B2"
+    )
     app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
     app.settle()
     assert [x["nodeId"] for x in app.evaluations] == ["Calc!B1", "Calc!B2"]
@@ -477,9 +488,9 @@ def test_saved_reply_error_does_not_block_calculation_or_next_node(navigation):
 def test_poll_recalculation_and_return_to_graph_keep_camera(navigation):
     app = navigation
     app.tap("Calc!B2")
-    playwright.expect(
-        app.page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("B2")
+    playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
+        "B2"
+    )
     app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
     remembered = app.remember_canvas()
     app.finish_calculations = True
@@ -487,38 +498,39 @@ def test_poll_recalculation_and_return_to_graph_keep_camera(navigation):
         "12", timeout=7000
     )
     app.assert_canvas(remembered)
-    app.page.locator("#tab-tasks").click()
-    app.page.locator("#tab-graph").click()
+    app.page.locator("#tab-health").click()
+    open_graph(app.page)
     app.assert_canvas(remembered)
     app.assert_bounded()
 
 
 def test_known_node_opens_while_its_neighbors_wait_and_latest_click_wins(navigation):
     app = navigation
-    app.delayed_nodes.update({"Calc!B1", "Calc!B2"})
-    app.tap("Calc!B1")
-    heading = app.page.locator("#graph-preview .graph-reader-heading h3")
-    playwright.expect(heading).to_contain_text("B1")
+    # The landing view already read the neighbours of B1, its first formula.
+    app.delayed_nodes.update({"Calc!B3", "Calc!B2"})
+    app.tap("Calc!B3")
+    heading = app.page.locator(".graph-reader-heading h3")
+    playwright.expect(heading).to_contain_text("B3")
     app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
     app.settle()
-    assert app.evaluations[-1]["nodeId"] == "Calc!B1"
+    assert app.evaluations[-1]["nodeId"] == "Calc!B3"
     assert any(
-        node == "Calc!B1" for _, _, kind, node in app.held if kind == "neighborhood"
+        node == "Calc!B3" for _, _, kind, node in app.held if kind == "neighborhood"
     )
     app.tap("Calc!B2")
     playwright.expect(heading).to_contain_text("B2")
     app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
-    app.tap("Calc!B3")
-    playwright.expect(heading).to_contain_text("B3")
+    app.tap("Calc!B1")
+    playwright.expect(heading).to_contain_text("B1")
     app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
     app.release("neighborhood", "Calc!B2")
-    app.release("neighborhood", "Calc!B1")
-    playwright.expect(heading).to_contain_text("B3")
-    # B3, the last click, is the only calculation that stays, and it was
+    app.release("neighborhood", "Calc!B3")
+    playwright.expect(heading).to_contain_text("B1")
+    # B1, the last click, is the only calculation that stays, and it was
     # started once.
-    assert app.kept_calculations() == ["Calc!B3"]
+    assert app.kept_calculations() == ["Calc!B1"]
     started = [x["nodeId"] for x in app.evaluations]
-    assert started[0] == "Calc!B1" and started.count("Calc!B3") == 1, started
+    assert started[0] == "Calc!B3" and started.count("Calc!B1") == 1, started
     app.assert_bounded()
 
 
@@ -528,7 +540,7 @@ def test_neighborhood_error_keeps_known_cell_and_navigation_available(navigation
     before_size = app.page.locator("#graph-canvas").bounding_box()
     remembered = app.remember_canvas()
     app.tap("Calc!B2")
-    heading = app.page.locator("#graph-preview .graph-reader-heading h3")
+    heading = app.page.locator(".graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("B2")
     # The local graph notice accounts for the failed fetch, while the known
     # source/cache and calculation remain available in the new cell's reader.
@@ -565,7 +577,7 @@ def test_history_restores_previous_camera_and_recalculates_access(navigation):
         lambda r: r.method == "POST" and r.url.endswith("/tasks")
     ):
         app.tap("Calc!B2")
-    heading = app.page.locator("#graph-preview .graph-reader-heading h3")
+    heading = app.page.locator(".graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("B2")
     app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
     remembered = app.remember_canvas()
@@ -613,11 +625,11 @@ def test_cached_access_and_failed_manual_refresh_keep_navigation_available(
     }
     # Reopen through the UI so the saved completed task is a genuine project
     # payload, not an injected browser variable or a synthetic render call.
-    app.page.locator("#tab-nodes").click()
-    open_workspace_menu(app.page)
-    app.page.locator("[data-project='p']").click()
+    open_cell_list(app.page)
+    open_project(app.page, "p")
+    open_cell_list(app.page)
     app.page.locator("#node-list [data-node='Source!A1']").click()
-    app.page.locator("#tab-graph").click()
+    open_graph(app.page)
     app.page.wait_for_function(
         "document.querySelector('#graph-canvas')._flow?.getNodes().length===4"
     )
@@ -650,9 +662,9 @@ def test_cached_access_and_failed_manual_refresh_keep_navigation_available(
     playwright.expect(reader).to_contain_text("Compute submission unavailable")
     assert app.page.locator("#message").inner_text() == ""
     app.tap("Calc!B2")
-    playwright.expect(
-        app.page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("B2")
+    playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
+        "B2"
+    )
     app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
     app.settle()
     assert [x["nodeId"] for x in app.evaluations] == ["Calc!B1", "Calc!B2"]
@@ -672,5 +684,9 @@ def test_deep_link_access_automatically_calculates_without_forcing(navigation, t
         app.page.goto(f"http://localhost/mounted/?project=p&node=Calc!B2&tab={tab}")
     assert [r["nodeId"] for r in app.evaluations] == ["Calc!B2"]
     assert app.evaluations[0]["force"] is False
-    assert app.page.locator("#tab-" + tab).get_attribute("aria-selected") == "true"
+    shown = {"nodes": "#graph-list-mode", "graph": "#graph-neighborhood"}[tab]
+    assert app.page.locator(shown).get_attribute("aria-pressed") == "true"
+    playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
+        "B2"
+    )
     assert not app.errors

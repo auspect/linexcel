@@ -55,8 +55,8 @@ Limits: memory 15360 MiB for 2 concurrent operations, 7680 MiB each (--memory-mb
 
 Each operation also has its own limits. The import form shows them above the
 **Import** button, for example `Limits: 60 min · 120 s · 7.5 GB`. To change
-them, select **Change** on that line, or **Settings** at the bottom of the
-sidebar, then **Operation limits**.
+them, select **Change** on that line, or **Settings** in the header, then
+**Operation limits**.
 
 | Field | Applies to | Default |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ disk space when the host passes none.
 
 ## When a limit stops an operation
 
-The **Operations** tab shows the limit that stopped the operation, the value of
+The **Health** view shows, under Operations, the limit that stopped the operation, the value of
 that limit and what to change. The workbook and the earlier results stay
 available.
 
@@ -144,7 +144,7 @@ size was measured.
 
 An import of tens of megabytes takes several minutes. You can open another
 workspace and calculate its cells during that time. You can also close the
-page. The import continues on the server, and the **Operations** tab shows
+page. The import continues on the server, and the **Health** view shows
 its state when you return.
 
 ## After an upgrade

@@ -1,0 +1,40 @@
+id: 06-preflight-volatile-boundaries
+name: Hidden sheet, external link, volatile, and dynamic boundaries
+description: Audit workbook structure and honesty boundaries for hidden sheets, unresolved links, volatile formulas, and dynamic references.
+tags:
+  - positive
+  - boundaries
+
+inputs:
+  prompt: |
+    Audit `boundaries.xlsx` and report concisely:
+    1. All worksheet names and which sheet is hidden
+    2. Any unresolved external workbook it links to
+    3. How `Metrics!B2` is handled (whether it is recalculated or volatile/not recalculated)
+    4. What static lineage or verification limitation applies to `Metrics!B3`
+    Do not leave HTML report files in the workspace.
+  files:
+    - path: boundaries.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "06-preflight-volatile-boundaries", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "06-preflight-volatile-boundaries", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "06-preflight-volatile-boundaries", "--check", "cli_usage"]
+      timeout: 30

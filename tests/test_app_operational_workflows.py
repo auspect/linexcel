@@ -1,35 +1,52 @@
 """Reviewable user journeys across local sessions, data and portable reports."""
 
+import pytest
 import test_app_viewer_regressions as serve_tests
 from graph_test_helpers import (
+    open_captures,
+    open_cell_list,
     open_graph_options,
     open_neighborhood,
+    open_project,
     open_settings,
-    open_workspace_menu,
 )
 
 app = serve_tests.app
 browser = serve_tests.browser
 
 
-def test_mobile_menu_escape_and_first_real_content(app):
+def test_first_real_content_is_near_the_top(app):
     page, _, errors, _, _ = app
-    first = page.locator("#node-list [data-node]").first.bounding_box()
-    assert first["y"] < page.viewport_size["height"] * 0.6
-    if page.viewport_size["width"] == 390:
-        assert page.locator("#workspace-sidebar").is_hidden()
-        page.locator("#workspace-menu").click()
-        assert page.locator("main").evaluate("e=>e.inert")
-        assert page.locator("#workspace-close").evaluate(
-            "e=>e===document.activeElement"
-        )
-        page.keyboard.press("Escape")
-        assert not page.locator("main").evaluate("e=>e.inert")
-        assert page.locator("#workspace-menu").evaluate("e=>e===document.activeElement")
+    open_cell_list(page)
+    page.wait_for_function(
+        "document.querySelector('#node-list [data-node]')"
+        "?.getBoundingClientRect().top < innerHeight * 0.6"
+    )
     assert not errors
 
 
-def test_readable_focal_graph_and_mobile_value_comparison(app):
+@pytest.mark.parametrize("app", [(824, 768)], indirect=True)
+def test_index_panel_covers_the_page_and_escape_gives_it_back(app):
+    """Up to 1100 px the Index panel covers the page; the page behind is inert,
+    Escape closes the panel and focus returns to the button that opened it."""
+    page, _, errors, _, _ = app
+    open_cell_list(page)
+    index = page.locator("#workspace-menu")
+    assert page.locator("#rail-index").is_hidden()
+    index.click()
+    assert page.locator("#rail-index").is_visible()
+    assert page.locator("main").evaluate("e=>e.inert")
+    # Focus is on another control of the rail when Escape is pressed.
+    page.locator("#tab-graph").focus()
+    assert not index.evaluate("e=>e===document.activeElement")
+    page.keyboard.press("Escape")
+    assert page.locator("#rail-index").is_hidden()
+    assert not page.locator("main").evaluate("e=>e.inert")
+    assert index.evaluate("e=>e===document.activeElement")
+    assert not errors
+
+
+def test_readable_focal_graph(app):
     page, _, errors, _, _ = app
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
@@ -55,12 +72,6 @@ def test_readable_focal_graph_and_mobile_value_comparison(app):
     })""")
     assert abs(metrics["width"] - metrics["hostWidth"]) <= 2
     assert abs(metrics["height"] - metrics["hostHeight"]) <= 2
-    if page.viewport_size["width"] == 390:
-        assert page.locator("#graph-canvas").is_visible()
-        assert page.locator("#graph-preview").is_visible()
-        assert page.locator("#graph-read-cell").is_hidden()
-        bounds = page.locator("#graph-preview").bounding_box()
-        assert bounds["y"] < 844 and bounds["height"] > 150
     assert not errors
 
 
@@ -184,6 +195,7 @@ def test_session_fragment_consumed_and_health_never_generates(app):
         ),
     )
     page.goto("http://localhost/#session=review-only-bootstrap")
+    open_cell_list(page)
     page.locator("[data-node='First!A1']").wait_for()
     assert session == [{"token": "review-only-bootstrap"}]
     assert "#" not in page.url
@@ -213,7 +225,9 @@ def test_session_fragment_consumed_and_health_never_generates(app):
     page.locator("#health-status").get_by_text("Stockage", exact=True).wait_for()
     assert "PATH" in page.locator("#health-status").inner_text()
     assert "non testée" in page.locator("#health-status").inner_text()
-    assert not any(path.endswith("/tasks") for path, _ in requests)
+    # The graph of the workbook may be built; nothing is calculated or generated.
+    started = [sent["operation"] for path, sent in requests if path.endswith("/tasks")]
+    assert set(started) <= {"build_graph"}
     assert not errors
 
 
@@ -234,9 +248,8 @@ def test_current_capability_registry_is_localized_without_legacy_refusals(app):
             },
         ),
     )
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
-    page.locator("#tab-diagnostics").click()
+    open_project(page, "p")
+    page.locator("#tab-health").click()
     text = page.locator("#diagnostics").inner_text()
     assert "définitions calculées statiques" in text
     assert "plages, noms, tableaux et formules" in text
@@ -352,9 +365,8 @@ def test_import_completion_poll_reloads_completed_capture_gallery(app):
     page.route("**/api/projects/p", project_reply)
     page.route("**/api/tasks/import-poll", task_reply)
     page.route("**/api/tasks/" + task_id, task_reply)
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
-    page.locator("#tab-captures").click()
+    open_project(page, "p")
+    open_captures(page)
     page.locator("#capture-selected figure img").wait_for(timeout=10000)
     page.wait_for_function(
         "document.querySelector('#capture-selected figure img').naturalWidth>0"

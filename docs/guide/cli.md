@@ -57,7 +57,8 @@ cancellation exits 130 without starting optional stages.
 Nine commands answer one question about a workbook with one bounded line of
 JSON. They are made for a script or a coding agent: no reply exceeds 16 KiB
 unless you ask for more, and a longer answer comes in pages.
-Coding agents can also call these operations through the [MCP server](mcp.md).
+A coding agent can learn them from the [linexcel skill](agent-skill.md), or
+call them through the [MCP server](mcp.md).
 
 | Command | Answers |
 |---|---|
@@ -458,10 +459,10 @@ election table (103 MB of workbook, 18.1 million values, no formula) takes
 92 MB and imports in 569 s; the ONS population tables (50 MB, 11.2 million
 values) 26 MB in 321 s; the generated fpna model (20 MB, 2.5 million values
 and 175,000 formulas) 357 MB in 188 s, of which 230 MB are its formulas.
-Schema 4 needed 10,969 MB, 6,717 MB and 2,022 MB. The Data tab still copies
+Schema 4 needed 10,969 MB, 6,717 MB and 2,022 MB. The Sheets view still copies
 every cell into a database of its own: 9,830 MB for DGT and 6,027 MB for ONS,
 prepared in 585 s and 390 s. When the storage quota is smaller than that copy,
-the preparation stops on the quota and the tab says so. The launcher takes its
+the preparation stops on the quota and the view says so. The launcher takes its
 default quota from the free disk space, and `--max-storage-mb` sets another
 one. When the preparation completes, the Excel presentation still refuses
 sheets this large (its size limit).
@@ -518,7 +519,7 @@ stopped once started, and running past the end of the task would publish
 nothing. On the public election table it predicted 125 s for 64 s measured
 and skipped the regions with 73 s left. In a
 partial import, the uses listed for a cell can miss a formula not imported or
-not analyzed; the banner, the node list and the Data tab say that the import
+not analyzed; the banner, the cell list and the Sheets view say that the import
 is partial.
 
 When time cut the import, Diagnostics says what stopped (reading, analysis,

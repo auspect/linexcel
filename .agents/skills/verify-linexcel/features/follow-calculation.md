@@ -12,14 +12,18 @@ the result beside the dependency cells.
 - `calc-result` shows the engine result next to the saved Excel value.
 - `calc-dependencies` lists the dependency cells with their own values.
 - `calc-task` records the calculation as a completed operation.
-- `calc-from-nodes` reaches the same cell from the Nodes list.
+- `calc-from-list` reaches the same cell from the list of cells.
+- `calc-from-rail` reaches a cell from the discrepancies or the labelled results.
 
 ## How to get to it (user POV)
 
-- Open the `Graph` tab, type a cell reference in the search box, choose the
+- In the `Lineage` view, type a cell reference in the search box, choose the
   result.
-- Open the `Nodes` tab, search or filter by sheet, choose a node.
-- Open the `Sheets` tab, choose `Explore this sheet`, then choose a node.
+- In the `Lineage` view, choose `Cell list`, search or filter by sheet, choose
+  a cell.
+- In the `Health` view, choose `Explore this sheet`, then choose a cell.
+- Choose a line of `Discrepancies & errors` or `Labelled results` beside the views
+  (`Index` first on a narrow screen).
 - Click a node on the graph canvas.
 - Choose `Recalculate` on an already selected cell.
 
@@ -36,8 +40,8 @@ with these steps in order.
 
 - **Open the graph.** Steps `expect-text #project-title :: Verify sales`,
   `click #tab-graph` and `expect-text #view-graph :: Workbook graph ·`. The
-  last one waits for the workbook overview, which the application builds the
-  first time the Graph tab is shown.
+  last one waits for the sheet map, which the application builds when the
+  workbook opens.
 - **Search.** Step `fill #graph-search :: Summary!C10`. A result for the cell
   appears.
 - **Select.** Step `click #graph-results [data-related='Summary!C10']`. The
@@ -55,20 +59,20 @@ with these steps in order.
   `expect-text #graph-calculation-steps :: Sales!J10`, then
   `text calculation :: #graph-preview`, `aria reader :: role=region[name='Selected node reader']`
   and `shot calculation`.
-- **Second view.** The operation is recorded. Steps `click #tab-tasks`,
+- **Second view.** The operation is recorded. Steps `click #tab-health`,
   `expect-text #task-list :: Targeted recalculation`,
   `expect-text #task-list :: Summary!C10 · Completed`, `text tasks :: #task-list`.
-- **Nodes entry.** Run a second session,
-  `ctl browser --run <run> --open app --name calc-nodes`, with steps
-  `click #tab-nodes`, `fill #search :: Summary!C10`,
+- **List entry.** Run a second session,
+  `ctl browser --run <run> --open app --name calc-list`, with steps
+  `click #graph-list-mode`, `fill #search :: Summary!C10`,
   `expect-count #node-list [data-node] :: 1`,
-  `click #node-list [data-node='Summary!C10']`, `wait #node-detail`,
-  `expect-text #node-detail :: =ROUND(C8-C6*RebateRate-C8*Assumptions!`,
-  `text detail :: #node-detail`, `shot node-detail`.
-- **Mobile.** Repeat the graph session with `--name calc-graph-mobile
-  --viewport mobile`. The reader is stacked under the graph with its formula,
-  full wrapped cache/engine values and verdict visible without ellipsis
-  clipping; the same assertions on `#graph-preview` hold.
+  `click #node-list [data-node='Summary!C10']`,
+  `expect-text #graph-preview :: =ROUND(C8-C6*RebateRate-C8*Assumptions!`,
+  `text detail :: #graph-preview`, `shot list-detail`.
+- **Rail entry.** In the same session, steps
+  `expect-text #rail-discrepancies :: No saved value`,
+  `click #rail-results [data-rail-node='Summary!C6']` and
+  `expect-text #graph-preview :: Selected cell · Summary!C6`.
 
 ## Gotchas
 
@@ -83,10 +87,9 @@ with these steps in order.
   polling, drive the immediate path on purpose: import, then search and select
   in the same session without that wait, add `wait-tasks` and `wait-ms 3000`,
   and assert `Selected cell · Summary!C10` again.
-- A cell selected before the Graph tab is shown (from the Nodes tab, or in the
-  import session) no longer starts the workbook overview on its own. Choose
-  `Overview` to get it.
-- The Nodes search filters after a short delay. Clicking the first node right
+- A cell selected before the sheet map is built no longer gives way to it.
+  Choose `Sheet map` to get it.
+- The search of the cell list filters after a short delay. Clicking the first node right
   after `fill` selects the first row of the unfiltered list (the defined name
   `RebateRate`). Wait with `expect-count … :: 1`, then click by `data-node`.
 - Selecting an input cell or a defined name starts no calculation, and its

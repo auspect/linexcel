@@ -17,9 +17,7 @@ import {
 } from "@xyflow/react";
 import dagre from "@dagrejs/dagre";
 import "@xyflow/react/dist/style.css";
-import "./graph.css";
-import "./shell.css";
-import "./theme.css";
+import "./app.css";
 import "./library-search.css";
 import { revisionLineageView } from './aggregation.js';
 export { compressNeighborhood, revisionLineageView } from './aggregation.js';

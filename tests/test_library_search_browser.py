@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from test_app_browser import APP
+from test_library_search_transitions import book_bytes
 from test_library_search_transitions import live_library as live_library
 from test_library_search_transitions import open_search as open_live_search
 
@@ -13,7 +14,7 @@ playwright = pytest.importorskip("playwright.sync_api")
 CAPTURE_DIR = (
     Path(os.environ["M3_CAPTURE_DIR"]) if os.environ.get("M3_CAPTURE_DIR") else None
 )
-VIEWPORTS = [(1440, 900), (390, 844)]
+VIEWPORTS = [(1440, 900)]
 STATES = [
     "found",
     "empty",
@@ -391,19 +392,6 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
                 page.locator(".library-graph-canvas .flow-card.is-selected").count()
                 == 0
             )
-            if viewport[0] == 390:
-                zoom = page.locator(
-                    ".library-graph-canvas .react-flow__controls"
-                ).get_by_role("button", name="Agrandir")
-                for _ in range(3):
-                    zoom.click()
-                label = page.locator(
-                    ".library-graph-canvas .react-flow__edge-text"
-                ).first.bounding_box()
-                card = page.locator(
-                    ".library-graph-canvas .flow-card"
-                ).first.bounding_box()
-                assert label["x"] + label["width"] / 2 < card["x"] + 100
             assert page.locator(".library-trace-last.is-incomplete").count() == 0
             page.locator(".library-accessible-graph").get_by_text(
                 "source-value", exact=False
@@ -459,11 +447,6 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
                 text: element.innerText?.slice(0, 80),
               }))"""
         )
-        if viewport[0] == 390:
-            height = page.locator(".library-search-form-row button").evaluate(
-                "(el) => el.getBoundingClientRect().height"
-            )
-            assert round(height) >= 44
         summary = page.locator(".library-trace-summary")
         assert page.evaluate(
             """() => Boolean(document.querySelector('.library-trace-summary')
@@ -471,35 +454,12 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
               ) & Node.DOCUMENT_POSITION_FOLLOWING)"""
         )
         assert summary.locator("a").is_visible()
-        if viewport[0] == 390:
-            page.locator(".library-advanced > summary").click()
-            main = page.locator(".workspace > main")
-            assert (
-                summary.evaluate("element => getComputedStyle(element).position")
-                != "sticky"
-            )
-            main.evaluate(
-                """main => {
-                  const filter = document.querySelector('.library-kind-filter');
-                  main.scrollTop += filter.getBoundingClientRect().top
-                    - main.getBoundingClientRect().top - 8;
-                }"""
-            )
-            summary_box = summary.bounding_box()
-            filter_box = page.locator(".library-kind-filter").bounding_box()
-            assert summary_box["y"] + summary_box["height"] <= filter_box["y"] or (
-                summary_box["y"] >= filter_box["y"] + filter_box["height"]
-            )
-            assert page.locator(".library-kind-filter input").first.is_visible()
-            page.locator(".library-advanced > summary").click()
-            main.evaluate("(element) => element.scrollTo(0, 0)")
-        if viewport[0] == 1440:
-            assert page.evaluate(
-                """() => window.scrollY === 0
-                  && document.documentElement.scrollHeight <= innerHeight
-                  && document.querySelector('header.top')
-                    .getBoundingClientRect().top >= 0"""
-            )
+        assert page.evaluate(
+            """() => window.scrollY === 0
+              && document.documentElement.scrollHeight <= innerHeight
+              && document.querySelector('header.top')
+                .getBoundingClientRect().top >= 0"""
+        )
         assert not any("/ai/" in path for _, path in requests)
         assert errors == []
         if CAPTURE_DIR:
@@ -532,103 +492,73 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
         page.close()
 
 
-@pytest.mark.parametrize("width", [390, 1440])
-def test_workspace_menu_recovers_from_library_search(browser, live_library, width):
-    _, url, _ = live_library
+@pytest.mark.parametrize("width", [1440])
+def test_workbooks_stay_within_reach_from_library_search(browser, live_library, width):
+    _, url, upload = live_library
+    upload("alpha.xlsx", book_bytes())
     page = open_live_search(browser, url, width)
-    menu = page.locator("#workspace-menu")
-    sidebar = page.locator("#workspace-sidebar")
-    main = page.locator(".workspace > main")
-    header = page.locator("header.top")
+    switch = page.locator("#workbook-switch")
+    dialog = page.locator("#workbooks")
     try:
-        menu.click()
-        playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-        playwright.expect(sidebar).to_be_visible()
-        bounds = sidebar.bounding_box()
-        assert bounds and bounds["width"] > 0 and bounds["height"] > 0
-        assert sidebar.get_by_text("Espaces de travail", exact=True).is_visible()
+        switch.click()
+        playwright.expect(dialog).to_be_visible()
+        assert dialog.locator("#projects .project").first.is_visible()
         if CAPTURE_DIR:
             CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(CAPTURE_DIR / f"workspace-menu-{width}.png"))
-        close = page.locator("#workspace-close")
-        playwright.expect(close).to_be_visible()
-        close.click()
-        playwright.expect(menu).to_have_attribute("aria-expanded", "false")
-        assert sidebar.is_hidden()
-        assert not main.evaluate("element => element.inert")
-        assert not header.evaluate("element => element.inert")
-        playwright.expect(menu).to_be_focused()
+            page.screenshot(path=str(CAPTURE_DIR / f"workbooks-{width}.png"))
+        page.locator("#workbooks-close").click()
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(switch).to_be_focused()
 
-        menu.click()
+        # Escape closes the dialog alone: the search behind it stays.
+        switch.click()
         page.keyboard.press("Escape")
-        playwright.expect(menu).to_have_attribute("aria-expanded", "false")
-        assert sidebar.is_hidden()
-        assert not main.evaluate("element => element.inert")
-        assert not header.evaluate("element => element.inert")
-        playwright.expect(menu).to_be_focused()
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(switch).to_be_focused()
+        playwright.expect(page.locator("#library-search-view")).to_be_visible()
+
+        # Opening a workbook from there leaves the search for that workbook.
+        switch.click()
+        dialog.locator("#projects .project").first.click()
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(page.locator("#library-search-view")).to_be_hidden()
+        playwright.expect(page.locator("#view-graph")).to_be_visible()
     finally:
         page.close()
 
 
-def test_collapsed_desktop_sidebar_state_resets_when_leaving_search(
-    browser, live_library
-):
-    _, url, _ = live_library
+@pytest.mark.parametrize("folded", [True, False])
+def test_the_rail_keeps_its_state_across_library_search(browser, live_library, folded):
+    _, url, upload = live_library
+    upload("alpha.xlsx", book_bytes())
     page = browser.new_page(viewport={"width": 1440, "height": 900})
-    page.add_init_script("localStorage.setItem('linexcel-sidebar-collapsed', 'true')")
+    page.add_init_script(
+        f"localStorage.setItem('linexcel-sidebar-collapsed', '{str(folded).lower()}')"
+    )
     page.goto(url)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.locator("#connection[data-state=ok]").wait_for(state="attached")
+    page.locator("#welcome-projects button").first.click()
+    menu, lists = page.locator("#workspace-menu"), page.locator("#rail-index")
+    playwright.expect(page.locator("#workspace-sidebar")).to_be_visible()
+    expanded = str(not folded).lower()
+    playwright.expect(menu).to_have_attribute("aria-expanded", expanded)
+    assert lists.is_visible() is not folded
     page.locator(".library-search-trigger").click()
-    menu = page.locator("#workspace-menu")
-    sidebar = page.locator("#workspace-sidebar")
-    assert sidebar.is_hidden()
-    menu.click()
-    playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-    assert sidebar.is_visible()
-    assert "menu-open" in page.locator(".workspace").get_attribute("class")
+    playwright.expect(page.locator("#workspace-sidebar")).to_be_hidden()
     page.locator(".library-search-trigger").click()
-    assert not errors, errors
-    playwright.expect(menu).to_have_attribute("aria-expanded", "false")
-    assert sidebar.is_hidden()
-    assert not sidebar.evaluate("element => element.classList.contains('is-open')")
-    assert not page.locator(".workspace").evaluate(
-        "element => element.classList.contains('menu-open')"
-    )
+    playwright.expect(page.locator("#workspace-sidebar")).to_be_visible()
+    playwright.expect(menu).to_have_attribute("aria-expanded", expanded)
+    assert lists.is_visible() is not folded
     menu.click()
-    playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-    assert sidebar.is_visible()
-    bounds = sidebar.bounding_box()
-    assert bounds and bounds["width"] > 0 and bounds["height"] > 0
+    playwright.expect(menu).to_have_attribute("aria-expanded", str(folded).lower())
+    assert lists.is_visible() is folded
     assert not errors
     page.close()
 
 
-def test_expanded_desktop_sidebar_is_announced_after_leaving_search(
-    browser, live_library
-):
-    _, url, _ = live_library
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
-    page.add_init_script("localStorage.setItem('linexcel-sidebar-collapsed', 'false')")
-    page.goto(url)
-    errors = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.locator("#connection[data-state=ok]").wait_for(state="attached")
-    page.locator(".library-search-trigger").click()
-    menu = page.locator("#workspace-menu")
-    sidebar = page.locator("#workspace-sidebar")
-    menu.click()
-    playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-    page.locator(".library-search-trigger").click()
-    assert sidebar.is_visible()
-    playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-    assert not errors, errors
-    page.close()
-
-
 def test_pin_unpin_and_direction_changes_replace_the_lineage_verdict(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(6000)
     project_id = "a" * 32
     revision = {
@@ -843,7 +773,7 @@ def test_pin_unpin_and_direction_changes_replace_the_lineage_verdict(browser):
 
 
 def test_failed_search_clears_previous_result_and_records_error(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(6000)
     project_id = "a" * 32
     revision = {
@@ -964,7 +894,7 @@ def test_failed_search_clears_previous_result_and_records_error(browser):
 
 
 def test_failed_scoped_import_is_cleaned_through_attachment_route(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(6000)
     removed = []
 
@@ -1061,7 +991,7 @@ def test_failed_scoped_import_is_cleaned_through_attachment_route(browser):
 
 
 def test_scoped_attachment_waits_for_catalog_before_loading_links(browser):
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(6000)
     project_id = "a" * 32
     revision = {

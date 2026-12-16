@@ -62,7 +62,11 @@ aborts superseded neighborhood reads, cancels known superseded automatic tasks,
 reuses completed results for the immutable project revision, and leaves explicit
 Recalculate as the force-refresh path. Selecting inputs or static VBA never
 evaluates them. Server time, memory, closure and output limits still apply.
-Deep links use `?project=:id&node=Sheet!A1&tab=nodes` (or `tab=graph`).
+Deep links use `?project=:id&node=Sheet!A1`, which shows the cell in the graph;
+`&tab=nodes` shows it in the list of cells.
+
+`src/app.css` is the one stylesheet of the application, after `DESIGN.md`;
+`src/library-search.css` adds the library view. `app.html` has no styles.
 
 For a real-browser dashboard capture run, start a dedicated local server on 8792
 using `validation_screenshots/frontend-server` as its data directory, then run:
@@ -71,7 +75,7 @@ using `validation_screenshots/frontend-server` as its data directory, then run:
 uv run --extra screenshots python scripts/validate_frontend.py --workbook /path/to/synthetic.xlsx
 ```
 
-This records every tab at 1440×900, 2560×1440 and 390×844, graph hierarchy levels,
+This records every tab at 1440×900 and 2560×1440, graph hierarchy levels,
 automatic decomposition, browser errors, horizontal overflow, and visible notice
 scoping. Screenshots and manifests stay ignored. This supplements, rather than
 replaces, the full `AGENTS.md` acceptance workflow and independent visual review.

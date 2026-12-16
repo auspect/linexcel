@@ -1,0 +1,33 @@
+name: linexcel-skill-eval
+description: Questions about Excel workbooks, asked with and without the linexcel skill, and two tasks it must stay out of.
+skill: linexcel
+schemaVersion: "1.4"
+version: "2.0"
+
+config:
+  trials_per_task: 1
+  timeout_seconds: 600
+  parallel: false
+  workers: 1
+  executor: mock
+  model: claude-haiku-5.5
+  skill_directories:
+    - "../../skills"
+  inject_skill_body: false
+
+metrics:
+  - name: task_accuracy_and_behaviour
+    weight: 1.0
+    threshold: 0.8
+
+graders:
+  - type: behavior
+    name: efficiency
+    weight: 1.0
+    config:
+      max_tool_calls: 25
+      max_tokens: 1000000
+      max_duration_ms: 600000
+
+tasks:
+  - "tasks/*.yaml"

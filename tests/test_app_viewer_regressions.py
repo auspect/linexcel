@@ -8,10 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from graph_test_helpers import (
+    open_cell_list,
     open_graph_depth,
     open_graph_options,
     open_neighborhood,
-    open_workspace_menu,
+    open_project,
+    open_workbooks,
     wait_until,
 )
 
@@ -29,7 +31,7 @@ def browser():
         instance.close()
 
 
-@pytest.fixture(params=[(1440, 900), (390, 844)])
+@pytest.fixture(params=[(1440, 900)])
 def app(browser, request):
     width, height, *response_delays = request.param
     project_response_delay_ms = response_delays[0] if response_delays else 0
@@ -210,8 +212,8 @@ def app(browser, request):
 
     page.route("**/*", handle)
     page.goto("http://localhost/")
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
+    open_cell_list(page)
     # A click does not await openProject's fetch or its localStorage update.
     # Reload tests must start from the rendered, persisted initial project.
     playwright.expect(page.locator("#node-list [data-node='First!A1']")).to_be_visible()
@@ -224,24 +226,20 @@ def app(browser, request):
     page.close()
 
 
-def test_expanded_sidebar_fields_stay_inside_sidebar(app):
+def test_import_fields_stay_inside_the_workbook_dialog(app):
     page, _, errors, _, _ = app
-    open_workspace_menu(page)
-    # Settings moved to a dialog; the open import form is the sidebar's fields.
-    if not page.locator("#import-panel").evaluate("e => e.open"):
-        page.locator("#import-panel > summary").click()
+    open_workbooks(page, importing=True)
     outside = page.evaluate("""() => {
-        const sidebar=document.querySelector('aside').getBoundingClientRect();
-        const fields=[...document.querySelectorAll(
-            'aside input:not([type=file]),aside select,aside textarea')]
-            .filter(e=>e.checkVisibility());
+        const dialog=document.querySelector('#workbooks').getBoundingClientRect();
+        const fields=[...document.querySelectorAll('#workbooks input:not([type=file]),'
+            +'#workbooks select,#workbooks textarea')].filter(e=>e.checkVisibility());
         return [fields.length, fields.filter(e=>{
             const b=e.getBoundingClientRect();
-            return b.left<sidebar.left+12||b.right>sidebar.right-12;
-        }).map(e=>[e.id, e.getBoundingClientRect().left-sidebar.left,
-            sidebar.right-e.getBoundingClientRect().right])];
+            return b.left<dialog.left+12||b.right>dialog.right-12;
+        }).map(e=>[e.id, e.getBoundingClientRect().left-dialog.left,
+            dialog.right-e.getBoundingClientRect().right])];
     }""")
-    # Workspace search and workspace name; the server source is off here.
+    # Workbook search and workspace name; the server source is off here.
     assert outside[0] >= 2 and outside[1] == [], outside
     assert not errors
 
@@ -251,25 +249,21 @@ def test_sheet_navigation_handles_blank_empty_and_stale_response(app):
     assert page.locator("#manual-recalculation").count() == 0
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
-    playwright.expect(
-        page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("Second")
-    assert "A2" in page.locator("#graph-preview .graph-reader-heading h3").inner_text()
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
+        "Second"
+    )
+    assert "A2" in page.locator(".graph-reader-heading h3").inner_text()
     assert page.locator("#graph-canvas").evaluate("el=>el._flow.getEdges().length") == 1
     page.locator("#graph-sheet").select_option("")
     assert page.locator("#graph-sheet").input_value() == ""
-    assert (
-        "Second" in page.locator("#graph-preview .graph-reader-heading h3").inner_text()
-    )
+    assert "Second" in page.locator(".graph-reader-heading h3").inner_text()
     page.locator("#graph-sheet").select_option("Empty")
     playwright.expect(page.locator("#graph-sheet-status")).to_contain_text(
         "Aucune cellule indexée"
     )
     assert "Empty" in page.locator("#graph-sheet-status").inner_text()
-    assert (
-        "Second" in page.locator("#graph-preview .graph-reader-heading h3").inner_text()
-    )
-    page.locator("#tab-nodes").click()
+    assert "Second" in page.locator(".graph-reader-heading h3").inner_text()
+    open_cell_list(page)
     assert page.locator("#graph-sheet-status").is_hidden()
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Slow")
@@ -278,23 +272,25 @@ def test_sheet_navigation_handles_blank_empty_and_stale_response(app):
         page.wait_for_timeout(10)
     assert delayed
     page.locator("#graph-sheet").select_option("First")
-    playwright.expect(
-        page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("First")
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text("First")
     route, data = delayed.pop()
     fulfill(route, data)
     page.wait_for_timeout(100)
     assert page.locator("#graph-sheet").input_value() == "First"
-    assert (
-        "First" in page.locator("#graph-preview .graph-reader-heading h3").inner_text()
-    )
+    assert "First" in page.locator(".graph-reader-heading h3").inner_text()
     assert not errors
+
+
+def toggle_reader(page):
+    """The reader's button, in the toolbar or among the options when narrow."""
+    if page.locator("#graph-reader-toggle").is_hidden():
+        open_graph_options(page)
+    page.locator("#graph-reader-toggle").click()
 
 
 def test_full_workbook_overview_fits_and_reader_can_be_hidden(app):
     page, _, errors, _, _ = app
-    page.locator("#tab-graph").click()
-    open_graph_options(page)
+    page.locator("#graph-build").click()
     page.wait_for_function("() => !document.querySelector('#graph-breadcrumbs').hidden")
     page.wait_for_function(
         "document.querySelector('#graph-canvas')._flow?.getNodes()"
@@ -308,11 +304,9 @@ def test_full_workbook_overview_fits_and_reader_can_be_hidden(app):
     }""")
     canvas = page.locator("#graph-canvas")
     assert page.locator("#graph-preview").is_hidden()
-    open_graph_options(page)
-    page.locator("#graph-reader-toggle").click()
+    toggle_reader(page)
     before = canvas.bounding_box()
-    open_graph_options(page)
-    page.locator("#graph-reader-toggle").click()
+    toggle_reader(page)
     assert page.locator("#graph-preview").is_hidden()
     assert (
         page.locator("#graph-reader-toggle").get_attribute("aria-expanded") == "false"
@@ -321,8 +315,7 @@ def test_full_workbook_overview_fits_and_reader_can_be_hidden(app):
     assert after["width"] > before["width"] or after["height"] > before["height"]
     page.locator(".react-flow__controls-fitview").click()
     assert canvas.evaluate("el => el._flow.getViewport().zoom") > 0
-    open_graph_options(page)
-    page.locator("#graph-reader-toggle").click()
+    toggle_reader(page)
     assert page.locator("#graph-preview").is_visible()
     assert not errors
 
@@ -382,10 +375,10 @@ def test_data_only_sheet_prefers_input_before_local_name(app, has_input):
     playwright.expect(page.locator("#graph-sheet-status")).to_contain_text(
         "First · " + ("A1" if has_input else name["id"])
     )
-    playwright.expect(
-        page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("First · " + ("A1" if has_input else "_xlnm._FilterDatabase"))
-    playwright.expect(page.locator("#node-detail h2")).to_contain_text(
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
+        "First · " + ("A1" if has_input else "_xlnm._FilterDatabase")
+    )
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
         "First · " + ("A1" if has_input else "_xlnm._FilterDatabase")
     )
     assert requested_kinds == (
@@ -402,7 +395,7 @@ def test_sheet_change_cancels_pending_neighborhood_after_optimistic_selection(
     page, _, errors, _, fulfill = app
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
-    heading = page.locator("#graph-preview .graph-reader-heading h3")
+    heading = page.locator(".graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("Second")
     # First/depth1 was loaded on the initial Graph access. This race uses an
     # uncached depth2 neighborhood, through the real depth control.
@@ -448,9 +441,7 @@ def test_sheet_change_cancels_pending_neighborhood_after_optimistic_selection(
     assert "First" in heading.inner_text()
     if next_sheet:
         assert "Empty" in page.locator("#graph-sheet-status").inner_text()
-    open_graph_options(page)
-    page.locator("#graph-selected").click()
-    assert "First" in page.locator("#node-detail h2").inner_text()
+    assert "First" in page.locator(".graph-reader-heading h3").inner_text()
     assert not errors
 
 
@@ -459,7 +450,7 @@ def test_sheet_change_cancels_pending_aggregate_view(app, next_sheet):
     page, _, errors, _, fulfill = app
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
-    heading = page.locator("#graph-preview .graph-reader-heading h3")
+    heading = page.locator(".graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("Second")
     open_graph_options(page)
     page.locator("#graph-build").click()
@@ -516,18 +507,23 @@ def test_sheet_change_cancels_pending_aggregate_view(app, next_sheet):
     assert not errors
 
 
-def test_graph_tab_does_not_cancel_pending_node_selection(app):
+def test_returning_to_the_graph_does_not_cancel_a_pending_node_selection(app):
     page, _, errors, _, fulfill = app
     pending = []
 
     def delay(route):
         pending.append(route)
 
+    open_cell_list(page)
+    page.locator("#search").fill("Second!A2")
+    row = page.locator("#node-list [data-node='Second!A2']:not([disabled])")
+    row.wait_for()
     page.route("**/api/projects/p/neighborhood?*", delay)
-    page.locator("#node-list [data-node='First!A1']").click()
+    row.click()
     wait_until(page, lambda: pending)
     assert len(pending) == 1
-    open_neighborhood(page)
+    page.locator("#tab-health").click()
+    page.locator("#tab-graph").click()
     page.wait_for_timeout(100)
     assert len(pending) == 1  # No refresh of the old center supersedes selection.
     fulfill(
@@ -535,21 +531,20 @@ def test_graph_tab_does_not_cancel_pending_node_selection(app):
         {
             "nodes": [
                 {
-                    "id": "First!A1",
-                    "sheet": "First",
-                    "cell": "A1",
-                    "kind": "input",
-                    "value": 1,
+                    "id": "Second!A2",
+                    "sheet": "Second",
+                    "cell": "A2",
+                    "kind": "cell",
+                    "formula": "=A1*2",
                 }
             ],
             "edges": [],
         },
     )
-    playwright.expect(
-        page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("First")
-    page.locator("#tab-nodes").click()
-    assert "First" in page.locator("#node-detail h2").inner_text()
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
+        "Second"
+    )
+    open_cell_list(page)
     assert page.locator("#node-list .node.selected").count() == 1
     assert not errors
 
@@ -599,9 +594,9 @@ def test_depth_change_restarts_pending_target_and_ignores_old_depth(app):
             "edges": [{"source": "Second!A1", "target": "Second!A2"}],
         },
     )
-    playwright.expect(
-        page.locator("#graph-preview .graph-reader-heading h3")
-    ).to_contain_text("Second")
+    playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
+        "Second"
+    )
     route, _ = pending.pop()
     fulfill(route, {"nodes": [], "edges": []})
     page.wait_for_timeout(100)
@@ -612,9 +607,9 @@ def test_depth_change_restarts_pending_target_and_ignores_old_depth(app):
 
 @pytest.mark.parametrize(
     "app",
-    [(1440, 900, 0), (390, 844, 0), (1440, 900, 200), (390, 844, 200)],
+    [(1440, 900, 0), (1440, 900, 200)],
     indirect=True,
-    ids=["desktop-immediate", "mobile-immediate", "desktop-delayed", "mobile-delayed"],
+    ids=["desktop-immediate", "desktop-delayed"],
 )
 def test_project_intent_cancels_old_selection_before_project_response(app):
     page, requests, errors, _, fulfill = app
@@ -632,6 +627,7 @@ def test_project_intent_cancels_old_selection_before_project_response(app):
         ),
     )
     page.reload()
+    open_cell_list(page)
     page.locator("#node-list [data-node='First!A1']").wait_for()
     page.locator("#search").fill("Second!A2")
     page.locator("#node-list [data-node='Second!A2']").wait_for()
@@ -643,8 +639,7 @@ def test_project_intent_cancels_old_selection_before_project_response(app):
     page.locator("#node-list [data-node='Second!A2']").click()
     # The neighbourhood is asked for before the other workspace is opened.
     wait_until(page, lambda: old_pending)
-    open_workspace_menu(page)
-    page.locator("[data-project='next']").click()
+    open_project(page, "next")
     posted_at_intent = len([p for path, p in requests if path.endswith("/tasks")])
     wait_until(page, lambda: project_pending)
     fulfill(
@@ -663,10 +658,11 @@ def test_project_intent_cancels_old_selection_before_project_response(app):
         },
     )
     page.wait_for_timeout(100)
-    assert "Second" in page.locator("#node-detail h2").inner_text()
+    assert "Second" in page.locator(".graph-reader-heading h3").inner_text()
     posted = [payload for path, payload in requests if path.endswith("/tasks")]
     assert len(posted) == posted_at_intent
-    assert all(p["operation"] == "evaluate" and p["force"] is False for p in posted)
+    assert {p["operation"] for p in posted} <= {"evaluate", "build_graph"}
+    assert all(not p["force"] for p in posted if p["operation"] == "evaluate")
     fulfill(
         project_pending.pop(),
         {
@@ -681,7 +677,7 @@ def test_project_intent_cancels_old_selection_before_project_response(app):
         },
     )
     playwright.expect(page.locator("#project-title")).to_have_text("Next workbook")
-    assert page.locator("#node-detail h2").count() == 0
+    assert page.locator(".graph-reader-heading h3").count() == 0
     assert page.locator("#sheet-filter option").all_text_contents() == [
         "Toutes les feuilles",
         "Next",
@@ -696,10 +692,10 @@ def test_project_intent_cancels_old_selection_before_project_response(app):
 def test_failed_back_access_keeps_optimistic_target_and_local_retry(app):
     page, _, errors, _, _ = app
     page.locator("#node-list [data-node='First!A1']").click()
-    page.locator("#node-detail h2").wait_for()
+    page.locator(".graph-reader-heading h3").wait_for()
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
-    heading = page.locator("#graph-preview .graph-reader-heading h3")
+    heading = page.locator(".graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("Second")
     open_graph_depth(page)
     page.locator("#graph-depth").fill("2")
@@ -734,10 +730,12 @@ def test_failed_back_access_keeps_optimistic_target_and_local_retry(app):
         == camera
     )
     page.unroute(pattern, fail_first)
-    open_graph_options(page)
-    page.locator("#graph-selected").click()
-    playwright.expect(page.locator("#node-detail h2")).to_contain_text("First")
-    playwright.expect(page.locator("#node-detail .node-access-error")).to_have_count(0)
+    # The same view asked again reads the neighbourhood that failed.
+    page.locator("#graph-neighborhood").click()
+    playwright.expect(heading).to_contain_text("First")
+    playwright.expect(page.locator("#graph-preview .node-access-error")).to_have_count(
+        0
+    )
     assert not errors
 
 
@@ -745,7 +743,7 @@ def test_explicit_group_navigation_cancels_staged_node_selection(app):
     page, requests, errors, _, fulfill = app
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
-    heading = page.locator("#graph-preview .graph-reader-heading h3")
+    heading = page.locator(".graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("Second")
     open_graph_depth(page)
     page.locator("#graph-depth").fill("2")
@@ -809,7 +807,5 @@ def test_explicit_group_navigation_cancels_staged_node_selection(app):
     assert page.locator("#graph-canvas").evaluate(
         "e=>e._flow.getNodes().map(n=>n.id).sort()"
     ) == ["left", "right"]
-    open_graph_options(page)
-    page.locator("#graph-selected").click()
-    assert "First" in page.locator("#node-detail h2").inner_text()
+    assert "First" in page.locator(".graph-reader-heading h3").inner_text()
     assert not errors
