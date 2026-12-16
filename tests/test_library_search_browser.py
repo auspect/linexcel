@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from test_app_browser import APP
+from test_library_search_transitions import book_bytes
 from test_library_search_transitions import live_library as live_library
 from test_library_search_transitions import open_search as open_live_search
 
@@ -533,97 +534,67 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
 
 
 @pytest.mark.parametrize("width", [390, 1440])
-def test_workspace_menu_recovers_from_library_search(browser, live_library, width):
-    _, url, _ = live_library
+def test_workbooks_stay_within_reach_from_library_search(browser, live_library, width):
+    _, url, upload = live_library
+    upload("alpha.xlsx", book_bytes())
     page = open_live_search(browser, url, width)
-    menu = page.locator("#workspace-menu")
-    sidebar = page.locator("#workspace-sidebar")
-    main = page.locator(".workspace > main")
-    header = page.locator("header.top")
+    switch = page.locator("#workbook-switch")
+    dialog = page.locator("#workbooks")
     try:
-        menu.click()
-        playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-        playwright.expect(sidebar).to_be_visible()
-        bounds = sidebar.bounding_box()
-        assert bounds and bounds["width"] > 0 and bounds["height"] > 0
-        assert sidebar.get_by_text("Espaces de travail", exact=True).is_visible()
+        switch.click()
+        playwright.expect(dialog).to_be_visible()
+        assert dialog.locator("#projects .project").first.is_visible()
         if CAPTURE_DIR:
             CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(CAPTURE_DIR / f"workspace-menu-{width}.png"))
-        close = page.locator("#workspace-close")
-        playwright.expect(close).to_be_visible()
-        close.click()
-        playwright.expect(menu).to_have_attribute("aria-expanded", "false")
-        assert sidebar.is_hidden()
-        assert not main.evaluate("element => element.inert")
-        assert not header.evaluate("element => element.inert")
-        playwright.expect(menu).to_be_focused()
+            page.screenshot(path=str(CAPTURE_DIR / f"workbooks-{width}.png"))
+        page.locator("#workbooks-close").click()
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(switch).to_be_focused()
 
-        menu.click()
+        # Escape closes the dialog alone: the search behind it stays.
+        switch.click()
         page.keyboard.press("Escape")
-        playwright.expect(menu).to_have_attribute("aria-expanded", "false")
-        assert sidebar.is_hidden()
-        assert not main.evaluate("element => element.inert")
-        assert not header.evaluate("element => element.inert")
-        playwright.expect(menu).to_be_focused()
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(switch).to_be_focused()
+        playwright.expect(page.locator("#library-search-view")).to_be_visible()
+
+        # Opening a workbook from there leaves the search for that workbook.
+        switch.click()
+        dialog.locator("#projects .project").first.click()
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(page.locator("#library-search-view")).to_be_hidden()
+        playwright.expect(page.locator("#view-graph")).to_be_visible()
     finally:
         page.close()
 
 
-def test_collapsed_desktop_sidebar_state_resets_when_leaving_search(
-    browser, live_library
-):
-    _, url, _ = live_library
+@pytest.mark.parametrize("folded", [True, False])
+def test_the_rail_keeps_its_state_across_library_search(browser, live_library, folded):
+    _, url, upload = live_library
+    upload("alpha.xlsx", book_bytes())
     page = browser.new_page(viewport={"width": 1440, "height": 900})
-    page.add_init_script("localStorage.setItem('linexcel-sidebar-collapsed', 'true')")
-    page.goto(url)
-    errors = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.locator("#connection[data-state=ok]").wait_for(state="attached")
-    page.locator(".library-search-trigger").click()
-    menu = page.locator("#workspace-menu")
-    sidebar = page.locator("#workspace-sidebar")
-    assert sidebar.is_hidden()
-    menu.click()
-    playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-    assert sidebar.is_visible()
-    assert "menu-open" in page.locator(".workspace").get_attribute("class")
-    page.locator(".library-search-trigger").click()
-    assert not errors, errors
-    playwright.expect(menu).to_have_attribute("aria-expanded", "false")
-    assert sidebar.is_hidden()
-    assert not sidebar.evaluate("element => element.classList.contains('is-open')")
-    assert not page.locator(".workspace").evaluate(
-        "element => element.classList.contains('menu-open')"
+    page.add_init_script(
+        f"localStorage.setItem('linexcel-sidebar-collapsed', '{str(folded).lower()}')"
     )
-    menu.click()
-    playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-    assert sidebar.is_visible()
-    bounds = sidebar.bounding_box()
-    assert bounds and bounds["width"] > 0 and bounds["height"] > 0
-    assert not errors
-    page.close()
-
-
-def test_expanded_desktop_sidebar_is_announced_after_leaving_search(
-    browser, live_library
-):
-    _, url, _ = live_library
-    page = browser.new_page(viewport={"width": 1440, "height": 900})
-    page.add_init_script("localStorage.setItem('linexcel-sidebar-collapsed', 'false')")
     page.goto(url)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.locator("#connection[data-state=ok]").wait_for(state="attached")
+    page.locator("#welcome-projects button").first.click()
+    menu, lists = page.locator("#workspace-menu"), page.locator("#rail-index")
+    playwright.expect(page.locator("#workspace-sidebar")).to_be_visible()
+    expanded = str(not folded).lower()
+    playwright.expect(menu).to_have_attribute("aria-expanded", expanded)
+    assert lists.is_visible() is not folded
     page.locator(".library-search-trigger").click()
-    menu = page.locator("#workspace-menu")
-    sidebar = page.locator("#workspace-sidebar")
+    playwright.expect(page.locator("#workspace-sidebar")).to_be_hidden()
+    page.locator(".library-search-trigger").click()
+    playwright.expect(page.locator("#workspace-sidebar")).to_be_visible()
+    playwright.expect(menu).to_have_attribute("aria-expanded", expanded)
+    assert lists.is_visible() is not folded
     menu.click()
-    playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-    page.locator(".library-search-trigger").click()
-    assert sidebar.is_visible()
-    playwright.expect(menu).to_have_attribute("aria-expanded", "true")
-    assert not errors, errors
+    playwright.expect(menu).to_have_attribute("aria-expanded", str(folded).lower())
+    assert lists.is_visible() is folded
+    assert not errors
     page.close()
 
 

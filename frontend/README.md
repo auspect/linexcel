@@ -62,7 +62,11 @@ aborts superseded neighborhood reads, cancels known superseded automatic tasks,
 reuses completed results for the immutable project revision, and leaves explicit
 Recalculate as the force-refresh path. Selecting inputs or static VBA never
 evaluates them. Server time, memory, closure and output limits still apply.
-Deep links use `?project=:id&node=Sheet!A1&tab=nodes` (or `tab=graph`).
+Deep links use `?project=:id&node=Sheet!A1`, which shows the cell in the graph;
+`&tab=nodes` shows it in the list of cells.
+
+`src/app.css` is the one stylesheet of the application, after `DESIGN.md`;
+`src/library-search.css` adds the library view. `app.html` has no styles.
 
 For a real-browser dashboard capture run, start a dedicated local server on 8792
 using `validation_screenshots/frontend-server` as its data directory, then run:

@@ -6,7 +6,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from graph_test_helpers import open_data_options, open_workspace_menu
+from graph_test_helpers import (
+    open_cell_list,
+    open_data_options,
+    open_project,
+)
 
 from linexcel.web_limits import import_timeout_remedy
 
@@ -139,8 +143,7 @@ def open_app(
 
     page.route("**/*", handle)
     page.goto("http://localhost/?lang=" + language)
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
     page.locator("#tab-data").click()
     return page, requests, errors, pending, data
 
@@ -159,7 +162,7 @@ def test_sheet_and_provenance_navigation_keep_the_frame_when_switching_tabs(
     )
     open_data_options(page)
     assert "5" in page.locator("#data-source").inner_text()
-    page.locator("#tab-nodes").click()
+    open_cell_list(page)
     page.locator("#tab-data").click()
     assert requests.count("/api/projects/p/data") == 1
     assert page.locator("#data-sheet option:checked").inner_text() == "Inputs"
@@ -178,8 +181,7 @@ def test_late_data_reply_cannot_replace_the_next_projects_frame(browser):
     page.wait_for_function(
         "document.getElementById('data-status').textContent.includes('Chargement')"
     )
-    open_workspace_menu(page)
-    page.locator("[data-project='q']").click()
+    open_project(page, "q")
     page.locator("#data-status").filter(has_text="complément").wait_for()
     assert len(pending) == 1
     pending[0].fulfill(body=json.dumps(data), content_type="application/json")
@@ -483,8 +485,7 @@ def test_late_presentation_reply_cannot_cross_projects(browser):
             "document.querySelector('#excel-window')"
             ".getAttribute('aria-busy') === 'true'"
         )
-        open_workspace_menu(page)
-        page.locator("[data-project='q']").click()
+        open_project(page, "q")
         page.locator("#data-status").filter(has_text="complément").wait_for()
         assert len(pending) == 1
         pending[0].fulfill(
@@ -503,19 +504,19 @@ def test_main_tabs_support_keyboard_navigation_and_scoped_calculation_notice(bro
     try:
         page.locator("#tab-data").focus()
         page.keyboard.press("End")
-        assert page.locator("#tab-diagnostics").get_attribute("aria-selected") == "true"
+        assert page.locator("#tab-health").get_attribute("aria-selected") == "true"
         assert page.locator("#calculation-policy").is_hidden()
         page.keyboard.press("ArrowRight")
-        assert page.locator("#tab-nodes").get_attribute("aria-selected") == "true"
-        assert (
-            page.locator("#calculation-policy").locator("xpath=..").get_attribute("id")
-            == "view-nodes"
-        )
+        assert page.locator("#tab-graph").get_attribute("aria-selected") == "true"
+        # The notice goes with the list of cells, where a choice calculates.
+        assert page.locator("#calculation-policy").is_hidden()
         assert page.locator("[data-tab][tabindex='0']").count() == 1
         page.keyboard.press("ArrowLeft")
-        assert page.locator("#tab-diagnostics").get_attribute("aria-selected") == "true"
+        assert page.locator("#tab-health").get_attribute("aria-selected") == "true"
         page.keyboard.press("Home")
-        assert page.locator("#tab-nodes").get_attribute("aria-selected") == "true"
+        assert page.locator("#tab-graph").get_attribute("aria-selected") == "true"
+        open_cell_list(page)
+        assert page.locator("#calculation-policy").is_visible()
         assert not errors
     finally:
         page.close()
@@ -568,7 +569,7 @@ def test_a_data_view_in_preparation_is_announced_then_opens_by_itself(
     page.locator("#data-status").filter(has_text=text).wait_for()
     assert page.locator("#data-controls").is_hidden()
     # The task the server started is shown in Operations at once.
-    page.locator("#tab-tasks").click()
+    page.locator("#tab-health").click()
     label, phase = (
         ("Vue des données", "Préparation de la vue des données")
         if language == "fr"
@@ -709,9 +710,13 @@ def test_after_a_stopped_import_the_tabs_say_that_no_index_was_published(
         # The same neutral notice as the other tabs: nothing failed here.
         assert "error" not in (status.get_attribute("class") or "")
         views = {"data": status.inner_text()}
-        for name in ("nodes", "graph", "diagnostics"):
-            page.locator(f"#tab-{name}").click()
-            view = page.locator(f"#view-{name}")
+        for name, opener, selector in (
+            ("graph", "#tab-graph", "#view-graph"),
+            ("list", "#graph-list-mode", "#cell-list"),
+            ("health", "#tab-health", "#view-health"),
+        ):
+            page.locator(opener).click()
+            view = page.locator(selector)
             view.filter(has_text=text).wait_for()
             # Visible text only: a message in a collapsed section is not shown.
             views[name] = view.inner_text()
@@ -882,7 +887,7 @@ def test_the_file_advice_says_only_what_the_interface_shows(
         project={"graph": {"nodes": [], "edges": [], "meta": meta}},
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         view = page.locator("#diagnostics")
         view.filter(has_text=advice).wait_for()
         assert advice in view.inner_text()
@@ -961,7 +966,7 @@ def test_operations_name_a_running_operation_phase_in_words(browser, language, l
         browser, (390, 844), language=language, project={"tasks": [running]}
     )
     try:
-        page.locator("#tab-tasks").click()
+        page.locator("#tab-health").click()
         tasks = page.locator("#task-list")
         tasks.locator(".task").filter(has_text=label).wait_for()
         assert "build_graph" not in tasks.inner_text()
@@ -1141,7 +1146,7 @@ def test_a_time_stop_proposes_a_reimport_with_an_estimated_budget(
         ),
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         proposal = page.locator("#import-estimate")
         proposal.wait_for()
         assert rate in proposal.inner_text()
@@ -1255,7 +1260,7 @@ def test_an_analysis_stop_says_what_was_left_and_proposes_a_budget(
         },
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         page.locator("#import-estimate").wait_for()
         shown = page.locator("#diagnostics").inner_text()
         for text in texts:
@@ -1309,11 +1314,11 @@ def test_a_partial_import_says_that_listed_uses_may_be_incomplete(
         },
     )
     try:
-        page.locator("#tab-nodes").click()
+        open_cell_list(page)
         assert nodes in page.locator("#node-count").inner_text()
         page.locator("#tab-data").click()
         page.locator("#data-status").get_by_text(data, exact=False).wait_for()
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         status = page.locator("#index-status")
         status.wait_for()
         assert banner in status.inner_text()
@@ -1399,7 +1404,7 @@ def test_an_import_that_timed_out_proposes_a_larger_budget(
         ),
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         remedy = page.locator("#import-timeout")
         remedy.wait_for()
         assert text in remedy.inner_text()
@@ -1468,7 +1473,7 @@ def test_an_import_stopped_near_the_longest_duration_is_offered_what_remains(
         project={"graph": graph, "tasks": [_timed_out_import(True, seconds=seconds)]},
     )
     try:
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         remedy = page.locator("#import-timeout")
         remedy.wait_for()
         if button is None:

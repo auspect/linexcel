@@ -51,12 +51,12 @@ uvx linexcel serve --open --port 8765
 A large workbook needs time and disk space at import, and little memory. On
 one Windows 11 machine with an SSD, a 20 MB workbook takes 3 minutes and
 0.3 GiB of disk space, and an 89 MB workbook 14 minutes and 1.1 GiB. An
-import that runs out of time publishes what it read, and Diagnostics proposes
-a longer duration.
+import that runs out of time publishes what it read, and the **Health** view
+proposes a longer duration.
 
 `serve` sets its memory and disk limits from the machine and prints them at
-startup. When a limit stops an operation, the **Operations** tab names the
-limit, its value and what to change. Read
+startup. When a limit stops an operation, the **Health** view names the limit,
+its value and what to change. Read
 [Open a large workbook in the web application](https://auspect.github.io/linexcel/guide/large-workbooks/)
 for the measured costs, the default limits and the options that raise them:
 `--max-storage-mb`, `--memory-mb` and `--max-upload-mb`.
@@ -73,7 +73,14 @@ The backend is Python (WSGI and isolated calculation workers). The browser
 interface is HTML, CSS and JavaScript, with a bundled React Flow graph and
 Dagre layered layout; it does not run Python in the browser or need Node on
 the user's machine. The graph includes a minimap on desktop graphs of 15 nodes or more, fit controls and a focus mode.
-The workspace uses the full screen width; the desktop sidebar can be collapsed.
+A workbook has three views: **Lineage** (one cell with its sources and uses, the
+map of the sheets, or the list of cells), **Sheets** (the values as Excel shows
+them, Datasette and the sheet images) and **Health** (diagnostics and operations).
+A narrow index beside them lists discrepancies and errors, then labelled results:
+the formulas with a label on sheets that read the others at least as often as they
+are read. It folds into a strip of
+tabs, as on a phone. The name of the workbook, in the header, opens the dialog
+that switches to another one or imports it.
 The separate standalone HTML report retains its Cytoscape renderer. Choose English or French in the interface, or
 open `/?lang=en`. This choice is independent of the AI documentation language.
 
@@ -123,9 +130,9 @@ divided by the number of workers, even though browsing stays small.
 Captures are served as individual images with thumbnails, without embedding every
 image in the project response. Rendering remains an explicit, budgeted operation.
 
-Opening **Graph** automatically starts a cancellable server task and saves a
+Opening a workbook automatically starts a cancellable server task and saves a
 hierarchy of workbook, sheets, R1C1 formula groups and cells on disk.
-**Explore the workbook graph** can also start this operation explicitly. It does not start Formualizer. Each view contains at most 32
+**Sheet map** shows it, and can also start this operation. It does not start Formualizer. Each view contains at most 32
 groups or cells, plus the rest of the workbook. Click a group to expand it, use
 the breadcrumb to go back, or search for an exact cell reference to jump to its
 group. Dependency counts are aggregated in SQLite by the server; Dagre lays out only
@@ -207,7 +214,7 @@ Text documentation makes two provider requests: a draft and a specialized
 review against the same bounded source dossier. Both consume the token budget.
 The review improves guidance and traceability but cannot certify the final prose.
 
-The **Data** tab offers a static Excel presentation with direct cell styles,
+The **Sheets** view offers a static Excel presentation with direct cell styles,
 row and column dimensions, merged cells and common number/date formats. Choose
 **Datasette filters and exports** for filtering, sorting and CSV/JSON exports.
 Both views retain source inputs and saved formula caches; missing caches remain

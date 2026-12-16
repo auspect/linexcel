@@ -6,9 +6,13 @@ import test_app_viewer_regressions as serve_tests
 import test_viewer_browser as export_tests
 from graph_test_helpers import (
     close_graph_options,
+    open_captures,
+    open_cell_list,
+    open_graph,
     open_graph_options,
     open_neighborhood,
-    open_workspace_menu,
+    open_project,
+    open_workbook_ai,
 )
 
 from linexcel import viewer
@@ -28,9 +32,9 @@ def test_serve_compact_primary_commands_and_one_row_depth(app):
     page.locator("#graph-options > summary").focus()
     page.keyboard.press("Enter")
     assert page.locator("#graph-reset").is_hidden()
-    stage = page.locator(".graph-stage").bounding_box()
+    toolbar = page.locator(".graph-hud").bounding_box()
     bounds = page.locator("#graph-canvas").bounding_box()
-    assert stage["y"] < 170
+    assert toolbar["y"] < 170
     assert bounds["height"] > 150
     assert bounds["y"] < 220
     assert page.locator(".react-flow__minimap").count() == 0
@@ -43,8 +47,9 @@ def test_serve_compact_primary_commands_and_one_row_depth(app):
 def test_serve_workbook_and_macro_guidance_are_distinct(app):
     page, requests, errors, _, fulfill = app
     page.locator("#project-title").get_by_text("Navigation", exact=True).wait_for()
-    assert "mode choisi" not in page.locator("#node-detail").inner_text()
-    assert "Chaque accès" in page.locator("#node-detail").inner_text()
+    open_cell_list(page)
+    policy = page.locator("#calculation-policy")
+    assert "Calcul à la sélection" in policy.inner_text()
     project = {"id": "p", "name": "Static VBA", "revision": 2}
     graph = {
         "nodes": [
@@ -69,13 +74,13 @@ def test_serve_workbook_and_macro_guidance_are_distinct(app):
             },
         ),
     )
-    open_workspace_menu(page)
-    page.locator('[data-project="p"]').click()
+    open_project(page, "p")
     page.locator("#project-title").get_by_text("Static VBA", exact=True).wait_for()
-    assert "procédure" in page.locator("#node-detail").inner_text()
-    assert "Aucune macro exécutée" in page.locator("#recalculation-policy").inner_text()
-    assert "cellule recalculée" in page.locator("#recalculation-policy").inner_text()
-    page.locator("#tab-graph").click()
+    assert "Lecture statique du VBA" in policy.inner_text()
+    if page.viewport_size["width"] > 650:
+        assert "Aucune macro exécutée" in policy.inner_text()
+        assert "cellule recalculée" in policy.inner_text()
+    open_graph(page)
     assert page.locator("#graph-sheet").is_hidden()
     assert (
         page.locator("#graph-search").get_attribute("placeholder")
@@ -187,13 +192,12 @@ def test_macro_options_keep_static_scope_in_both_languages(app, suffix, language
             },
         ),
     )
-    open_workspace_menu(page)
-    page.locator('[data-project="p"]').click()
+    open_project(page, "p")
     page.locator("#project-title").get_by_text(
         f"Static.{suffix}", exact=True
     ).wait_for()
     page.locator("#ui-language").select_option(language)
-    page.locator("#tab-graph").click()
+    open_graph(page)
     page.wait_for_function(
         "document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
     )
@@ -258,8 +262,7 @@ def test_macro_graph_dynamic_guidance_covers_literal_empty_and_hierarchy(app, la
         "**/api/projects/p/neighborhood?*",
         lambda route: fulfill(route, {"nodes": [literal], "edges": []}),
     )
-    open_workspace_menu(page)
-    page.locator('[data-project="p"]').click()
+    open_project(page, "p")
     page.locator("#project-title").get_by_text("Literal VBA", exact=True).wait_for()
     page.locator("#ui-language").select_option(language)
     open_neighborhood(page)
@@ -279,17 +282,16 @@ def test_macro_graph_dynamic_guidance_covers_literal_empty_and_hierarchy(app, la
     open_graph_options(page)
     page.locator("#graph-build").click()
     page.wait_for_function(
-        "document.querySelector('#graph-neighborhood').hidden === false"
+        "document.querySelector('#graph-build').ariaPressed === 'true'"
     )
     text = page.locator("#graph-notice").inner_text().lower()
     assert ("graphe vba statique" if language == "fr" else "static vba graph") in text
     assert "plage" not in text and "range" not in text
     assert "cell" not in page.locator("#graph-build-status").inner_text().lower()
     graph["nodes"] = []
-    open_workspace_menu(page)
-    page.locator('[data-project="p"]').click()
+    open_project(page, "p")
     page.wait_for_function(
-        "document.querySelector('#graph-neighborhood').hidden === false"
+        "document.querySelector('#graph-build').ariaPressed === 'true'"
     )
     playwright_text = "hiérarchie vba" if language == "fr" else "vba hierarchy"
     page.wait_for_function(
@@ -401,12 +403,12 @@ def test_local_pixel_result_does_not_claim_model_generation(browser, size):
                 },
             },
         )
-        page.locator("#tab-sheets").click()
+        open_workbook_ai(page)
         assert (
             "Deux appels texte"
             in page.locator("#workbook-ai .ai-review-policy").inner_text()
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         root = page.locator("#capture-ai")
         assert root.locator(".badge").first.inner_text() == "Contrôle pixel local"
         assert "aucun appel IA" in root.locator(".ai-result-origin").inner_text()
