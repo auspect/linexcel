@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 from dataclasses import MISSING, fields
 from typing import Any, get_type_hints
 
@@ -17,6 +16,11 @@ from linexcel.contract import (
     Request,
     encode,
 )
+
+#: Calls answered at the same time, each in a thread; more wait their turn. A
+#: call waiting for a build keeps its place, so this is far more than an agent
+#: sends at once. A hundred of them weigh 17 MiB.
+MAX_CALLS = 100
 
 
 def _arguments(name: str, operation: queries.Operation):
@@ -64,9 +68,9 @@ async def serve() -> None:
     from anyio import CapacityLimiter, to_thread
     from pydantic import ValidationError
 
-    # A thread for each call. Builds take turns, and a call can wait for its
-    # own for minutes: in a pool, enough of them would leave none to a read.
-    threads = CapacityLimiter(math.inf)
+    # Not the pool of asyncio: on two processors it has six places, which as
+    # many calls waiting for a build would take from every read.
+    threads = CapacityLimiter(MAX_CALLS)
     models = {n: _arguments(n, op) for n, op in queries.OPERATIONS.items()}
 
     async def list_tools(ctx, params):

@@ -347,8 +347,16 @@ async def test_calls_that_wait_for_a_build_do_not_hold_up_the_others(
             task.cancel()
         reply = await call(client, "sheets", small)
         assert reply["ok"], json.dumps(reply)
+        assert reply["items"][0]["id"] == "Data"
 
 
+async def test_calls_beyond_those_answered_at_once_are_queued(client, book):
+    many = [asyncio.create_task(call(client, "inspect", book)) for _ in range(120)]
+    for reply in await asyncio.gather(*many):
+        assert reply["items"][1]["id"] == "Data"
+
+
+@pytest.mark.slow
 async def test_a_calculation_waits_for_the_build_of_another_workbook(
     client, book, model, tmp_path
 ):

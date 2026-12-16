@@ -115,22 +115,26 @@ values without calculating anything.
   `limit` and `max_bytes` up to 200 items and 1 MiB. The budget applies to
   the answer. MCP also carries a text copy for clients that read only text.
 - While `page.more` is true, repeat the call with `page.cursor` as the
-  `cursor` argument. Keep the workbook, references and fields unchanged.
-  Check `coverage.complete` separately. Reading every page can still leave
-  gaps if the import stopped early.
+  `cursor` argument. Only `limit` and `max_bytes` may change: keep the
+  workbook, the references and the fields, the `direction`, `depth` and
+  `nodes` of a trace, and the `source` of `links`. Check `coverage.complete`
+  separately. Reading every page can still leave gaps if the import stopped
+  early.
 - `coverage.reasons` says what an answer leaves out and which argument
   changes it, such as `depth`, `nodes` or `refs_dir` for a trace.
 - The default time is 50 seconds, most of it to build an index. Use
-  `seconds`, `memory_mb` and `storage_mb` to change the limits. Time is in seconds, memory and
-  disk space in MiB. `inspect` reports the effective limits. Use the same
-  `data_dir` and `refs_dir` across calls when overriding them.
+  `seconds`, `memory_mb` and `storage_mb` to change the limits. Time is in
+  seconds, memory and disk space in MiB. `inspect` reports the effective
+  limits. Use the same `data_dir` and `refs_dir` across calls when overriding
+  them.
 - Builds and calculations in the same data directory take turns, from the
   CLI and from MCP, even for different workbooks: the memory they may use is
   that of one. A call can wait up to `seconds` for its turn, which takes
   nothing from the time of its own work. Allow for both in the client
   timeout. If the wait expires, the error says so and offers a longer one
   when possible. Meanwhile other calls can inspect workbooks and read
-  existing indexes, however many are waiting. Cancelling a call stops it.
+  existing indexes. The server answers up to 100 calls at once, those that
+  wait included, and queues the rest. Cancelling a call stops it.
 - A tool error sets `isError` and returns `ok: false`. When `error.retry`
   contains a `name` and `arguments`, review the proposed limits and use
   them for the next call. A stale cursor offers the first page again.
