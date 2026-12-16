@@ -101,7 +101,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A file that is not a workbook is refused in the language of the interface, in
   view, and is no longer left as an upload to resume: the next file imports
-  without **Discard this upload**. An interrupted upload can still be resumed.
+  without **Discard this upload**. An interrupted upload can still be resumed,
+  also when the server gave up waiting for a block: it answers 408, no longer 400.
+- On Windows, an import no longer fails with an internal error when a scanner
+  still holds the file that was just sent.
 - The Welcome screen has one filled button, above the fold, on a desktop and on
   a phone. The desktop showed only the one of the import form; a phone, none.
 - A workspace search that gets no answer within 30 seconds ends as a failure with

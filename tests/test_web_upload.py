@@ -291,7 +291,7 @@ def test_attachment_cleanup_is_bounded_and_never_deletes_a_kept_project(
 def test_failed_chunk_rolls_back_and_resumes_without_duplicate_bytes(app):
     upload, raw = begin(app)
     assert put(app, upload, raw[:100])[0] == 200
-    assert put(app, upload, raw[100:120], offset=100, CONTENT_LENGTH="40")[0] == 400
+    assert put(app, upload, raw[100:120], offset=100, CONTENT_LENGTH="40")[0] == 408
     stored = json.loads(request(app, "GET", f"/api/uploads/{upload['id']}")[1])[
         "upload"
     ]
@@ -301,6 +301,38 @@ def test_failed_chunk_rolls_back_and_resumes_without_duplicate_bytes(app):
     assert put(app, upload, raw[100:], offset=99)[0] == 409
     assert put(app, upload, raw[100:], offset=100)[0] == 200
     assert request(app, "POST", f"/api/uploads/{upload['id']}/complete", {})[0] == 200
+
+
+def test_a_stalled_chunk_is_a_timeout_and_the_upload_can_be_resumed(app):
+    """400 says the bytes are refused: the page then discards the upload."""
+    upload, raw = begin(app)
+    assert put(app, upload, raw[:100])[0] == 200
+
+    class Stalled:
+        def read(self, size):
+            raise TimeoutError("timed out")  # What a socket with a timeout raises.
+
+    assert put(app, upload, raw[100:], offset=100, **{"wsgi.input": Stalled()})[0] == (
+        408
+    )
+    assert put(app, upload, raw[100:], offset=100)[0] == 200
+    assert request(app, "POST", f"/api/uploads/{upload['id']}/complete", {})[0] == 200
+
+
+def test_an_upload_completes_while_a_scanner_still_holds_its_file(app):
+    """Windows refuses to move a folder while one of its files is open."""
+    upload, raw = begin(app)
+    assert put(app, upload, raw)[0] == 200
+    session = app.store.uploads.sessions[upload["id"]]
+    held = (app.store.uploads._path(session) / "workbook.xlsx").open("rb")
+    release = threading.Timer(0.3, held.close)
+    release.start()
+    try:
+        path = f"/api/uploads/{upload['id']}/complete"
+        assert request(app, "POST", path, {})[0] == 200
+    finally:
+        release.join()
+        held.close()
 
 
 def test_cancel_during_chunk_removes_partial_file_and_reservation(app):
