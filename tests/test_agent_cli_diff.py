@@ -216,6 +216,147 @@ def test_inserted_rows_are_one_change_and_move_the_references_to_them(agent):
     }
 
 
+def ledger(chance, rows=60, columns="BCDEFGHIJ"):
+    """Named rows of amounts, as ``[name, {column: amount}]``."""
+    return [
+        [f"item {row}", {c: chance.randrange(1, 10_007) for c in columns}]
+        for row in range(1, rows + 1)
+    ]
+
+
+def placed(rows, name="A"):
+    cells = {}
+    for at, (label, amounts) in enumerate(rows, 1):
+        cells[f"{name}{at}"] = label
+        cells |= {f"{column}{at}": value for column, value in amounts.items()}
+    return cells
+
+
+def test_a_row_is_found_though_every_row_got_the_value_of_a_new_period(agent):
+    """The shape of Ofgem's default tariff cap model, v1.28 to v1.29.
+
+    Each quarter fills one more column of its tables, and inserts rows.
+    https://www.ofgem.gov.uk/energy-regulation/default-tariff-cap
+    """
+    rows = ledger(random.Random(1))
+    old = {"Data": placed(rows)}
+    old["Calc"] = {f"A{n}": (f"=Data!B{n}*2", 0) for n in range(1, 61)}
+    rows.insert(20, ["new", dict.fromkeys("BCDEFGHIJ", 90_001)])
+    new = {"Data": placed(rows) | {f"K{n}": n + 0.5 for n in range(1, 62)}}
+    new["Calc"] = {f"A{n}": (f"=Data!B{n + (n > 20)}*2", 0) for n in range(1, 61)}
+    reply = compare(agent, old, new)
+    filled = [f"Data!K{n}" for n in range(1, 62) if n != 21]
+    assert sorted(changes(reply)) == sorted(["Data!21:21", *filled])
+    assert reply["warnings"] == [] and reply["coverage"]["complete"]
+
+
+def test_columns_that_number_or_rank_the_rows_do_not_name_them(agent):
+    """The same values in both versions, on other rows."""
+    chance = random.Random(2)
+    rows = ledger(chance, columns="DEF")
+    ranks = [chance.sample(range(1, 61), 60), chance.sample(range(1, 60), 59)]
+    old = placed(rows, name="C")
+    gone = rows.pop(29)
+    assert gone[0] == "item 30"
+    new = placed(rows, name="C")
+    for cells, count, rank in ((old, 60, ranks[0]), (new, 59, ranks[1])):
+        for row in range(1, count + 1):
+            cells[f"A{row}"], cells[f"B{row}"] = row, rank[row - 1]
+    old["H1"] = new["H1"] = "total"
+    old["I1"], new["I1"] = ("=SUM(D1:D60)", 1), ("=SUM(D1:D59)", 1)
+    found = changes(compare(agent, {"S": old}, {"S": new}, "--bytes", 1_000_000))
+    assert found.pop("S!30:30")[0] == "removed"
+    # What is left are the numbers and the ranks, each with its own row.
+    assert {cell[:3] for cell in found} <= {"S!A", "S!B"}
+    assert [cell for cell in found if cell[:3] == "S!A"] == [
+        f"S!A{row}" for row in range(30, 60)
+    ]
+
+
+def test_rows_edited_here_and_there_are_found_by_what_they_kept(agent):
+    """No row is whole any more, and no column is."""
+    chance = random.Random(4)
+    rows = ledger(chance, rows=300)
+    old = placed(rows)
+    edited = []
+    for label, amounts in rows:
+        column = chance.choice("BCDEFGHIJ")
+        amounts[column] += 20_000
+        edited.append((label, column))
+    del rows[100:103]
+    new = placed(rows)
+    compare(agent, {"S": old}, {"S": new})
+    found = ids(*agent.drain("diff", "old.xlsx", "new.xlsx", "--limit", 200))
+    expected = [
+        f"S!{column}{at}"
+        for at, (_, column) in enumerate(edited[:100] + edited[103:], 1)
+    ]
+    assert found == [*expected[:100], "S!101:103", *expected[100:]]
+
+
+def test_the_columns_that_name_the_rows_are_looked_for_in_whole_rows_only(
+    monkeypatch,
+):
+    """A sheet can have 16,384 columns: cells are counted, not rows."""
+    read = []
+
+    class Wide:
+        def literal_values(self, *_):
+            for row in range(1, 10**6):
+                for column in range(1, 1_001):
+                    read.append(row)
+                    yield row, column, column, "number"
+
+        def calculated_cells(self, *_):
+            return iter([(2, 1_001, "pattern")])
+
+    monkeypatch.setattr(file_diff, "_CELLS_READ", 2_500)
+    side = file_diff.Side(Wide(), None)
+    rows = file_diff._first_rows(side, "S", lambda: None)
+    assert [len(row) for row in rows] == [1_000, 1_001, 1_000]
+    assert rows[1][1_001] == "formula" and len(read) <= 3_001
+
+
+def test_rows_that_nothing_names_are_said_not_to_be_followed(agent):
+    chance = random.Random(3)
+    old = {f"A{row}": chance.random() for row in range(1, 81)}
+    new = {f"A{row}": chance.random() for row in range(1, 84)}
+    same = {"B1": 5, "B2": 6}
+    reply = compare(
+        agent,
+        {"Old 'n new": old, "Same": same},
+        {"Old 'n new": new, "Same": same},
+    )
+    (warning,) = reply["warnings"]
+    assert "'Old ''n new'" in warning and "Same" not in warning
+    # As many rows as before, each with another value: nothing to say.
+    new = {f"A{row}": chance.random() for row in range(1, 81)}
+    assert compare(agent, {"S": old}, {"S": new})["warnings"] == []
+
+
+def test_a_reference_already_lost_is_not_a_change(agent):
+    """Excel keeps the sheet of a lost reference: ``Data!#REF!``.
+
+    The names of ONS's consumer price inflation tables, v148 to v149, hold it.
+    """
+    cells = {"A1": ("=Data!$B$30+Data!#REF!", 0), "A2": ("='My data'!#REF!", 0)}
+    old = {"Data": table(40), "My data": {"A1": 1}, "Calc": cells}
+    new = {"Data": shifted(40, 21, 1), "My data": {"A1": 1}}
+    new["Data"]["A21"] = -1
+    new["Calc"] = cells | {"A1": ("=Data!$B$31+Data!#REF!", 0)}
+    names = {"Lost": "Data!#REF!", "Gone": "'My data'!#REF!"}
+    reply = compare(agent, old, new, names=(names, names))
+    assert ids(reply) == ["Data!21:21"]
+    new["Ours"] = new.pop("My data")
+    new["Calc"] = new.pop("Calc") | {"A2": ("=Ours!#REF!", 0)}
+    for path, defined in (("old.xlsx", names), ("new.xlsx", None)):
+        sheets = old if path == "old.xlsx" else new
+        defined = defined or {"Lost": "Data!#REF!", "Gone": "Ours!#REF!"}
+        save_book(agent.folder / path, sheets, defined)
+    argv = ("diff", "old.xlsx", "new.xlsx", "--renamed", "My data=Ours")
+    assert ids(agent.run(*argv)) == ["Data!21:21"]
+
+
 def test_a_deleted_row_leaves_a_lost_reference_where_excel_does(agent):
     old = {"S": table(9) | {"D1": ("=A5+1", 1), "D2": ("=SUM(A5:A7)", 1)}}
     new = {"S": {}}
@@ -469,9 +610,22 @@ def test_a_sheet_that_differs_almost_everywhere_is_said(agent):
     reply = compare(agent, {"S": old}, {"S": new}, "--limit", 10)
     assert any("column" in warning for warning in reply["warnings"])
     back = agent.run("diff", "new.xlsx", "old.xlsx", "--limit", 10)
-    assert any("column" in warning for warning in back["warnings"])
+    (warning,) = back["warnings"]
+    assert "column" in warning and "in S," in warning.replace("In", "in")
     reply = compare(agent, {"S": old}, {"S": old | {"B4": 0, "C4": 0}})
     assert reply["warnings"] == []
+
+
+def test_formulas_edited_where_they_are_do_not_move_a_column(agent):
+    """``$H$9`` became ``$L$9`` in Ofgem's Annex 4, v1.23 to v1.25.
+
+    Most of these formulas give a dash, as the cell on their left does.
+    """
+    old = {f"{c}{row}": (f"=$H$9*{row}", "'-") for row in range(1, 9) for c in "ABCDEF"}
+    new = {cell: (f"=$L$9*{cell[1:]}", "'-") for cell in old}
+    other = {"A1": 1}
+    reply = compare(agent, {"S": old, "T": other}, {"S": new, "T": other})
+    assert len(reply["items"]) == 48 and reply["warnings"] == []
 
 
 @pytest.mark.parametrize("limit", [5, 200])

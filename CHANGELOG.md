@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linexcel diff old.xlsx new.xlsx` lists what changed between two versions of
   a workbook: typed values, formulas, defined names, rows and sheets, and saved
   results on request. Inserted or deleted rows are one change, and a formula is
-  listed only when it is not what Excel would have made of the old one.
+  listed only when it is not what Excel would have made of the old one. Rows
+  are found again though every one of them got the value of a new period, or
+  another line number; if they cannot be, a warning names the sheet.
   `--renamed OLD=NEW` pairs a sheet that changed its name. Two versions of a
   workbook of one million copied formulas, already indexed, are compared in 40
   seconds with a peak of 62 MiB. Also an MCP tool. See
@@ -109,6 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A question of the CLI whose reply cannot be written, because the disk is full
+  or memory runs out, says so instead of ending on a traceback or on nothing. A
+  full disk is no longer reported as a damaged index.
 - On Python 3.11 and 3.12, an operation of `linexcel serve` or a question of
   the CLI no longer fails with `FileNotFoundError` when another one deletes its
   temporary files at that moment.

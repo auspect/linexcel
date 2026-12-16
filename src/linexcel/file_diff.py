@@ -11,6 +11,7 @@ made of the old one: only a change somebody made is left.
 
 from __future__ import annotations
 
+import heapq
 import math
 import random
 import re
@@ -31,6 +32,7 @@ from linexcel.facts import saved_value
 from linexcel.formula_scope import local_tokens
 from linexcel.lazy_store import WorkbookIndex
 from linexcel.refs import MAX_ROW, a1, quote_sheet, split_sheet_prefix
+from linexcel.row_identity import Cells, telling_columns
 from linexcel.structured_refs import formula_tokens
 
 KINDS = {
@@ -56,6 +58,11 @@ _SAMPLE = 2_000
 _NEAR, _MARGIN = 3, 5
 #: Rows that match in a row before the search looks as far as at first again.
 _SETTLED = 1_000
+#: Under this share of rows known again, the columns that name them are looked
+#: for; under the other, rows that came or went cannot be told. Marks and cells
+#: read to know.
+_KNOWN, _UNSURE = 0.9, 0.5
+_WEIGHED, _CELLS_READ = 8_000, 50_000
 #: Seconds that matching the rows can take past the time allowed. An index just
 #: built can leave none, and the next call would have to match them all the same.
 GRACE = 5
@@ -91,6 +98,8 @@ class Alignment:
     cuts: list[Cut] = field(default_factory=list)
     #: Rows after the last one of the other version: they move no reference.
     tail: Cut | None = None
+    #: Rows came or went, and too few were known again to say which.
+    unsure: bool = False
 
     def __post_init__(self):
         self._starts = [cut.old for cut in self.cuts]
@@ -364,13 +373,81 @@ def _stayed(
     return False
 
 
+#: The rows of a sheet that hold something, and the mark of each.
+Marked = tuple[array, array]
+
+
+def _known_again(old: Marked, new: Marked) -> float:
+    """The share of the rows of the shorter version that the other has too.
+
+    Weighed on some thousands of marks, the same ones on both sides.
+    """
+    fewest = min(len(old[1]), len(new[1]))
+    if not fewest:
+        return 1.0
+    step = 1 + fewest // _WEIGHED
+    sides = [
+        Counter(mark for mark in marks if not mark % step) for _, marks in (old, new)
+    ]
+    least = min(side.total() for side in sides)
+    return (sides[0] & sides[1]).total() / least if least else 1.0
+
+
+def _ends_otherwise(found: Alignment, old: Marked, new: Marked) -> bool:
+    """Whether rows past the last one follow rows that are not known again.
+
+    Then they are perhaps not the ones that came or went: line numbers, for
+    one, all change under the row that did.
+    """
+    if found.tail is None or not (old[0] and new[0]):
+        return False
+    offset = sum(cut.rows for cut in found.cuts)
+    fewer, more = (old, new) if found.tail.rows > 0 else (new, old)
+    place = fewer[0][-1] + (offset if fewer is old else -offset)
+    at = bisect_left(more[0], place)
+    return not (
+        at < len(more[0]) and more[0][at] == place and more[1][at] == fewer[1][-1]
+    )
+
+
+def _first_rows(side: Side, sheet: str, check: Callable[[], None]) -> list[Cells]:
+    """What the first rows hold, by column: formulas are all the same thing.
+
+    Whole rows, until enough cells are read.
+    """
+    found: list[Cells] = []
+    everywhere = (1, 1, 1 << 31, 1 << 31)
+    left = _CELLS_READ
+    with (
+        closing(side.read("literal_values", sheet, everywhere)) as values,
+        closing(side.read("calculated_cells", sheet)) as results,
+    ):
+        cells = heapq.merge(
+            ((row, column, (kind, value)) for row, column, value, kind in values),
+            ((row, column, "formula") for row, column, _ in results),
+            key=itemgetter(0),
+        )
+        for _, row in groupby(cells, itemgetter(0)):
+            check()
+            found.append({column: held for _, column, held in row})
+            left -= len(found[-1])
+            if left <= 0:
+                break
+    return found
+
+
 def _marks(
-    side: Side, sheet: str, patterns: bool, check: Callable[[], None]
-) -> tuple[array, array]:
+    side: Side,
+    sheet: str,
+    patterns: bool,
+    check: Callable[[], None],
+    telling: frozenset[int] | None = None,
+) -> Marked:
     """The rows of a sheet that hold something, each with its mark.
 
     Typed values make the mark: an inserted row changes the formulas of many
     others. A row of formulas alone has nothing else than their patterns.
+    ``telling`` keeps the columns that name the rows, where a row has any.
     """
     rows, marks = array("q"), array("q")
     everywhere = (1, 1, 1 << 31, 1 << 31)
@@ -397,6 +474,8 @@ def _marks(
                     for cell in copied[1]
                 ]
                 copied = next(formulas, None)
+            if telling:
+                mark = [cell for cell in mark if cell[0] in telling] or mark
             rows.append(row)
             marks.append(hash(tuple(mark)))
     return rows, marks
@@ -493,19 +572,12 @@ class Comparison:
         for old, new in self.pairs:
             key = old["name"].casefold()
             if known is not None:
-                cuts, tail = known[key]
-                found = Alignment([Cut(*c) for c in cuts], tail and Cut(*tail))
+                cuts, tail, unsure = known[key]
+                found = Alignment([Cut(*c) for c in cuts], tail and Cut(*tail), unsure)
             elif "not_imported" in {old["status"], new["status"]}:
                 found = Alignment()
             else:
-                # A pattern names its sheet, and a formula not read has none.
-                same = old["name"] == new["name"]
-                same &= old["status"] == new["status"] == "complete"
-                found = align(
-                    *_marks(self.old, old["name"], same, check),
-                    *_marks(self.new, new["name"], same, check),
-                    check,
-                )
+                found = self._match(old, new, end, check)
             self.alignments[key] = found
         self.shifted = bool(self.renamed) or any(
             found.cuts for found in self.alignments.values()
@@ -514,9 +586,45 @@ class Comparison:
             key: [
                 [[cut.old, cut.new, cut.rows] for cut in found.cuts],
                 found.tail and [found.tail.old, found.tail.new, found.tail.rows],
+                found.unsure,
             ]
             for key, found in self.alignments.items()
         }
+
+    def _match(
+        self,
+        old: dict[str, Any],
+        new: dict[str, Any],
+        end: float,
+        check: Callable[[], None],
+    ) -> Alignment:
+        """Where the rows of one sheet are, by all that is typed in them.
+
+        Or by the columns that name them, when too few are found whole: a new
+        period fills a column, and no row is what it was.
+        """
+        # A pattern names its sheet, and a formula not read has none.
+        same = old["name"] == new["name"]
+        same &= old["status"] == new["status"] == "complete"
+        pair = (self.old, old["name"]), (self.new, new["name"])
+        started = time.monotonic()
+        was, now = (_marks(*side, same, check) for side in pair)
+        known, found = _known_again(was, now), align(*was, *now, check)
+        # By where the sheet ends: a blank row filled in moves nothing.
+        uneven = was[0][-1:] != now[0][-1:]
+        search = known < _KNOWN or _ends_otherwise(found, was, now)
+        del was, now  # A million rows weigh: they are read again, not kept.
+        # Reading the rows again takes as long: without the time, what is known
+        # already is better than an error.
+        left = end - time.monotonic()
+        if search and time.monotonic() - started < left / 2:
+            telling = telling_columns(*(_first_rows(*side, check) for side in pair))
+            if telling:
+                was, now = (_marks(*side, same, check, telling) for side in pair)
+                if (better := _known_again(was, now)) > known:
+                    known, found = better, align(*was, *now, check)
+        found.unsure = uneven and known < _UNSURE
+        return found
 
     def rows(self, after: tuple[int, ...] | None) -> Iterator[Row]:
         """The differences past a position: names, sheets, then cells."""
@@ -606,9 +714,18 @@ class Comparison:
             offset += cut.rows
             row = cut.new + max(0, cut.rows)
 
-    @property
-    def columns_moved(self) -> bool:
-        return any(self._slid.values())
+    def columns_moved(self) -> list[str]:
+        """The sheets where a column came or went, by what was compared so far."""
+        return [name for name, slid in self._slid.items() if slid]
+
+    def rows_unsure(self) -> list[str]:
+        """The sheets that gained or lost rows nobody can tell from the others."""
+        return [
+            new["name"]
+            for old, new in self.pairs
+            # None is looked at when both versions are the same.
+            if self.alignments.get(old["name"].casefold(), Alignment()).unsure
+        ]
 
     def _block(
         self, old: dict[str, Any], new: dict[str, Any], cut: Cut
@@ -656,17 +773,19 @@ class Comparison:
             if kind != "result":
                 if row != at:
                     at, held = row, (set(), set())
-                # What one version holds here, the other held to the left.
-                slid += any(
-                    cell and cell[3] and cell[3] in others
-                    for cell, others in ((was, held[1]), (now, held[0]))
-                )
-                for cell, values in zip((was, now), held, strict=True):
-                    if cell and cell[3]:
-                        values.add(cell[3])
                 differ += 1
+                # What one version holds here, the other held to the left. A cell
+                # that still holds it went nowhere, whatever its formula is now.
+                if (was and was[3]) != (now and now[3]):
+                    slid += any(
+                        cell and cell[3] and cell[3] in others
+                        for cell, others in ((was, held[1]), (now, held[0]))
+                    )
+                    for cell, values in zip((was, now), held, strict=True):
+                        if cell and cell[3]:
+                            values.add(cell[3])
                 self._counts[old["name"]] = differ, slid
-                self._slid[old["name"]] = slid >= _MANY and 2 * slid >= differ
+                self._slid[new["name"]] = slid >= _MANY and 2 * slid >= differ
             if kind not in self.kinds:
                 self.unasked |= kind == "result"
                 continue
@@ -810,7 +929,8 @@ class Comparison:
         """The sheet of a reference, or its first and last, under its new name."""
         names = [self.renamed.get(n.casefold(), n) for n in prefix.split(":")]
         if ":".join(names) == prefix:
-            return reference[: reference.rindex("!")]
+            # As written. A lost reference ends with a ``!`` of its own.
+            return reference[: -len(split_sheet_prefix(reference)[1]) - 1]
         if all(quote_sheet(name) == name for name in names):
             return ":".join(names)
         return "'" + ":".join(names).replace("'", "''") + "'"
