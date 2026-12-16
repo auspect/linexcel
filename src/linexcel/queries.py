@@ -396,6 +396,7 @@ def _risks(request: Request) -> Reply:
             compared = files.compare_results(index, start, request.limit + 2, share)
             if count := compared["unchecked"]["cells"]:
                 first, why = (compared["unchecked"][k] for k in ("first", "why"))
+                why = why.removeprefix(f"{first}: ")
                 reason = (
                     f"{count} saved result{'s' if count > 1 else ''} could not be "
                     f"checked by a calculation, the first in {first}: "
