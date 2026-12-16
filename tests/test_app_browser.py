@@ -1465,7 +1465,7 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         for opener, title in [
             ("#tab-health", "Operations"),
             ("#tab-health", "Diagnostics"),
-            ("#tab-data", "Browse data with Datasette"),
+            ("#tab-data", "Sheet grid"),
             ("#pane-captures", "Sheet captures"),
         ]:
             page.locator(opener).click()

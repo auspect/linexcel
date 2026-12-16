@@ -304,17 +304,21 @@ def _styles(archive):
     return result or {0: {"css": {}, "numberFormat": "General"}}
 
 
+def plain_text(value) -> str:
+    """A value without a number format, with the 15 digits Excel keeps of a number."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value).upper()
+    if not isinstance(value, float) or not math.isfinite(value):
+        return str(value)
+    text = f"{value:.15g}"
+    return format(Decimal(text), "f") if 1e-7 <= abs(value) < 1e21 else text
+
+
 def format_display(value, number_format, *, raw=None, epoch1904=False):
     """Render a deliberately small Excel format subset; label every fallback."""
-    plain = (
-        ""
-        if value is None
-        else "TRUE"
-        if value is True
-        else "FALSE"
-        if value is False
-        else str(value)
-    )
+    plain = plain_text(value)
     if value is None or isinstance(value, bool):
         return plain, "raw"
     if number_format in {None, "", "General", "@"}:
@@ -392,22 +396,30 @@ def format_display(value, number_format, *, raw=None, epoch1904=False):
             section,
             flags=re.I,
         )
-        if "[" in section or "]" in section or "_" in section or "*" in section:
-            return plain, "unsupported"
         literals = {}
 
         def literal(match):
+            if match[0][0] in "_*":  # A space as wide as a character, or a filling.
+                return ""
             key = chr(0xE000 + len(literals))
             literals[key] = match[0][1:-1] if match[0].startswith('"') else match[0][1:]
             return key
 
-        section = re.sub(r'"[^\"]*"|\\.', literal, section)
+        section = re.sub(r'"[^\"]*"|[\\_*].', literal, section)
+        if "[" in section or "]" in section:
+            return plain, "unsupported"
+
+        def written(text):
+            for key, quoted in literals.items():
+                text = text.replace(key, quoted)
+            return text, "formatted"
+
+        if value == 0 and re.fullmatch(r"[^0#,.%A-Za-z@]+", section):
+            return written(section.replace("?", ""))  # Accounting writes "-".
         match = re.fullmatch(r"([^0#?,%]*)(0|#,##0)(\.0+)?(%?)([^0#?,%]*)", section)
         if not match:
             return plain, "unsupported"
         prefix, pattern, fraction, percent, suffix = match.groups()
-        if value < 0 and len(sections) == 1 and prefix:
-            return plain, "unsupported"
         if re.search(r"[A-Za-z@]", prefix + suffix):
             return plain, "unsupported"
         decimals = len(fraction) - 1 if fraction else 0
@@ -415,17 +427,15 @@ def format_display(value, number_format, *, raw=None, epoch1904=False):
             return plain, "unsupported"
         with localcontext() as context:
             context.prec = 340
-            absolute = Decimal(str(value))
-            absolute = abs(absolute) if value < 0 and len(sections) > 1 else absolute
-            absolute *= 100 if percent else 1
+            absolute = abs(Decimal(str(value))) * (100 if percent else 1)
             absolute = absolute.quantize(
                 Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP
             )
             formatted = format(absolute, f"{',' if ',' in pattern else ''}.{decimals}f")
-        result = prefix + formatted + percent + suffix
-        for key, text in literals.items():
-            result = result.replace(key, text)
-        return result, "formatted"
+        # A section for negative numbers writes its own sign. Without one, Excel
+        # puts the minus before everything, and none before a rounded zero.
+        sign = "-" if value < 0 and len(sections) == 1 and absolute else ""
+        return written(sign + prefix + formatted + percent + suffix)
     except (ValueError, TypeError, OverflowError, AttributeError, InvalidOperation):
         return plain, "unsupported"
 

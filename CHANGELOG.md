@@ -93,10 +93,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The web application has three views instead of seven tabs. **Lineage** holds
   the graph of a cell, the map of the sheets and the list of cells, beside one
-  record of the selected cell; **Sheets** holds the value grid, Datasette and
+  record of the selected cell; **Sheets** holds the sheet grid, Datasette and
   the sheet images; **Health** holds diagnostics, operations and the optional AI
   overview of the workbook. Settings move to the header. A link with
   `tab=nodes` opens the list of cells.
+- The **Sheet grid**, which was called *Browse data with Datasette*, shows its
+  values whole. A column is at least 88 px wide and widens until its numbers
+  and dates fit; `$70,728,469.49` read `$70,728,4`. Negative amounts and
+  accounting formats read as in Excel (`-$12.00`, `(1,235)`), and a number
+  without a format keeps the 15 digits Excel keeps, not `18574926.910000008`.
 - A dialog, opened from the name of the workbook in the header, replaces the
   280 px sidebar: it switches between workbooks, imports one and shows the
   storage in use.
