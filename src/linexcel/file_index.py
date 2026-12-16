@@ -368,9 +368,7 @@ class FileIndexes:
 
     def _build(self, source: Source) -> Index:
         limits = Limits.of(self.request)
-        builds = self.root / "builds"
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        builds.mkdir(exist_ok=True)
         key = self._record().stem
         # The path lock protects staging from cleanup and coalesces rebuilds.
         # The directory lock keeps the worker memory budget shared across
@@ -399,7 +397,7 @@ class FileIndexes:
                     "--storage-mb", limits.storage_mb, limits.room(replaced), replaced
                 ),
             }
-            staging = builds / f"{key}.{secrets.token_hex(4)}"
+            staging = self.root / "builds" / f"{key}.{secrets.token_hex(4)}"
             try:
                 return self._import(source, staging, limits, stops)
             finally:
@@ -413,7 +411,9 @@ class FileIndexes:
         of what follows. An ``index`` open here is closed meanwhile, for the
         one awaited may have to replace it, and opened again.
         """
-        with (self.root / "builds" / name).open("a+b") as stream:
+        builds = self.root / "builds"
+        builds.mkdir(parents=True, exist_ok=True)
+        with (builds / name).open("a+b") as stream:
             asked, waited = time.monotonic(), False
             while not try_lock(stream):
                 if index and not waited:

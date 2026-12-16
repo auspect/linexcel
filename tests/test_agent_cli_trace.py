@@ -9,6 +9,7 @@ import io
 import itertools
 import json
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -971,6 +972,15 @@ def test_waiting_takes_nothing_from_the_time_of_a_calculation(
     _, reply, workers = meanwhile(build, calc, long_after)
     assert reply.items[0]["calculated"]["value"] == 30
     assert workers[1]["seconds"] > 3_000
+
+
+def test_calc_needs_no_folder_of_builds(agent):
+    """Nothing is left in it to keep: the indexes are elsewhere."""
+    snapshot = agent.run("index", "book.xlsx")["snapshot"]
+    for workbook in ("book.xlsx", "@" + snapshot):
+        shutil.rmtree(agent.folder / "data" / "cli" / "builds")
+        (item,) = agent.run("calc", workbook, "Data!B2")["items"]
+        assert item["calculated"]["value"] == 30
 
 
 def test_a_calculation_that_waited_too_long_says_for_what(agent, monkeypatch):
