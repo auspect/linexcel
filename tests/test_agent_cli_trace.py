@@ -1002,6 +1002,7 @@ def test_a_calculation_that_waited_too_long_says_for_what(agent, monkeypatch):
     answer(Request("index", book, data_dir=data, rebuild=True))
     for error in errors:
         assert (error["code"], error["limit"]) == ("limit", "--seconds")
+        assert error["phase"] == "waiting"
         assert "holds the data directory" in error["message"]
         assert agent.retry(error)["items"][0]["calculated"]["value"] == 30
 

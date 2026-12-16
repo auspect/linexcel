@@ -309,7 +309,7 @@ async def test_cancel_stops_a_build_while_other_calls_finish(client, book, tmp_p
         save(second, first=42)
         args = {**book, "workbook": str(second), "seconds": 0.05}
         error = (await call(client, "sheets", args))["error"]
-        assert error["phase"] == "waiting for another build"
+        assert error["phase"] == "waiting"
         assert (
             "Another build or calculation holds the data directory" in error["message"]
         )

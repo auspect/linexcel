@@ -72,8 +72,8 @@ _LIMIT_OPTIONS = {
 #: index built with another one is built again, and never read.
 _CONTENT = 2
 _BUILD_NOTE = "fileBuild"
-#: The phase of a command that another one keeps waiting.
-_WAITING = "waiting for another build"
+#: The phase of a command that a build or a calculation keeps waiting.
+_WAITING = "waiting"
 #: The lock of whoever runs a worker: its memory is then the memory of all.
 _ONE_WORKER = "any.lock"
 #: Beside a partial index: the limits of a later build that held no more.
