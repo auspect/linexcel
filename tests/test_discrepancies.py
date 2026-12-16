@@ -137,20 +137,26 @@ def test_a_difference_keeps_its_sign_and_its_unit(table):
         ("A2", "=DATE(2026,1,1)", "dddd d mmmm yyyy"),
         ("A3", "=1/4", "0.0%"),
         ("A4", "=5*1", "General"),
+        ("A5", '="5"&""', "General"),
+        ("A6", "=1000000+1", "#,##0"),
     ):
         book.active[cell] = formula
         book.active[cell].number_format = number_format
     saved = {"S": {"A1": "1.5", "A2": "46024", "A3": "0.5", "A4": "0"}}
+    saved["S"] |= {"A5": "5", "A6": "1000000"}
     rows, _ = table(
-        with_saved_results(book, saved), [f"S!A{row}" for row in range(1, 5)]
+        with_saved_results(book, saved), [f"S!A{row}" for row in range(1, 7)]
     )
-    said = [(r["saved"], r["calculated"], r["difference"]) for r in rows]
+    said = [(r["saved"], r["calculated"], r.get("difference")) for r in rows]
     assert said == [
         ("$1.50", "-$2.00", "-$3.50"),
         ("2026-01-02", "2026-01-01", "-1 day"),
         ("50.0%", "25.0%", "-25 pt"),
         ("0", "5", "+5"),
+        ("5", '"5"', None),  # A number was saved, the formula gives a text.
+        ("1,000,000", "1,000,001", "+1"),
     ]
+    assert rows[5]["relative"] == "< 0.01%"
     assert "relative" not in rows[3]  # Nothing is a share of zero.
 
 

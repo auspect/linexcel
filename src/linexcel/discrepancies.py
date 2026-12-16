@@ -86,7 +86,13 @@ def compare(node: dict, result: dict, epoch1904: bool, language: str) -> dict:
     saved = shown(value, raw, number_format, epoch1904)
     calculated = shown(result.get("value"), after, number_format, epoch1904)
     found: dict[str, Any] = {"saved": saved, "calculated": calculated}
-    if before is None or after is None or result.get("comparison") != "different":
+    if result.get("comparison") != "different":
+        return found
+    if before is None or after is None:
+        if saved == calculated:  # A text and a number that look the same.
+            for side, kept in (("saved", value), ("calculated", result.get("value"))):
+                if isinstance(kept, str):
+                    found[side] = json.dumps(kept, ensure_ascii=False)
         return found
     delta = Decimal(str(after)) - Decimal(str(before))
     if saved == calculated:  # The format hides what differs: show the digits.
@@ -106,6 +112,8 @@ def compare(node: dict, result: dict, epoch1904: bool, language: str) -> dict:
         if before:
             share = delta / abs(Decimal(str(before))) * 100
             digits = f"{share:+,.0f}" if abs(share) >= 100 else f"{share:+.3g}"
+            if abs(share) < Decimal("0.01"):
+                digits = "< 0.01"
             found["relative"] = digits + (" %" if language == "fr" else "%")
     found["difference"] = sign + size
     found["amount"] = float(abs(delta))
