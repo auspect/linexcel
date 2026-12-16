@@ -54,7 +54,7 @@ cancellation exits 130 without starting optional stages.
 
 ## Ask one question at a time
 
-Four commands answer one question about a workbook with one bounded line of
+Seven commands answer one question about a workbook with one bounded line of
 JSON. They are made for a script or a coding agent: no reply exceeds 16 KiB
 unless you ask for more, and a longer answer comes in pages.
 
@@ -63,6 +63,9 @@ unless you ask for more, and a longer answer comes in pages.
 | `linexcel inspect book.xlsx` | What the file declares: size, sheets and the area each claims, linked workbooks, and the limits in force. Builds nothing. |
 | `linexcel sheets book.xlsx` | The sheets, with the formulas and inputs found in each. |
 | `linexcel cell book.xlsx 'Sheet1!B2' 'Costs!A1:D40'` | The formula and the saved value of cells and ranges. |
+| `linexcel trace book.xlsx 'Sheet1!B2'` | The cells, ranges and names it reads, nearest first; with `--direction dependents`, what reads it. |
+| `linexcel links book.xlsx` | The other workbooks it refers to, and which sheets read which. |
+| `linexcel calc book.xlsx 'Sheet1!B2'` | The result of one cell calculated now, beside the saved one. |
 | `linexcel index book.xlsx` | Builds the index now, rather than at the first question. |
 
 ```bash
@@ -72,8 +75,8 @@ linexcel cell book.xlsx 'Summary!B4'
 linexcel cell book.xlsx 'Data!A1:F500' --fields formula --limit 100
 ```
 
-They read facts saved in the file. Nothing is calculated, no macro runs, no
-link is followed, and the workbook is never modified. A range gives the cells
+All but `calc` read facts saved in the file. No macro runs, no other workbook
+is opened but those of `--refs-dir`, and the workbook is never modified. A range gives the cells
 the file holds; a cell named by its own address is always answered, with the
 saved status `absent` when the file has no value there.
 
@@ -95,15 +98,97 @@ saved status `absent` when the file has no value there.
   and paging always stay. `cell` also has `labels`, the text next to a cell,
   and `numberFormat`.
 
+### Where a value comes from, and what depends on it
+
+```bash
+linexcel trace book.xlsx 'Summary!B4'
+linexcel trace book.xlsx 'Data!A3' --direction dependents --depth 5
+linexcel trace book.xlsx 'Data!A2:A500' --direction dependents --fields formula,distance
+```
+
+The first item is the cell itself, at distance 0; for a range, so are its
+cells, and `--depth 1` gives what they read. `distance` counts cells: a
+range or a name between two of them adds nothing, so `--depth 1` gives the
+direct sources whatever the formula calls them. `feeds` names the nearer items
+an item leads to, and `reads`, in the other direction, the nearer items it
+reads.
+
+- A cell inside a range is linked to the formulas that read the range. A range
+  of more than 50 cells stays one item, with the number of `cells` the file has
+  in it; only the formulas among them are listed.
+- `OFFSET` and `INDIRECT` are followed to the place they lead to when the file
+  says where that is, and `resolved` gives it. A local name of `LET` or
+  `LAMBDA` is never taken for a name of the workbook.
+- A circular reference ends the trace. Its cells are marked `cycle` and listed
+  in `warnings`.
+
+`--depth` is 2 unless you ask for more, and `--nodes` limits how many items are
+visited, over all pages: 200 by default, 5,000 at most. What a limit or the
+workbook leaves open makes `coverage.complete` false, with the reason and the
+option to change, and `boundary` marks the items where it happens:
+
+| `boundary` | Meaning |
+|---|---|
+| `depth`, `node_budget`, `edge_budget` | More lies beyond: raise `--depth` or `--nodes`. |
+| `unresolved_external` | A cell of a workbook that was not supplied. `saved` is the value the file keeps of it. |
+| `unsupported_reference` | A reference linexcel could not resolve. The formula can read more than what is listed. |
+| `source_index_incomplete` | A sheet the index holds in part. |
+| `power_query`, `macro` | Filled by a query or a macro, which is not followed. |
+| `cycle` | Part of a circular reference. It leaves nothing out. |
+
+A formula whose reference could not be resolved may read any cell. When the
+workbook has one, the answer about the dependents of a cell is not complete, and
+says which formulas to check.
+
+### Links
+
+```bash
+linexcel links book.xlsx
+linexcel links book.xlsx --from rates.xlsx
+linexcel links book.xlsx --from Data --limit 100
+```
+
+Without `--from`, there is one item for each workbook the file refers to, then
+one for each pair of sheets where the formulas of one read the other. Each has
+the number of `formulas` and an `example`. `unresolved` counts those that read
+anything there that the files of `--refs-dir` do not give. With `--from`, the formulas
+that read that workbook or that sheet are listed, with what each reads there. A
+link through a name counts for the sheet behind the name.
+
+### Calculating one cell
+
+```bash
+linexcel calc book.xlsx 'Summary!B4'
+```
+
+```json
+{"kind":"cell","id":"Summary!B4","formula":"=B1*2","saved":{"status":"present","type":"number","value":999,"source":"formula_cache"},"calculated":{"status":"completed","type":"number","value":12},"comparison":"different"}
+```
+
+`calc` calculates the cell and everything it depends on, in the isolated worker
+of `linexcel serve`, within `--seconds` and `--memory-mb`. It never uses a saved
+result in place of a calculation. `comparison` is `equal`, `different`, or
+`unknown` when the file has no saved result. `volatile` marks a result that
+changes each time, as with `RAND` or `TODAY`.
+
+An Excel error such as `#DIV/0!` is a result like another, with status 0. When
+the cell cannot be calculated, because of a function the engine does not have,
+a workbook that was not supplied, a circular reference without iteration, or
+more than 20,000 formulas to calculate, the command exits with status 3 and the
+code `unsupported`. The message says what is missing, and `known` gives the
+formula and the saved value. When only a build that ran out of time is in the
+way, the error is the `limit` of that build, and its `retry` reads the rest.
+
 ### Pages
 
 A reply holds at most 25 items and 16,384 bytes. `--limit` raises the first to
 200 and `--bytes` the second to 1,048,576. When `page.more` is true, repeat the
 same command with `--cursor` and the value of `page.cursor`. Items come in
-workbook order, then by row and column.
+workbook order, then by row and column; those of `trace` come nearest first.
 
-A cursor is valid for one question on one state of the workbook. Once the file
-changes, the command refuses it with the code `stale_cursor`.
+A cursor is valid for one question on one state of the workbook: only `--limit`
+and `--bytes` may change between two pages. Once the file changes, the command
+refuses it with the code `stale_cursor`.
 
 ### Errors
 
@@ -122,7 +207,7 @@ limit names the option that sets it, with the value in force.
 | `0` | A reply, which can be an empty page. An Excel error in a cell is data. | |
 | `1` | linexcel failed. | `internal` |
 | `2` | The request or the file must change first. | `usage`, `unreadable`, `unknown_sheet`, `unknown_snapshot`, `invalid_cursor`, `stale_cursor` |
-| `3` | A limit or another command stopped the work. | `limit`, `busy` |
+| `3` | A limit or another command stopped the work, or the cell cannot be calculated. | `limit`, `busy`, `unsupported` |
 | `130` | Interrupted. | `cancelled` |
 
 ### The index
@@ -138,8 +223,8 @@ a failed build, the error gives the previous `snapshot`, which
 |---|---|---|
 | `--data-dir DIR` | `~/.linexcel` | Where the indexes are kept, in `cli/`. |
 | `--refs-dir DIR` | none | Folder of the workbooks and add-ins this one refers to. It is part of what is indexed: give it to every command. |
-| `--seconds N` | 50 | Time allowed to build an index, at most 3,600. |
-| `--memory-mb N` | A quarter of the memory in steps of 512 MiB, at least 1,024 | Memory allowed to build an index. |
+| `--seconds N` | 50 | Time allowed to the command, at most 3,600. Building the index takes most of it. |
+| `--memory-mb N` | A quarter of the memory in steps of 512 MiB, at least 1,024 | Memory allowed to build an index, or to calculate. |
 | `--storage-mb N` | As for `serve` | Most the data directory may hold. |
 
 An index is deleted when its workbook changes or is deleted, at the next build.
@@ -148,8 +233,8 @@ An index is deleted when its workbook changes or is deleted, at the next build.
 The default time is short because the shell of a coding agent often kills a
 command after one or two minutes, and a build that is killed leaves nothing.
 When time runs out, `index` exits with status 3 and keeps what it read.
-`sheets` then marks the sheets it did not reach `not_imported`, and `cell`
-refuses to answer for them. The error estimates the time the whole workbook
+`sheets` then marks the sheets it did not reach `not_imported`, and `cell`,
+`trace` and `calc` refuse to answer for them. The error estimates the time the whole workbook
 needs, and its `retry` asks for more. A build does not resume where the last one
 stopped: run that command in the background, or with a longer timeout. Until it
 ends, the other commands answer from what was read.
