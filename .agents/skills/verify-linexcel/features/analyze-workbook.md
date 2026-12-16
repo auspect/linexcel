@@ -44,12 +44,12 @@ Preconditions:
 - **Target.** Trace one cell only. Run
   `ctl cli --run <run> --name analyze-target --expect-exit 0 -- analyze "{sales}" --target "Summary!C10" --no-html --json "{evidence}/reports/target.json"`.
   Exit code `0`, stderr reports `Nodes: 13  Edges: 13  Sheets: 4` and a
-  `warning: Targeted analysis of Summary!C10` line stating that the lineage is
-  limited to the static upstream trace. No HTML file is written.
+  `warning: Targeted analysis of Summary!C10` line stating that the graph holds
+  only what feeds it, 43 formula cells. No HTML file is written.
 - **Dry run.** Ask what the file declares. Run
   `ctl cli --run <run> --name analyze-dry-run --expect-exit 0 -- analyze "{sales}" --dry-run`.
-  Stdout lists `4 sheet(s), 747 cells declared`, one line per sheet and the
-  ceilings. Stderr is empty and no `fy26_commercial_review_lineage.html`
+  Stdout lists `4 sheet(s), 630 cells declared`, one line per sheet and the time
+  limit. Stderr is empty and no `fy26_commercial_review_lineage.html`
   appears in `{fixtures}`.
 - **Failure.** Give a path that does not exist. Run
   `ctl cli --run <run> --name analyze-missing --expect-exit 2 -- analyze "{fixtures}/missing.xlsx"`.
