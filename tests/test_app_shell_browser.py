@@ -662,7 +662,7 @@ def test_nothing_of_the_seven_former_tabs_is_out_of_reach(browser, live, size):
         expect(page.get_by_role("dialog", name="Settings")).to_be_visible()
         page.keyboard.press("Escape")
         page.locator(".project-utilities > summary").click()
-        for name in ["Investigation report", "Delete"]:
+        for name in ["Report (0)", "Delete"]:
             expect(page.get_by_role("button", name=name)).to_be_visible()
         for name in ["Back up workspace", "Export JSON"]:
             expect(page.get_by_role("link", name=name)).to_be_visible()

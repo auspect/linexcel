@@ -52,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind one of them. `calc` calculates one cell in an isolated process and
   compares the result with the saved one; a cell it cannot calculate exits with
   status 3 and keeps its formula and saved value.
+- The header of `linexcel serve` has a **Report (N)** button, which counts the
+  cells chosen for the investigation report. **Add to report** puts a cell in
+  it without leaving the cell, on a phone as well, and becomes **Remove from
+  report**. The button opens the list, where a cell is removed or added by its
+  reference; a reference that is not in the workbook is refused at once. The
+  list is kept in the browser, for each workbook. It replaces a text box to
+  fill with one exact reference per line.
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
   any agent, that changes it.
 - Build-time `llms.txt` and per-page rendered Markdown (`.../index.md`) via

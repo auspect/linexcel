@@ -143,13 +143,13 @@ def live_app(tmp_path_factory):
     app.close()
 
 
-def _page(browser, live_app, viewport):
+def _page(browser, live_app, viewport, language="fr"):
     url, project = live_app
     width, height = VIEWPORTS[viewport]
     page = browser.new_page(viewport={"width": width, "height": height})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(f"{url}/?project={project}")
+    page.goto(f"{url}/?project={project}&lang={language}")
     page.locator("#project-title").get_by_text("lineage").wait_for()
     page.locator("#connection[data-state='ok']").wait_for(state="attached")
     return page, errors
@@ -205,11 +205,12 @@ def test_welcome_rail_workbooks_and_settings_controls_can_be_hit(
         page.close()
 
 
+@pytest.mark.parametrize("language", ["fr", "en"])
 @pytest.mark.parametrize("viewport", list(VIEWPORTS))
 def test_every_view_of_a_workbook_keeps_its_controls_reachable(
-    browser, live_app, viewport
+    browser, live_app, viewport, language
 ):
-    page, errors = _page(browser, live_app, viewport)
+    page, errors = _page(browser, live_app, viewport, language)
     try:
         problems = {}
         for view, states in VIEWS.items():
@@ -235,6 +236,10 @@ def test_every_view_of_a_workbook_keeps_its_controls_reachable(
         step.first.locator("summary").click()
         page.locator(".inspector-evidence > summary").click()
         problems |= _problems(page, viewport, "calculated cell", "#graph-preview")
+        page.locator("#graph-add-report").click()
+        page.locator("#report-open").click()
+        page.locator("#report-cells li").wait_for()
+        problems |= _problems(page, viewport, "report", "#report-dialog")
         assert problems == {}
         assert errors == []
     finally:

@@ -85,13 +85,16 @@ def test_report_explicit_selection_budget_and_download(app):
         )
 
     page.route("**/api/projects/p/tasks", submit)
-    page.locator(".project-utilities > summary").click()
     page.locator("#report-open").click()
-    page.locator("#report-nodes").fill("\n".join(f"First!A{i}" for i in range(1, 22)))
-    page.locator("#report-generate").click()
-    assert not submissions
-    assert "20" in page.locator("#report-status").inner_text()
-    page.locator("#report-nodes").fill("First!A1\nFirst!A1\nSecond!A2")
+    assert page.locator("#report-generate").is_disabled()
+    for cell in ("First!A1", "First!A1", "Second!A2"):  # The same cell counts once.
+        page.locator("#report-reference").fill(cell)
+        page.keyboard.press("Enter")
+        page.locator("#report-cells").get_by_text(cell, exact=True).wait_for()
+        page.wait_for_function(
+            "document.querySelector('#report-reference').value === ''"
+        )
+    assert page.locator("#report-count").inner_text() == "2"
     page.locator("#report-language").select_option("en")
     page.locator("#report-generate").click()
     page.locator("#report-download").wait_for()

@@ -2,10 +2,12 @@
 
 ## Selected investigation from the local application
 
-In `linexcel serve`, select the cells needed to explain a finding and request
-an HTML report. Each report contains 1–20 selected nodes and optionally up to
-20 saved captures (64 MiB before embedding). It includes the source formula,
-saved value, latest available calculation and its date, existing documentation
+In `linexcel serve`, choose **Add to report** on the cells needed to explain a
+finding. The **Report (N)** button of the header counts them; it opens the list
+and generates the HTML report. Open a cell in **Lineage** to calculate it before
+you export: a cell that was never calculated is listed as such. Each report
+contains 1–20 selected nodes and optionally up to 20 saved captures (64 MiB
+before embedding). It includes the source formula, saved value, latest available calculation and its date, existing documentation
 in the selected language, direct relationships and declared omissions. Export
 does not start new calculations or AI requests.
 

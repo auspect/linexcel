@@ -52,7 +52,7 @@ def test_every_value_of_a_narrow_column_is_shown_whole(browser, live, size):
             assert cells[name]["cut"] <= 0, cells[name]
         assert min(measured["columns"]) >= 88
         # The title spills over the empty cells beside it: it widens no column.
-        assert measured["columns"][0] < 260
+        assert measured["columns"][0] < 200
         assert not page.failures
     finally:
         page.close()
