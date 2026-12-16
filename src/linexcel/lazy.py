@@ -570,8 +570,18 @@ def evaluate_node(
 
 
 def _evaluate_index(
-    nodes, node_id: str, max_closure_nodes: int, calculation_context=None
+    nodes,
+    node_id: str,
+    max_closure_nodes: int,
+    calculation_context=None,
+    *,
+    compared: dict[str, str] | None = None,
 ) -> dict:
+    """``evaluate_node`` on an open index.
+
+    ``compared`` receives the comparison with its saved value of every cell
+    the calculation went through, whatever the steps presented.
+    """
     from itertools import islice
 
     if node_id not in nodes:
@@ -1237,6 +1247,8 @@ def _evaluate_index(
             result["coverage"]["calculatedArrayResultCells"] += 1
     if _refuse_implicit_intersection(result, concerned, observed, make_step):
         return result
+    if compared is not None:
+        compared.update(observed)
     result["coverage"]["status"] = (
         "complete"
         if result["coverage"]["calculatedFormulaCells"]

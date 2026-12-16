@@ -46,6 +46,18 @@ def _arguments(name: str, operation: queries.Operation):
         if field.name == "fields":
             names = ", ".join(operation.shown + operation.others)
             default = Field(None, description=f"Select facts from {names}.")
+        if field.name == "kind":
+            kinds = "; ".join(f"{k}, {text}" for k, text in operation.kinds.items())
+            default = Field(
+                None,
+                description=f"Look only for some of: {kinds}."
+                + "".join(f" {k} only if named." for k in operation.on_request),
+            )
+        if field.name == "new_workbook":
+            hints[field.name] = str
+            default = Field(description="The newer version, compared with workbook.")
+        if field.name == "renamed":
+            default = Field((), description="Sheets to pair, each as Old=New.")
         definitions[field.name] = (hints[field.name], default)
     return create_model(
         name,

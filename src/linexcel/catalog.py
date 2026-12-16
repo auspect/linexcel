@@ -31,6 +31,7 @@ from linexcel.catalog_query import (
     displayed_numbers,
     numbers_in,
 )
+from linexcel.facts import library_facts
 from linexcel.lazy_store import WorkbookIndex, graph_neighborhood
 from linexcel.limits import validate_limits
 
@@ -951,12 +952,11 @@ class Catalog:
                     else None,
                     "objectId": nid or f"catalog:{current['generation']}:{entry_id}",
                     "name": name,
-                    "value": node.get("value") if node else None,
-                    "valueProvenance": node.get("provenance", "unknown")
-                    if node
-                    else None,
-                    "cacheStatus": node.get("cache_status") if node else None,
-                    "formula": node.get("formula") if node else None,
+                    **(
+                        library_facts(node)
+                        if node
+                        else dict.fromkeys(library_facts({}))
+                    ),
                     "untrustedContent": True,
                 }
                 if numeric is not None and node:
@@ -1006,10 +1006,7 @@ class Catalog:
                     "handle": handle,
                     "objectId": nid,
                     "name": node.get("name"),
-                    "value": node.get("value"),
-                    "valueProvenance": node.get("provenance", "unknown"),
-                    "cacheStatus": node.get("cache_status"),
-                    "formula": node.get("formula"),
+                    **library_facts(node),
                     "untrustedContent": True,
                 }
                 size = len(_json(hit).encode())

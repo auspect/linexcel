@@ -9,6 +9,7 @@ from collections import deque
 from itertools import islice
 
 from linexcel.catalog import IndexPool, _json, cell_handle, parse_handle, revision
+from linexcel.facts import library_facts
 from linexcel.lazy_store import UNPARSED
 from linexcel.limits import validate_limits
 from linexcel.link_facts import FACTS_VERSION
@@ -491,10 +492,7 @@ class LibraryTraversal(Traversal):
             "address": raw.get("cell") or raw.get("reference"),
             "kind": raw["kind"],
             "labels": labels,
-            "value": raw.get("value"),
-            "valueProvenance": raw.get("provenance", "unknown"),
-            "cacheStatus": raw.get("cache_status"),
-            "formula": raw.get("formula"),
+            **library_facts(raw),
             "bounds": raw.get("bounds"),
             "implicitBlanks": bool(raw.get("implicitBlanks")),
         }
