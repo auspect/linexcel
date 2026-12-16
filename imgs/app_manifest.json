@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-12-15T23:15:01.028155+00:00",
+  "capturedAt": "2026-12-16T15:14:54.463239+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -16,14 +16,14 @@
   },
   "sources": {
     "src/linexcel/assets/app.html": "8e1fe3297328be0136db2e325b3015a33c3dcce80fb5b8a944f0f5d4492804be",
-    "src/linexcel/assets/app-graph.js": "b4cf528cb3bf03980d19cd345d66e7d85628c14f67c31f939788cc2837228c6b",
-    "src/linexcel/assets/app-graph.css": "721624c7e79d3d1f08f9bca2c0f085a69d219504f859c9917556f58a1bb39c8f",
+    "src/linexcel/assets/app-graph.js": "daa7ced1d68c92154d51a50c5cbae678f0e2633ce93d85aed4cc86baa351ce49",
+    "src/linexcel/assets/app-graph.css": "521a3e7cb47faae5ead183d5f61c8094c7b1849ecec0025143fcf4e117feb26b",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "scripts/capture_app.py": "e4e55bbca65eefc3598d1cefefe5b859fc8c46c44b63e79ca11a161c7975a22d"
   },
   "fixture": {
     "name": "fy26_commercial_review.xlsx",
-    "sha256": "53899d696606032b1ade4b1402cbe1f538c3f6910f9eafae94cf4bfa8b5acdc4",
+    "sha256": "1b448b12e104aaf36f53f4bca635d5632372c278aedf04ee749289b597aaf890",
     "generator": "validation_workbooks.build_sales_workbook",
     "generatorSha256": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "verification": "All nonempty cells and formulas match the synthetic generator; recalculated caches are allowed."
@@ -31,7 +31,7 @@
   "images": {
     "app_graph.png": {
       "caption": "Interactive dependency graph with deterministic calculation and saved-value comparison",
-      "sha256": "6fe43d7098cb645a28d4ee2a2bfd3938af2db7f7a309a0457769aae438354a15",
+      "sha256": "5bfbce11c783815a3c48ea5de897426a76f9f8b3c0606f72eb97b7e55e3b6465",
       "pixels": [
         2880,
         1800
@@ -39,7 +39,7 @@
     },
     "app_graph_documented.png": {
       "caption": "Wide graph reader with deterministic dependency values; AI documentation skipped",
-      "sha256": "5ba4e99bd659b58070c4a1e79dfa9294a16383116a854589ec5ef314cb7ad9e0",
+      "sha256": "7d8eba8391c79973da7636555ed75bef7267d2d58885dac990a4e27f51be2ae8",
       "pixels": [
         2880,
         1800
@@ -47,7 +47,7 @@
     },
     "app_node_documented.png": {
       "caption": "Full cell detail with source formula, saved value and targeted calculation; AI documentation skipped",
-      "sha256": "fcd64e09e92b143df2fa719e2841f069ec3bc51786ea073225bba87486a0a592",
+      "sha256": "478737640218b116ab0f53768de430c7c501885c1c23cf78681b6aea509c2169",
       "pixels": [
         2880,
         1800
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "8bb487e5d0c24cd6ed0c5568b9039e883d16f6e77ac0b9187e3a8782a29a8c9c",
+      "sha256": "7803bc865e6c8c63d72d1231dd2c6cb38ecf4d14b56e2a77af286137dfe4e505",
       "pixels": [
         2880,
         1800
@@ -63,7 +63,7 @@
     },
     "app_import.png": {
       "caption": "Accessible main-workbook and reference-file selection",
-      "sha256": "ce992f630efb8da4584638265b3567dc38b3877d757df432cc59d50dc61b81b4",
+      "sha256": "aa083bda41fe8f4b142ebb1fab21a09c3acc46abaa882aea50e74a3d066ad668",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "dff9ca39c3df4976a2e16fa0f42abc1a",
+    "taskId": "fa9d25b206d4424d8f291dea04010d4e",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0
