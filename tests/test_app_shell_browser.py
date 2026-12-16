@@ -1,0 +1,486 @@
+"""The studio shell on a real server: Welcome, three views, rail and workbook dialog."""
+
+import io
+import json
+import os
+import re
+import threading
+from socketserver import ThreadingMixIn
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
+
+import pytest
+from conftest import build_rail_workbook as model_bytes
+from graph_test_helpers import french_words
+from openpyxl import Workbook
+from test_web import request, wait
+
+from linexcel.web import create_app
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+DESKTOP, PHONE = (1440, 900), (390, 844)
+VIEWPORTS = [DESKTOP, PHONE]
+VIEWS = {
+    "en": ["Lineage", "Sheets", "Health"],
+    "fr": ["Lignage", "Feuilles", "État"],
+}
+CORRUPT = b"this is not a workbook at all"
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright.sync_playwright() as driver:
+        instance = driver.chromium.launch(
+            channel=os.environ.get("LINEXCEL_BROWSER_CHANNEL") or None
+        )
+        yield instance
+        instance.close()
+
+
+@pytest.fixture
+def live(tmp_path):
+    app = create_app(tmp_path / "data", resolve_user=lambda env: "alice")
+
+    class Server(ThreadingMixIn, WSGIServer):
+        daemon_threads = True
+
+    class Handler(WSGIRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    server = make_server(
+        "127.0.0.1", 0, app, server_class=Server, handler_class=Handler
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def upload(name, raw):
+        code, body, _ = request(
+            app, "POST", "/api/uploads", {"workbook": {"name": name, "size": len(raw)}}
+        )
+        assert code == 200, body
+        upload_id = json.loads(body)["upload"]["id"]
+        code, body, _ = request(
+            app,
+            "PUT",
+            f"/api/uploads/{upload_id}/files/0",
+            CONTENT_TYPE="application/octet-stream",
+            CONTENT_LENGTH=str(len(raw)),
+            HTTP_X_UPLOAD_OFFSET="0",
+            **{"wsgi.input": io.BytesIO(raw)},
+        )
+        assert code == 200, body
+        code, body, _ = request(app, "POST", f"/api/uploads/{upload_id}/complete", {})
+        assert code == 200, body
+        result = json.loads(body)
+        assert wait(app.store, result["task"]["id"])["status"] == "succeeded"
+        return result["project"]
+
+    yield app, f"http://127.0.0.1:{server.server_port}", upload
+    server.shutdown()
+    thread.join(5)
+    server.server_close()
+    app.close()
+
+
+def reads(locator, text, timeout=5000):
+    """The text a person sees there, without closed details and hidden panes."""
+    playwright.expect(locator).to_contain_text(
+        text, use_inner_text=True, timeout=timeout
+    )
+
+
+def open_page(browser, url, size=DESKTOP, query="lang=en"):
+    page = browser.new_page(viewport={"width": size[0], "height": size[1]})
+    page.failures = []
+    page.on("pageerror", lambda error: page.failures.append(str(error)))
+    page.goto(f"{url}/?{query}")
+    page.locator("#connection[data-state=ok]").wait_for(state="attached")
+    return page
+
+
+def choose_workbook(page, name, raw):
+    """Pick a file as a user does, through a visible button and its chooser."""
+    button = page.locator("[data-file-pick=workbook]")
+    if not button.is_visible():
+        button = page.locator("#begin-import")
+    with page.expect_file_chooser() as chooser:
+        button.click()
+    chooser.value.set_files(
+        {"name": name, "mimeType": "application/octet-stream", "buffer": raw}
+    )
+    reads(page.locator("#workbook-files"), name)
+
+
+def shown_alert(page):
+    return page.get_by_role("alert").filter(has_text=re.compile(r"\w"))
+
+
+# ---------------------------------------------------------------- upload errors
+
+
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_a_corrupt_workbook_is_refused_in_english_and_the_next_one_imports(
+    browser, live, size
+):
+    _, url, _ = live
+    page = open_page(browser, url, size)
+    try:
+        choose_workbook(page, "broken.xlsx", CORRUPT)
+        page.locator("#import-button").click()
+        alert = shown_alert(page)
+        playwright.expect(alert).to_be_visible()
+        text = alert.inner_text()
+        assert "workbook" in text and not french_words(text), text
+        playwright.expect(alert).to_be_in_viewport(ratio=1)
+        # The server will never accept these bytes: there is nothing to resume.
+        playwright.expect(page.locator("#upload-resume")).to_be_hidden()
+        playwright.expect(page.locator("#import-button")).to_be_enabled()
+
+        choose_workbook(page, "model.xlsx", model_bytes())
+        page.locator("#import-button").click()
+        playwright.expect(page.locator("#project-title")).to_have_text(
+            "model.xlsx", timeout=20000
+        )
+        playwright.expect(shown_alert(page)).to_have_count(0)
+        assert not page.failures
+    finally:
+        page.close()
+
+
+def test_a_refused_upload_leaves_nothing_to_resume_after_a_reload(browser, live):
+    app, url, _ = live
+    page = open_page(browser, url)
+    try:
+        choose_workbook(page, "broken.xlsx", CORRUPT)
+        page.locator("#import-button").click()
+        playwright.expect(shown_alert(page)).to_be_visible()
+        playwright.expect(page.locator("#import-button")).to_be_enabled()
+        assert not app.store.uploads.sessions  # Its bytes no longer use the quota.
+        page.reload()
+        page.locator("#connection[data-state=ok]").wait_for(state="attached")
+        with page.expect_file_chooser():
+            page.locator("#begin-import").click()
+        playwright.expect(page.locator("#import-button")).to_be_visible()
+        playwright.expect(page.locator("#upload-resume")).to_be_hidden()
+    finally:
+        page.close()
+
+
+def test_an_interrupted_upload_can_still_be_resumed(browser, live):
+    _, url, _ = live
+    page = open_page(browser, url)
+    try:
+        page.route("**/api/uploads/*/files/0", lambda route: route.abort())
+        choose_workbook(page, "model.xlsx", model_bytes())
+        page.locator("#import-button").click()
+        playwright.expect(page.locator("#upload-resume")).to_be_visible()
+        page.unroute("**/api/uploads/*/files/0")
+        page.locator("#import-button").click()
+        playwright.expect(page.locator("#project-title")).to_have_text(
+            "model.xlsx", timeout=20000
+        )
+    finally:
+        page.close()
+
+
+# ---------------------------------------------------------------- Welcome
+
+# Visible buttons filled with the accent colour, whatever their class names.
+PRIMARY = """() => {
+  const probe=document.createElement('i');
+  probe.style.color='var(--accent)';
+  document.body.append(probe);
+  const accent=getComputedStyle(probe).color;probe.remove();
+  return [...document.querySelectorAll('button,a[href]')]
+    .filter(e=>e.checkVisibility({opacityProperty:true,visibilityProperty:true})
+      &&getComputedStyle(e).backgroundColor===accent)
+    .map(e=>{const b=e.getBoundingClientRect();
+      return {text:e.innerText.trim(),top:b.top,bottom:b.bottom,left:b.left,
+        right:b.right,hit:e.contains(document.elementFromPoint(
+          (b.left+b.right)/2,(b.top+b.bottom)/2))}});
+}"""
+
+
+@pytest.mark.parametrize("workbooks", [0, 12])
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_welcome_shows_one_primary_button_above_the_fold(
+    browser, live, size, language, workbooks
+):
+    _, url, upload = live
+    for number in range(workbooks):
+        upload(f"workbook {number}.xlsx", model_bytes())
+    page = open_page(browser, url, size, f"lang={language}")
+    try:
+        page.locator("#begin-import").wait_for()
+        if workbooks:
+            page.get_by_text("workbook 3.xlsx").filter(visible=True).wait_for()
+        (primary,) = page.evaluate(PRIMARY)
+        assert "Excel" in primary["text"]
+        assert primary["top"] >= 0 and primary["bottom"] <= size[1], primary
+        assert primary["left"] >= 0 and primary["right"] <= size[0], primary
+        assert primary["hit"], "something covers the primary button"
+        assert not page.failures
+    finally:
+        page.close()
+
+
+# ---------------------------------------------------------------- three views
+
+
+def view_tabs(page):
+    views = re.compile("^(Workbook views|Vues du classeur)$")
+    return page.get_by_role("tablist", name=views).get_by_role("tab")
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_three_views_are_reachable_with_the_keyboard(browser, live, size, language):
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    page = open_page(browser, url, size, f"lang={language}&project={project['id']}")
+    try:
+        tabs = view_tabs(page)
+        playwright.expect(tabs).to_have_count(3)
+        for tab, name in zip(tabs.all(), VIEWS[language], strict=True):
+            assert name in tab.inner_text()
+        tabs.first.focus()
+        for key, index in [
+            ("End", 2),
+            ("Home", 0),
+            ("ArrowDown", 1),
+            ("ArrowRight", 2),
+            ("ArrowUp", 1),
+        ]:
+            page.keyboard.press(key)
+            tab = tabs.nth(index)
+            playwright.expect(tab).to_have_attribute("aria-selected", "true")
+            playwright.expect(tab).to_be_focused()
+            panel = page.locator("#" + (tab.get_attribute("aria-controls") or ""))
+            playwright.expect(panel).to_be_visible()
+        panels = page.locator("#workspace-content > [role=tabpanel]:visible")
+        playwright.expect(panels).to_have_count(1)
+        assert not page.failures
+    finally:
+        page.close()
+
+
+# ---------------------------------------------------------------- rail
+
+
+def open_rail(page):
+    problems = page.locator("#rail-discrepancies")
+    if not problems.is_visible():
+        page.locator("#workspace-menu").click()
+    playwright.expect(problems).to_be_visible()
+
+
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_the_rail_lists_problems_and_key_figures_and_opens_each(browser, live, size):
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    page = open_page(browser, url, size, f"lang=en&project={project['id']}")
+    try:
+        open_rail(page)
+        problems = page.locator("#rail-discrepancies")
+        reads(problems, "Growth on last year")
+        reads(problems, "Forecast")
+        figures = page.locator("#rail-figures")
+        reads(figures, "Net revenue")
+        reads(figures, "EBITDA")
+        # Summary reads Model: its totals are steps, not key figures.
+        assert "Total revenue" not in figures.inner_text()
+
+        figures.get_by_role("button").filter(has_text="EBITDA").press("Enter")
+        reader = page.locator("#graph-preview")
+        playwright.expect(reader).to_be_visible()
+        reads(reader, "Model!B2-Model!B3")
+        reads(reader, "210", timeout=20000)
+        # The file saved 999: once calculated, the rail lists the difference.
+        open_rail(page)
+        reads(problems, "EBITDA", timeout=20000)
+        problems.get_by_role("button").filter(has_text="Growth").click()
+        reads(reader, "B2/0")
+        assert not page.failures
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_the_rail_says_how_many_problems_it_leaves_out(browser, live, size):
+    _, url, upload = live
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Rates"
+    for row in range(1, 31):
+        sheet.cell(row, 1, f"Rate {row}")
+        sheet.cell(row, 2, f"={row}*2")  # openpyxl saves no result.
+    raw = io.BytesIO()
+    book.save(raw)
+    project = upload("rates.xlsx", raw.getvalue())
+    page = open_page(browser, url, size, f"lang=en&project={project['id']}")
+    try:
+        open_rail(page)
+        problems = page.locator("#rail-discrepancies")
+        reads(problems, "of 30")
+        rows = problems.locator("[data-rail-node]")
+        assert 0 < rows.count() < 30
+        problems.get_by_role("button", name="Show more").click()
+        playwright.expect(rows).to_have_count(30)
+        assert not page.failures
+    finally:
+        page.close()
+
+
+def test_a_failed_rail_request_says_so_and_can_be_retried(browser, live):
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    try:
+        page.route(
+            "**/highlights*",
+            lambda route: route.fulfill(
+                status=503,
+                json={"error": {"message": "Service temporairement indisponible"}},
+            ),
+        )
+        page.goto(f"{url}/?lang=en&project={project['id']}")
+        problems = page.locator("#rail-discrepancies")
+        reads(problems, "Service temporarily unavailable")
+        page.unroute("**/highlights*")
+        problems.get_by_role("button", name="Retry").click()
+        reads(problems, "Growth on last year")
+    finally:
+        page.close()
+
+
+# ---------------------------------------------------------------- workbook dialog
+
+
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_the_workbook_dialog_switches_and_imports(browser, live, size):
+    _, url, upload = live
+    first = upload("first.xlsx", model_bytes())
+    upload("second.xlsx", model_bytes())
+    page = open_page(browser, url, size, f"lang=en&project={first['id']}")
+    try:
+        title = page.locator("#project-title")
+        playwright.expect(title).to_have_text("first.xlsx")
+        switch = page.locator("#workbook-switch")
+        switch.focus()
+        page.keyboard.press("Enter")
+        dialog = page.get_by_role("dialog", name="Workbooks")
+        playwright.expect(dialog).to_be_visible()
+        page.keyboard.press("Escape")
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(switch).to_be_focused()
+
+        switch.click()
+        dialog.get_by_role("searchbox").fill("second")
+        playwright.expect(dialog.locator("[data-project]")).to_have_count(1)
+        dialog.locator("[data-project]").click()
+        playwright.expect(dialog).to_be_hidden()
+        playwright.expect(title).to_have_text("second.xlsx")
+
+        switch.click()
+        if not page.locator("#import-button").is_visible():
+            dialog.get_by_text("Import a workbook").click()
+        choose_workbook(page, "broken.xlsx", CORRUPT)
+        page.locator("#import-button").click()
+        alert = dialog.get_by_role("alert").filter(has_text="workbook")
+        playwright.expect(alert).to_be_visible()
+        playwright.expect(alert).to_be_in_viewport(ratio=1)
+        playwright.expect(title).to_have_text("second.xlsx")
+        assert not page.failures
+    finally:
+        page.close()
+
+
+# ---------------------------------------------------------------- former tabs
+
+
+@pytest.mark.parametrize("size", VIEWPORTS)
+def test_nothing_of_the_seven_former_tabs_is_out_of_reach(browser, live, size):
+    """Where each former tab went, found by what the user reads and clicks."""
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    page = open_page(browser, url, size, f"lang=en&project={project['id']}")
+    tabs = view_tabs(page)
+    expect = playwright.expect
+    try:
+        # Nodes: the filtered list of cells, and the complete record of one.
+        tabs.nth(0).click()
+        page.get_by_role("button", name="Cell list").click()
+        page.locator("#sheet-filter").select_option("Summary")
+        rows = page.locator("#node-list [data-node]:not([disabled])")
+        expect(rows.filter(has_text="Data")).to_have_count(0)
+        page.locator("#search").fill("EBITDA")
+        reads(rows.first, "EBITDA")
+        rows.filter(has_text="=Model!B2-Model!B3").click()
+        reader = page.locator("#graph-preview")
+        reads(reader, "=Model!B2-Model!B3")
+        expect(reader.get_by_role("button", name="Recalculate")).to_be_visible()
+        reads(reader, "Sources · 2")
+        reads(reader, "Dependents · 0")
+        reader.get_by_text("Canonical formula and provenance").click()
+        reads(reader, "Saved value / cache")
+        expect(reader.get_by_text("Recalculation technical details")).to_be_visible(
+            timeout=20000
+        )
+        reader.get_by_role("tab", name="AI documentation").click()
+        expect(reader.get_by_role("button", name="Generate")).to_be_visible()
+
+        # Graph: the neighbourhood of that cell, then the map of the sheets.
+        if page.locator("#node-back-list").is_visible():
+            page.locator("#node-back-list").click()
+        page.get_by_role("button", name="Cell lineage").click()
+        cards = page.locator(".react-flow__node")
+        expect(cards.filter(has_text="Summary · B3")).to_be_attached()
+        page.get_by_role("button", name="Sheet map").click()
+        sheets = page.locator(".react-flow__node-sheet")
+        expect(sheets.filter(has_text="Model")).to_be_attached(timeout=20000)
+
+        # Data and Captures: the sheet grid, Datasette and the sheet images.
+        tabs.nth(1).click()
+        reads(page.locator("#excel-window"), "Revenue", timeout=20000)
+        options = page.locator("#data-options")
+        if options.is_visible():
+            options.locator("summary").click()
+        expect(page.get_by_role("link", name="Open Datasette")).to_be_visible()
+        page.get_by_role("button", name="Sheet captures").click()
+        expect(page.get_by_role("button", name="Generate captures")).to_be_visible()
+
+        # Operations, Diagnostics, and what the Sheets tab counted per sheet.
+        tabs.nth(2).click()
+        health = page.locator("#view-health")
+        for text in [
+            "Import complete",
+            "Structural import",  # An operation, with its result.
+            "Capabilities recorded at import",
+            "Requested budget",
+            "AI workbook overview",
+        ]:
+            reads(health, text)
+        sheet = health.locator(".diagnostic-sheet").filter(has_text="Summary")
+        reads(sheet, "3 Formulas")
+        sheet.get_by_role("button", name="Explore this sheet").click()
+        expect(page.locator("#sheet-filter")).to_have_value("Summary")
+        expect(rows.first).to_be_visible()
+
+        # The sidebar: settings, storage, backup, export, report and deletion.
+        page.locator("#settings-open").click()
+        expect(page.get_by_role("dialog", name="Settings")).to_be_visible()
+        page.keyboard.press("Escape")
+        page.locator(".project-utilities > summary").click()
+        for name in ["Investigation report", "Delete"]:
+            expect(page.get_by_role("button", name=name)).to_be_visible()
+        for name in ["Back up workspace", "Export JSON"]:
+            expect(page.get_by_role("link", name=name)).to_be_visible()
+        page.keyboard.press("Escape")
+        page.locator("#workbook-switch").click()
+        dialog = page.get_by_role("dialog", name="Workbooks")
+        expect(dialog.get_by_text("Local storage")).to_be_visible()
+        assert not page.failures
+    finally:
+        page.close()
