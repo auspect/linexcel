@@ -240,6 +240,56 @@ def test_sheet_filter_frames_changed_and_equal_node_counts(
     assert not errors
 
 
+def test_portrait_flow_stays_readable_and_respects_explicit_layout(report):
+    graph = {
+        "nodes": [
+            {"id": "input1", "label": "Inputs!A1:A100", "kind": "input"},
+            {"id": "input2", "label": "Inputs!B1:B100", "kind": "input"},
+            {"id": "parameter", "label": "Params!C4", "kind": "input"},
+            {"id": "name", "label": "TargetRate", "kind": "name"},
+            {"id": "group", "label": "Sales!E4", "kind": "group", "count": 100},
+            {"id": "total", "label": "Summary!C5", "kind": "cell"},
+            {"id": "mean", "label": "Summary!C6", "kind": "cell"},
+            {"id": "status", "label": "Summary!C7", "kind": "cell"},
+        ],
+        "edges": [
+            {"id": f"edge{i}", "source": source, "target": target, "kind": "ref"}
+            for i, (source, target) in enumerate(
+                [
+                    ("input1", "group"),
+                    ("input2", "group"),
+                    ("group", "total"),
+                    ("group", "mean"),
+                    ("group", "status"),
+                    ("total", "status"),
+                    ("parameter", "name"),
+                    ("name", "status"),
+                ]
+            )
+        ],
+    }
+    page, errors = report(graph, width=768, height=900)
+    assert page.locator("#lin-lay-dagre").get_attribute("aria-pressed") == "true"
+    metrics = page.evaluate("""() => ({
+        pixels:parseFloat(cy.nodes().first().style('font-size'))*cy.zoom(),
+        before:cy.getElementById('input1').position('y'),
+        after:cy.getElementById('group').position('y'),
+        framed:cy.nodes().every(n=>{
+            const b=n.renderedBoundingBox();
+            return b.x1>=0&&b.y1>=0&&b.x2<=cy.width()&&b.y2<=cy.height();
+        }),edges:cy.edges(':visible').length})""")
+    assert metrics["pixels"] >= 10
+    assert metrics["before"] < metrics["after"]
+    assert metrics["framed"] and metrics["edges"] == 8
+    page.click("#lin-options-toggle")
+    page.click("#lin-lay-fcose")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 900, "height": 768})
+    page.set_viewport_size({"width": 768, "height": 900})
+    assert page.locator("#lin-lay-fcose").get_attribute("aria-pressed") == "true"
+    assert not errors
+
+
 @pytest.fixture(scope="module")
 def sales_source_graph():
     import runpy
@@ -395,6 +445,33 @@ def test_readme_capture_selects_result_before_photographing(report):
     assert capture["apply_shot"](page, capture["SHOTS"][1])
     assert page.locator("#lin-search-results").is_hidden()
     assert page.locator("#lin-panel h2").inner_text() == "Summary!C10"
+    assert not errors
+
+
+def test_dense_local_view_starts_with_three_readable_neighbors(report):
+    graph = {
+        "nodes": [{"id": "hub", "label": "Lookups!B21", "kind": "cell", "value": 10}]
+        + [
+            {"id": str(i), "label": f"'Sales Data'!E{i}", "kind": "input", "value": i}
+            for i in range(100)
+        ],
+        "edges": [
+            {"id": f"edge{i}", "source": str(i), "target": "hub", "kind": "ref"}
+            for i in range(100)
+        ],
+    }
+    page, errors = report(graph, width=768, height=900)
+    page.evaluate("() => {cy.getElementById('hub').emit('tap');}")
+    page.click("#lin-explore")
+    page.wait_for_function("cy.nodes(':visible').length === 4")
+    assert (
+        page.evaluate("parseFloat(cy.nodes().first().style('font-size'))*cy.zoom()")
+        >= 11
+    )
+    assert "4/101" in page.locator("#lin-explore-status").inner_text()
+    page.click("#lin-explore-more")
+    page.wait_for_function("cy.nodes(':visible').length === 7")
+    assert "7/101" in page.locator("#lin-explore-status").inner_text()
     assert not errors
 
 
@@ -1430,6 +1507,116 @@ def test_local_exploration_uses_localized_step_count(
     assert plural in page.locator("#lin-explore-status").inner_text()
     page.click("#lin-explore-depth")
     assert singular in page.locator("#lin-explore-status").inner_text()
+    assert not errors
+
+
+@pytest.mark.parametrize("width,height", [(768, 900), (824, 768)])
+def test_graph_options_dialog_keyboard_and_camera_state(report, width, height):
+    graph = rich_graph()
+    graph["meta"]["screenshots"] = {"Out": [graph["meta"]["screenshots"][0]]}
+    page, errors = report(graph, width=width, height=height, language="fr")
+    page.select_option("#lin-sheet-filter", "Out")
+    page.evaluate("() => { cy.getElementById('c').emit('tap'); }")
+    page.click("#lin-fit-sel")
+    page.wait_for_timeout(650)
+    state = page.evaluate(
+        "({zoom:cy.zoom(),pan:cy.pan(),selected:cy.nodes(':selected').map(n=>n.id())})"
+    )
+    assert page.locator(".lin-legend").count() == 0
+    assert (
+        page.locator("#lin-tab-overview").get_attribute("aria-label")
+        == "Synthèse générale"
+    )
+    tabs = page.locator("[role=tab]:visible")
+    assert tabs.count() == 3
+    for tab in tabs.all():
+        rect = tab.bounding_box()
+        assert rect["x"] >= 0 and rect["x"] + rect["width"] <= width
+    page.get_by_role("button", name="Options du graphe", exact=True).click()
+    dialog = page.get_by_role("dialog", name="Options du graphe")
+    assert dialog.is_visible()
+    assert page.evaluate("document.activeElement.parentElement.id") == "lin-rail-kinds"
+    assert dialog.locator("#lin-rail-kinds .lin-sw").count() == 2
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        assert page.evaluate(
+            "document.activeElement.closest('#lin-options-dialog') !== null"
+        )
+    page.keyboard.press("/")
+    assert page.evaluate(
+        "document.activeElement.closest('#lin-options-dialog') !== null"
+    )
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.querySelector('#lin-options-dialog').open")
+    assert page.evaluate("document.activeElement.id") == "lin-options-toggle"
+    assert page.locator("#lin-sheet-filter").input_value() == "Out"
+    assert (
+        page.evaluate(
+            "({zoom:cy.zoom(),pan:cy.pan(),selected:cy.nodes(':selected').map(n=>n.id())})"
+        )
+        == state
+    )
+    assert page.evaluate("cy.height()") >= 80
+    page.click("#lin-tab-overview")
+    assert page.locator("#lin-options-toggle").is_hidden()
+    page.click("#lin-tab-graph")
+    assert page.locator("#lin-options-toggle").is_visible()
+    assert not errors
+
+
+@pytest.mark.parametrize("width,height", [(768, 900), (824, 768)])
+def test_graph_options_filters_survive_reopen_and_desktop_resize(report, width, height):
+    page, errors = report(filtered_graph(), width=width, height=height)
+    page.click("#lin-options-toggle")
+    page.locator("#lin-rail-kinds button", has_text="Source data").click()
+    page.click("#lin-options-close")
+    assert visible_ids(page) == ["c"]
+    page.click("#lin-options-toggle")
+    assert (
+        page.locator("#lin-rail-kinds button", has_text="Source data").get_attribute(
+            "aria-pressed"
+        )
+        == "false"
+    )
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_function("!document.querySelector('#lin-options-dialog').open")
+    assert page.locator("#lin-options-toggle").is_hidden()
+    page.locator("#lin-options-host #lin-rail-kinds").wait_for(state="visible")
+    assert page.locator("#lin-options-host #lin-rail-kinds").is_visible()
+    assert visible_ids(page) == ["c"]
+    page.locator("#lin-rail-kinds button", has_text="Source data").click()
+    page.wait_for_function("cy.getElementById('i').visible()")
+    assert visible_ids(page) == ["c", "i", "u"]
+    assert not errors
+
+
+@pytest.mark.parametrize("width,height", [(768, 900), (824, 768)])
+def test_graph_options_immediate_reopen_keeps_content_and_focus(report, width, height):
+    page, errors = report(filtered_graph(), width=width, height=height)
+    page.click("#lin-options-toggle")
+    page.evaluate("""() => {
+        const dialog = document.querySelector('#lin-options-dialog');
+        window.previousCloseDelivered = false;
+        dialog.addEventListener('close', () => {
+            window.previousCloseDelivered = true;
+        }, {once: true});
+        document.querySelector('#lin-options-close').click();
+        document.querySelector('#lin-options-toggle').click();
+    }""")
+    page.wait_for_function("window.previousCloseDelivered")
+    assert page.locator("#lin-options-dialog").is_visible()
+    assert page.locator("#lin-options-dialog #lin-rail-kinds").is_visible()
+    assert page.evaluate(
+        "document.activeElement.closest('#lin-options-dialog') !== null"
+    )
+    page.locator("#lin-rail-kinds button", has_text="Source data").click()
+    assert visible_ids(page) == ["c"]
+    page.keyboard.press("Escape")
+    page.wait_for_function(
+        "document.querySelector('#lin-options-body').parentElement.id"
+        " === 'lin-options-host'"
+    )
+    assert page.evaluate("document.activeElement.id") == "lin-options-toggle"
     assert not errors
 
 

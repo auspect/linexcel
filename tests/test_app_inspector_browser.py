@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -49,6 +51,25 @@ def _serve_asset(route) -> bool:
         )
         return True
     return False
+
+
+def _inject_cached_value(xlsx_path: Path, sheet_xml: str, cell_ref: str, value: str):
+    """Write a saved Excel formula cache `<v>` into a worksheet XML part."""
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ET.register_namespace("", ns)
+    with zipfile.ZipFile(xlsx_path, "r") as zin:
+        entries = {name: zin.read(name) for name in zin.namelist()}
+    root = ET.fromstring(entries[sheet_xml])
+    cell = root.find(f".//{{{ns}}}c[@r='{cell_ref}']")
+    assert cell is not None, f"Cell {cell_ref} not found in {sheet_xml}"
+    val = cell.find(f"{{{ns}}}v")
+    if val is None:
+        val = ET.SubElement(cell, f"{{{ns}}}v")
+    val.text = value
+    entries[sheet_xml] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    with zipfile.ZipFile(xlsx_path, "w") as zout:
+        for name, data in entries.items():
+            zout.writestr(name, data)
 
 
 def _mount_indexed_workbook(page, xlsx_path: Path, index_path: Path, project_name: str):
@@ -116,6 +137,34 @@ def _mount_indexed_workbook(page, xlsx_path: Path, index_path: Path, project_nam
         route.fulfill(json=body)
 
     page.route("**/*", handle)
+
+
+def _assert_unclipped_value_strip(
+    root_locator, expected_cache: str, expected_engine: str, expected_verdict: str
+):
+    values = root_locator.locator(".inspector-values")
+    playwright.expect(values).to_be_visible()
+    playwright.expect(values).to_contain_text(expected_cache)
+    playwright.expect(values).to_contain_text(expected_engine)
+    playwright.expect(values).to_contain_text(expected_verdict)
+    spans = values.locator(":scope > span")
+    assert spans.count() >= 3
+    for i in range(spans.count()):
+        span = spans.nth(i)
+        playwright.expect(span).to_be_visible()
+        metrics = span.evaluate(
+            """el => {
+              const style = getComputedStyle(el);
+              return {
+                text: el.textContent,
+                overflowX: el.scrollWidth - el.clientWidth,
+                textOverflow: style.textOverflow,
+                whiteSpace: style.whiteSpace,
+              };
+            }"""
+        )
+        assert metrics["textOverflow"] != "ellipsis", metrics
+        assert metrics["overflowX"] <= 1, metrics
 
 
 def _build_sales_workbook() -> bytes:
@@ -204,6 +253,101 @@ def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
         ).click()
         playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
             "Summary · C8"
+        )
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_inspector_keeps_formula_values_verdict_and_chips_visible(
+    browser, tmp_path, language
+):
+    from openpyxl import Workbook
+
+    from linexcel.lazy_store import build_index
+
+    wb = Workbook()
+    ws_exec = wb.active
+    ws_exec.title = "Exec_Summary"
+    ws_exec["A9"] = "Ending Cash Balance"
+    ws_exec["B9"] = "=Cashflow!F7"
+
+    ws_cf = wb.create_sheet("Cashflow")
+    ws_cf["E7"] = "Net Closing Cash"
+    ws_cf["F7"] = 18574926.91
+
+    xlsx = tmp_path / "fy26_cash_mismatch.xlsx"
+    index = tmp_path / "index.sqlite"
+    wb.save(xlsx)
+    _inject_cached_value(xlsx, "xl/worksheets/sheet1.xml", "B9", "12345678")
+    build_index(xlsx, index)
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_indexed_workbook(page, xlsx, index, "FY26 Cash Review")
+
+    expected_verdict = (
+        "Differs from the cache" if language == "en" else "Différent du cache"
+    )
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_project(page, "p1")
+        open_cell_list(page)
+        page.locator("[data-node='Exec_Summary!B9']").click()
+
+        # 1. Nodes tab unified inspector.
+        detail = page.locator("#graph-preview")
+        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
+            "Ending Cash Balance"
+        )
+        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
+            "Exec_Summary · B9"
+        )
+        detail_formula = detail.locator(".graph-reader-heading .formula")
+        playwright.expect(detail_formula).to_be_visible()
+        playwright.expect(detail_formula).to_have_text("=Cashflow!F7")
+        _assert_unclipped_value_strip(
+            detail, "12345678", "18574926.91", expected_verdict
+        )
+        detail_chip = detail.locator(
+            ".formula-chips button.formula-chip[data-related='Cashflow!F7']"
+        )
+        playwright.expect(detail_chip).to_be_visible()
+
+        # 2. Graph tab unified inspector.
+        open_graph(page)
+        preview = page.locator("#graph-preview")
+        playwright.expect(preview).to_be_visible()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Ending Cash Balance"
+        )
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Exec_Summary · B9"
+        )
+        graph_formula = preview.locator(".graph-reader-heading .formula")
+        playwright.expect(graph_formula).to_be_visible()
+        assert graph_formula.evaluate("el => getComputedStyle(el).display") != "none"
+        playwright.expect(graph_formula).to_have_text("=Cashflow!F7")
+        _assert_unclipped_value_strip(
+            preview, "12345678", "18574926.91", expected_verdict
+        )
+
+        # No horizontal overflow.
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # Clickable formula reference chip navigates to Cashflow!F7.
+        graph_chip = preview.locator(
+            ".formula-chips button.formula-chip[data-related='Cashflow!F7']"
+        )
+        playwright.expect(graph_chip).to_be_visible()
+        graph_chip.click()
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Net Closing Cash"
+        )
+        playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
+            "Cashflow · F7"
         )
         assert not errors
     finally:

@@ -1,5 +1,6 @@
 """Reviewable user journeys across local sessions, data and portable reports."""
 
+import pytest
 import test_app_viewer_regressions as serve_tests
 from graph_test_helpers import (
     open_captures,
@@ -21,6 +22,27 @@ def test_first_real_content_is_near_the_top(app):
         "document.querySelector('#node-list [data-node]')"
         "?.getBoundingClientRect().top < innerHeight * 0.6"
     )
+    assert not errors
+
+
+@pytest.mark.parametrize("app", [(824, 768)], indirect=True)
+def test_index_panel_covers_the_page_and_escape_gives_it_back(app):
+    """Up to 1100 px the Index panel covers the page; the page behind is inert,
+    Escape closes the panel and focus returns to the button that opened it."""
+    page, _, errors, _, _ = app
+    open_cell_list(page)
+    index = page.locator("#workspace-menu")
+    assert page.locator("#rail-index").is_hidden()
+    index.click()
+    assert page.locator("#rail-index").is_visible()
+    assert page.locator("main").evaluate("e=>e.inert")
+    # Focus is on another control of the rail when Escape is pressed.
+    page.locator("#tab-graph").focus()
+    assert not index.evaluate("e=>e===document.activeElement")
+    page.keyboard.press("Escape")
+    assert page.locator("#rail-index").is_hidden()
+    assert not page.locator("main").evaluate("e=>e.inert")
+    assert index.evaluate("e=>e===document.activeElement")
     assert not errors
 
 
