@@ -9,6 +9,8 @@ a result carried from one to the next keeps its type.
 
 import datetime as dt
 import io
+import runpy
+from pathlib import Path
 
 import pytest
 import test_batch_source_regions
@@ -115,15 +117,14 @@ def types_book():
 
 @pytest.fixture(scope="module")
 def indexes(tmp_path_factory):
-    import validation_workbooks
-
+    stress = runpy.run_path(str(Path(__file__).parents[1] / "validation_workbooks.py"))
     folder = tmp_path_factory.mktemp("indexes")
     oracle = test_calculation_oracle.write_books(tmp_path_factory.mktemp("oracle"))
     sources = {path.stem: path.read_bytes() for path in oracle.glob("*.xlsx")}
     sources["types"] = types_book()
     sources["spill"] = contracts._saved_dynamic_spill()
     sources["anchor"] = test_batch_source_regions.dynamic_array_package()
-    sources["stress"] = validation_workbooks.build_stress_workbook()
+    sources["stress"] = stress["build_stress_workbook"]()
     built = {}
     for name, data in sources.items():
         path, built[name] = folder / f"{name}.xlsx", folder / f"{name}.sqlite"
