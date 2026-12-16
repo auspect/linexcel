@@ -120,10 +120,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distance from the target cell (breadth-first in `evaluate_node` as well as in
   the browser, so direct hop-1 sources always precede deeper leaves even past
   the 200-step presentation cap).
-- The investigation report of `linexcel serve` uses the colours, type sizes and
-  corner radii of the application: framed tables, monospaced formulas and cell
-  names, links to the selected cells as a row of buttons, and detailed evidence
-  that scrolls inside its frame. Its content is unchanged.
+- The investigation report of `linexcel serve` opens on a table of discrepancies:
+  for each cell its label, the expected (saved) and the computed value as the
+  workbook displays them, the difference and a verdict. One sentence says where
+  the difference starts, or why there is nothing to compare, and opens the trace
+  of the cell, source by source. The report left these discrepancies out. It
+  also lists those that a calculation met in cells nobody chose, and says how
+  many it leaves out. The table sorts by verdict, amount, percentage or place,
+  still without JavaScript, and each row becomes a list of facts on a phone.
+  The report uses the colours, type sizes and corner radii of the application.
+- A targeted calculation records which of the cells it read differ from their
+  saved result and where the differences start, in the `differences` field of
+  the result.
 - Workspace search (`graph_page` and the in-memory fallback) indexes
   `nearbyLabels` (row labels, column headers, merged headings, table headers
   and single-cell defined names) and formatted or rounded numeric values,

@@ -12,6 +12,7 @@ import hashlib
 import math
 import re
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -531,6 +532,47 @@ class _MissingFunctions:
             self.engine.register_function(stand_in, absent, min_args=0)
             self.names[name] = stand_in
         return self.names[name]
+
+
+#: Differing cells a result carries, and cells where a difference starts.
+_MAX_DIFFERENCES = 20
+
+
+def _differences(
+    node_id: str,
+    observed: dict[str, str],
+    consumers_first: list[str],
+    dependencies: dict[str, list[str]],
+    order: list[str],
+    differing_step: Callable[[str], dict],
+) -> dict[str, Any]:
+    """The cells a calculation read that differ from their saved result.
+
+    A difference *starts* at a cell when nothing that cell reads, through
+    ranges and names, differs. Read from the sources up, so each dependency is
+    looked at once. A cell of a cycle has no such order: it starts nothing.
+    """
+    differ = {nid for nid, found in observed.items() if found == "different"}
+    # Ranges and names that lead to a differing cell, or may: those of a cycle.
+    through = dependencies.keys() - set(consumers_first) - observed.keys()
+    starts: set[str] = set()
+    for nid in reversed(consumers_first) if differ else ():
+        reads = any(dep in differ or dep in through for dep in dependencies[nid])
+        if nid in differ:
+            if not reads:
+                starts.add(nid)
+        elif reads and nid not in observed:
+            through.add(nid)
+    others = [nid for nid in order if nid in differ and nid != node_id]
+    return {
+        "total": len(others),
+        "cells": [differing_step(nid) for nid in others[:_MAX_DIFFERENCES]],
+        "startTotal": len(starts),
+        "starts": [nid for nid in order if nid in starts][:_MAX_DIFFERENCES],
+        "uncompared": sum(
+            found == "unknown" and nid != node_id for nid, found in observed.items()
+        ),
+    }
 
 
 def evaluate_node(
@@ -1183,6 +1225,8 @@ def _evaluate_index(
     # that would recalculate volatile functions and break snapshot coherence.
     presented = {step["nodeId"]: step for step in steps}
     observed: dict[str, str] = {}
+    # Of the cells that differ only: a step of every cell would weigh too much.
+    readings: dict[str, dict] = {}
     for nid in [*formula_ids, *array_result_ids]:
         step = presented.get(nid)
         if step is None:
@@ -1227,20 +1271,23 @@ def _evaluate_index(
             if is_formula:
                 result["coverage"]["unsupportedFormulaCells"] += 1
             continue
-        step.update(
-            evaluationStatus="calculated",
-            calculatedValue=calculated,
-            calculatedValueKind=(
+        reading = {
+            "evaluationStatus": "calculated",
+            "calculatedValue": calculated,
+            "calculatedValueKind": (
                 "error"
                 if _excel_error_text(raw) is not None
                 else "array"
                 if isinstance(calculated, list)
                 else "scalar"
             ),
-            calculatedProvenance="targeted_recalculation",
-        )
-        step.update(_cache_comparison(node, raw, calculated, epoch))
-        observed[step["nodeId"]] = step.get("comparison", "unknown")
+            "calculatedProvenance": "targeted_recalculation",
+            **_cache_comparison(node, raw, calculated, epoch),
+        }
+        step.update(reading)
+        observed[nid] = reading["comparison"]
+        if reading["comparison"] == "different":
+            readings[nid] = reading
         if is_formula:
             result["coverage"]["calculatedFormulaCells"] += 1
         else:
@@ -1282,4 +1329,13 @@ def _evaluate_index(
         if isinstance(normalized, list)
         else "scalar"
     )
+    if compared is None and not result["volatile"]:
+        result["differences"] = _differences(
+            node_id,
+            observed,
+            topological,
+            reachable_deps,
+            bfs_order,
+            lambda nid: make_step(nid) | readings[nid],
+        )
     return result

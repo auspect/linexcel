@@ -17,8 +17,9 @@ from itertools import islice
 from typing import Any
 
 from linexcel.catalog_lineage import Traversal, range_node, unstored_cell
+from linexcel.facts import external_label
 from linexcel.lazy_store import WorkbookIndex
-from linexcel.refs import Rect, quote_sheet
+from linexcel.refs import Rect
 
 #: A range that holds more cells than this is one node: of its cells, only the
 #: formulas are visited, for the others have no source of their own.
@@ -185,11 +186,6 @@ def readers_of_workbook(
             if fact["filename"] == name
         ]
         yield position, node, formula, list(dict.fromkeys(sources))
-
-
-def external_label(workbook: str, sheet: str, address: str) -> str:
-    """A place in another workbook, spelt as Excel does: ``'[b.xlsx]S'!A1``."""
-    return f"{quote_sheet(f'[{workbook}]{sheet}')}!{address}"
 
 
 def link_cache(store: WorkbookIndex, nid: str) -> dict[str, Any] | None:
