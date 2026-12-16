@@ -482,7 +482,7 @@ def _diff(request: Request) -> Reply:
         if comparison.removed and comparison.added:
             warnings.append(_ONE_SIDED)
         # Room is kept for what only the search can tell.
-        maybe = (_UPSET,) if "result" in asked else (_UPSET, _RESULTS)
+        maybe = (_COLUMNS,) if "result" in asked else (_COLUMNS, _RESULTS)
         reply = Draft(
             cursors,
             old.snapshot,
@@ -490,7 +490,7 @@ def _diff(request: Request) -> Reply:
             (*warnings, *maybe),
             new.snapshot,
         ).page(_chosen(rows, request))
-        seen = {_UPSET: comparison.upset, _RESULTS: comparison.unasked}
+        seen = {_COLUMNS: comparison.columns_moved, _RESULTS: comparison.unasked}
         kept = tuple(text for text in reply.warnings if seen.get(text, True))
         return replace(reply, warnings=kept)
 
@@ -499,10 +499,10 @@ _ONE_SIDED = Advice(
     "The cells of a sheet found in one version only are not listed. If a sheet was "
     "renamed, pair its two names, as in --renamed Old=New."
 )
-_UPSET = (
-    "Most of the cells compared in a sheet differ. If a column was inserted or "
-    "deleted there, the cells after it are compared at their address, not with the "
-    "ones they come from."
+_COLUMNS = (
+    "In a sheet, most of the changed cells hold what another cell of their row held: "
+    "a column was probably inserted or deleted. The cells after it are compared at "
+    "their address, not with the ones they come from."
 )
 _RESULTS = Advice(
     "Saved results changed too, where the formula did not: list them with "

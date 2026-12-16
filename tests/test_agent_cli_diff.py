@@ -333,6 +333,88 @@ def test_rows_of_few_values_that_were_edited_did_not_move(agent):
     assert {item["change"] for item in reply["items"]} == {"changed"}
 
 
+def test_a_row_deleted_among_rows_of_few_values_is_the_only_one(agent):
+    """An edit far below keeps the rows from matching back from the end."""
+    chance = random.Random(5)
+    old = {f"A{row}": chance.randrange(1, 6) for row in range(1, 2_001)}
+    old |= {"A700": 1, "A701": 2, "A702": 4}  # One row only can have gone.
+    old["C1"] = ("=A1000+SUM(A600:A800)", 1)
+    new = {"C1": ("=A999+SUM(A600:A799)", 1)}
+    for row in range(1, 2_000):
+        new[f"A{row}"] = old[f"A{row + (row >= 700)}"]
+    new["A1500"] = old["A1501"] % 5 + 1
+    reply = compare(agent, {"S": old}, {"S": new})
+    assert ids(reply) == ["S!700:700", "S!A1500"]
+    back = agent.run("diff", "new.xlsx", "old.xlsx", "--limit", 200)
+    assert ids(back) == ["S!700:700", "S!A1501"]
+
+
+@pytest.mark.parametrize("values", [2, 5, 10, 1_000])
+def test_rows_of_few_values_move_only_where_they_did(values):
+    """Blocks that came or went with edits far away, and rows typed again."""
+    chance = random.Random(values)
+
+    def marks(size):
+        return [chance.randrange(1, values + 1) for _ in range(size)]
+
+    def found(old, new):
+        rows = [array("q", range(1, len(side) + 1)) for side in (old, new)]
+        result = align(rows[0], array("q", old), rows[1], array("q", new))
+        assert result.tail is None
+        return result.cuts
+
+    for size in (1, 5, 60, 600):
+        for _ in range(8):
+            old = marks(3_000)
+            at = chance.randrange(200, 1_500)
+            without = old[:at] + old[at + size :]
+            edited = at + chance.randrange(300, 700)
+            without[edited] = without[edited] % values + 1
+            for before, after, sign in ((old, without, -1), (without, old, 1)):
+                (cut,) = found(before, after)
+                assert cut.rows == sign * size
+                # Where rows read alike, another place can describe it as well.
+                start = cut.old - 1
+                longer, first = (old, start) if sign < 0 else (old, cut.new - 1)
+                shorter = longer[:first] + longer[first + size :]
+                differ = [
+                    n
+                    for n, pair in enumerate(zip(shorter, without))
+                    if pair[0] != pair[1]
+                ]
+                assert len(differ) <= 4 and differ[-1] == edited
+    for _ in range(30):
+        old = marks(2_000)
+        at = chance.randrange(100, 1_700)
+        assert found(old, old[:at] + marks(200) + old[at + 200 :]) == []
+
+
+@pytest.mark.parametrize("period", [2, 7, 12, 50])
+@pytest.mark.parametrize("size", [400, 2_500, 9_000])
+def test_rows_that_come_round_again_move_only_where_they_did(period, size):
+    """Months or weekdays: a year further on, every row reads the same."""
+    chance = random.Random(period + size)
+
+    def found(old, new):
+        rows = [array("q", range(1, len(side) + 1)) for side in (old, new)]
+        return align(rows[0], array("q", old), rows[1], array("q", new)).cuts
+
+    old = [row % period + 1 for row in range(size)]
+    for _ in range(40):
+        at = chance.randrange(50, size - 250)
+        typed = chance.randrange(1, 60)
+        edited = list(old)
+        for row in range(at, at + typed):
+            edited[row] = chance.randrange(1, period + 1)
+        edited[at + 150] = period + 1
+        assert found(old, edited) == []
+        rows = chance.randrange(1, period)  # A whole turn would show nowhere.
+        without = old[:at] + old[at + rows :]
+        without[at + 100] = period + 1
+        (cut,) = found(old, without)
+        assert cut.rows == -rows and 0 <= cut.old - 1 - at < 10
+
+
 def test_a_row_added_under_rows_that_read_like_it_is_the_last(agent):
     """It moves no reference: Excel leaves the total as it was."""
     cells = {f"A{row}": row % 3 for row in range(1, 101)}
@@ -386,7 +468,18 @@ def test_a_sheet_that_differs_almost_everywhere_is_said(agent):
         new[f"B{row}"] = -row
     reply = compare(agent, {"S": old}, {"S": new}, "--limit", 10)
     assert any("column" in warning for warning in reply["warnings"])
+    back = agent.run("diff", "new.xlsx", "old.xlsx", "--limit", 10)
+    assert any("column" in warning for warning in back["warnings"])
     reply = compare(agent, {"S": old}, {"S": old | {"B4": 0, "C4": 0}})
+    assert reply["warnings"] == []
+
+
+@pytest.mark.parametrize("limit", [5, 200])
+def test_a_block_of_edits_is_not_taken_for_a_column(agent, limit):
+    old = {f"{c}{row}": row * 7 + ord(c) for row in range(1, 301) for c in "AB"}
+    new = old | {f"{c}{row}": -row - ord(c) for row in range(1, 16) for c in "AB"}
+    reply = compare(agent, {"S": old}, {"S": new}, "--limit", limit)
+    assert len(reply["items"]) == min(limit, 30)
     assert reply["warnings"] == []
 
 
@@ -467,6 +560,16 @@ def test_a_sheet_renamed_in_another_case_is_the_same_sheet(agent):
         ("abcde f", "abcde Xf", [(7, 7, 1)], None),
         ("abcdeX f", "abcde f", [(6, 6, -1)], None),
         ("abcde Xf", "abcde f", [(7, 7, -1)], None),
+        # A block that came, and as many rows that went a little after.
+        (
+            "".join(map(chr, range(1_000, 1_300))),
+            "".join(map(chr, range(1_000, 1_100)))
+            + "ZZZZZ"
+            + "".join(map(chr, range(1_100, 1_130)))
+            + "".join(map(chr, range(1_135, 1_300))),
+            [(101, 101, 5), (131, 136, -5)],
+            None,
+        ),
         # Found however many rows did not match before it.
         (
             "ABCDEFGH" * 300 + "".join(map(chr, range(1_000, 3_500))),
@@ -563,8 +666,9 @@ def test_rows_not_matched_in_time_are_an_error_with_a_retry(agent, monkeypatch):
     gc.collect()  # Nothing is left reading an index that is closed.
 
 
+@pytest.mark.parametrize("first", [True, False])
 def test_the_snapshot_compared_outlives_the_build_of_the_new_version(
-    agent, monkeypatch
+    agent, monkeypatch, first
 ):
     """Nothing names it once its workbook changed: the next build deletes it.
 
@@ -584,10 +688,11 @@ def test_the_snapshot_compared_outlives_the_build_of_the_new_version(
         delete(paths, *seconds)
 
     monkeypatch.setattr(file_index, "delete_released", watched)
+    sides = ["@" + snapshot, str(book)]
     request = Request(
         "diff",
-        "@" + snapshot,
-        new_workbook=str(book),
+        sides[not first],
+        new_workbook=sides[first],
         data_dir=str(agent.folder / "data"),
         limit=1,
     )

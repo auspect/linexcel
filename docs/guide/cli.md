@@ -138,10 +138,12 @@ compares: rows inserted in the middle of a sheet are one change of the kind
 `rows`, such as `Data!10:11`, and the cells below are matched with the ones
 they come from, named in `was`. A formula is listed when it is not what Excel
 would have made of the old one. Rows are matched by the values typed in them,
-up to 20,000 rows away. Among rows that are alike, or that hold nothing but
-formulas whose references all moved, inserted rows are not recognized and the
-cells are compared at their address. So are the cells of a sheet where columns
-were inserted: a warning says when most cells of a sheet differ.
+up to 20,000 rows away: the fewer values a sheet has, the more rows have to
+match before they are said to have moved. Where they say too little, as rows
+that are alike or that hold nothing but formulas whose references all moved,
+inserted rows are not recognized and the cells are compared at their address.
+So are the cells of a sheet where columns were inserted or deleted: a warning
+says when the changed cells hold what another cell of their row held.
 
 Sheets are matched by name. One found in a single version is one change,
 without its cells. If it was renamed, say so:

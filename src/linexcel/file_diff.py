@@ -11,11 +11,14 @@ made of the old one: only a change somebody made is left.
 
 from __future__ import annotations
 
+import math
+import random
 import re
 import sqlite3
 import time
 from array import array
 from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
@@ -40,22 +43,24 @@ ON_REQUEST = ("result",)
 
 #: Rows looked at ahead for the one that should be here.
 _LOOK_AHEAD = 20_000
-#: Rows around that show a row was changed in place.
-_NEAR = 3
-#: Rows that have to match after one found that far, and after one found farther.
+#: Rows that have to match right after one found that far, and after one found
+#: farther, before what follows them is weighed.
 _CLOSE, _CONFIRM = 10, (1, 3)
-#: Rows ahead that say whether they moved: rows that take few values match a few
-#: others anywhere by chance, and most of those beside them only in their place.
-_AROUND = 128
-#: Places compared that far for one row. Where more look right, none is.
-_TRIES = 32
+#: Rows weighed ahead, and places weighed for one row.
+_AROUND, _TRIES = 128, 512
+#: A row in its place differs that often, where edits were made.
+_EDITED = 0.1
+#: Rows that say how common a mark is.
+_SAMPLE = 2_000
+#: Rows always looked at, and how far evidence can fall before it stops.
+_NEAR, _MARGIN = 3, 5
 #: Rows that match in a row before the search looks as far as at first again.
 _SETTLED = 1_000
 #: Seconds that matching the rows can take past the time allowed. An index just
 #: built can leave none, and the next call would have to match them all the same.
 GRACE = 5
-#: Cells that differ before a sheet is said to differ almost everywhere.
-_MANY = 10
+#: Cells that moved along their row before a column is said to have come or gone.
+_MANY = 5
 _ROWS = re.compile(
     r"(?P<c1>\$?[A-Za-z]{1,3})?(?P<a1>\$?)(?P<r1>[1-9]\d*)"
     r"(?::(?P<c2>\$?[A-Za-z]{1,3})?(?P<a2>\$?)(?P<r2>[1-9]\d*))?"
@@ -119,8 +124,9 @@ def align(
 
     ``rows`` are the numbers of the rows that hold something and ``marks``
     what tells one from another. A row whose mark changed is taken for the
-    same row, unless the rows around show that others came or went. ``check``
-    can stop the search, which is called before each one.
+    same row, unless those after it show that others came or went: they have to
+    match elsewhere, and more tellingly than they would by chance. ``check`` can
+    stop the search, which is called before each one.
     """
     olds, news = len(old_rows), len(new_rows)
     i = j = offset = 0
@@ -143,6 +149,7 @@ def align(
         ):
             end_i, end_j = end_i - 1, end_j - 1
     cuts: list[Cut] = []
+    misses = matches = 0
 
     def follow(a: int, b: int) -> bool:
         """Whether the rows after two that match do too, as far apart."""
@@ -157,18 +164,90 @@ def align(
                 return False
         return True
 
-    def agreeing(a: int, apart: int) -> int:
-        """How many of the rows from an old one on are where ``apart`` puts them."""
-        count = 0
-        for at in range(a, min(olds, a + _AROUND)):
-            place = old_rows[at] + apart
-            b = bisect_left(new_rows, place)
-            count += b < news and new_rows[b] == place and new_marks[b] == old_marks[at]
-        return count
+    # Drawn, not one row in so many: rows can come round at the same pace.
+    sample = new_marks
+    if news > _SAMPLE:
+        sample = random.Random(0).choices(new_marks, k=_SAMPLE)
+    common = Counter(sample)
+    #: How far apart the last rows are: where all blocks together lead.
+    last = new_rows[-1] - old_rows[-1] if olds and news else 0
+    weights: dict[int, tuple[float, float]] = {}
+    #: How unlikely it is, over the sheet, that rows alike are not the same.
+    doubt = math.log(max(olds, news, 1))
 
-    def moved(a: int, b: int) -> bool:
-        """Whether more rows match if these two do than if none moved here."""
-        return agreeing(a, new_rows[b] - old_rows[a]) > agreeing(a, offset)
+    def weight(mark: int) -> tuple[float, float]:
+        """What a row says for a place, when it matches there and when not.
+
+        Two rows that hold the same amount are one row; two that hold the same
+        rating say little. These are the logarithms of how much likelier each
+        is in the right place than in another.
+        """
+        if mark not in weights:
+            if len(weights) >= _SAMPLE:
+                weights.clear()
+            share = max(1, common[mark]) / len(sample)
+            weights[mark] = (
+                math.log((1 - _EDITED) / share),
+                min(0.0, math.log(_EDITED / max(1 - share, _EDITED))),
+            )
+        return weights[mark]
+
+    def evidence(a: int, apart: int, enough: float = math.inf) -> float:
+        """How much the rows from an old one on say that they are ``apart``.
+
+        As far as they say more: past another block, they are elsewhere.
+        """
+        best = total = 0.0
+        b = bisect_left(new_rows, old_rows[a] + apart)
+        for at in range(a, min(olds, a + _AROUND)):
+            place, mark = old_rows[at] + apart, old_marks[at]
+            while b < news and new_rows[b] < place:
+                b += 1
+            known = weights.get(mark) or weight(mark)
+            if b < news and new_rows[b] == place and new_marks[b] == mark:
+                total += known[0]
+                best = max(best, total)
+                if best >= enough:
+                    break
+            else:
+                total += known[1]
+                if total < best - doubt - _MARGIN:
+                    break
+        return best
+
+    def needed(rows: int) -> float:
+        """The evidence a block takes, for chance alone to give it hardly ever.
+
+        The longer it is, the more there are like it, but for the one that ends
+        where the sheet does; and the more rows were looked for in vain, the
+        more often chance was tried.
+        """
+        others = 0.0 if offset + rows == last else math.log(2 * abs(rows))
+        return doubt + others + 2 * math.log(1 + misses)
+
+    def alike(at: int, apart: int) -> bool:
+        b = bisect_left(new_rows, place := old_rows[at] + apart)
+        return b < news and new_rows[b] == place and new_marks[b] == old_marks[at]
+
+    def typed_over(a: int) -> range | None:
+        """The rows from an old one on, up to where they match in place again."""
+        total, end = 0.0, a
+        for at in range(a, min(olds, a + _AROUND)):
+            total += weight(old_marks[at])[0 if alike(at, offset) else 1]
+            if total <= 0:
+                total, end = 0.0, at + 1
+            elif total >= needed(1):
+                return range(a, end)
+        return None
+
+    def simpler(typed: range, a: int, rows: int) -> bool:
+        """Whether rows typed over tell less of a story than a block does.
+
+        If what follows is in its place, as many rows went as came.
+        """
+        ahead = range(a, min(olds, a + len(typed)))
+        left = sum(not alike(at, offset + rows) for at in ahead)
+        return sum(not alike(at, offset) for at in typed) <= 2 * abs(rows) + left
 
     def block(a: int, b: int, rows: int) -> Cut:
         """The rows that came or went before two that match.
@@ -187,35 +266,26 @@ def align(
             at = old_rows[i]
         return Cut(at, at + offset, rows)
 
-    def in_place(a: int, b: int) -> bool:
-        """Whether the next rows are where they were."""
-        near = {}
-        for step in range(1, _NEAR + 1):
-            if b + step < news:
-                near[new_rows[b + step]] = new_marks[b + step]
-        return any(
-            a + step < olds
-            and near.get(old_rows[a + step] + offset) == old_marks[a + step]
-            for step in range(1, _NEAR + 1)
-        )
+    def places(i: int, j: int, ahead: int) -> Iterator[tuple[int, int]]:
+        """Rows that may be the same: the old one further on, or the new one."""
+        here, there = old_rows[i] + offset, new_rows[j]
+        for mark, marks, start, stop, came in (
+            (old_marks[i], new_marks, j, min(end_j, j + ahead), True),
+            (new_marks[j], old_marks, i, min(end_i, i + ahead), False),
+        ):
+            tries = 0
+            while start < stop and tries < _TRIES:
+                try:
+                    start = marks.index(mark, start, stop)
+                except ValueError:
+                    break
+                a, b = (i, start) if came else (start, j)
+                farther = new_rows[b] > here if came else old_rows[a] + offset > there
+                if farther and follow(a, b):
+                    tries += 1
+                    yield a, b
+                start += 1
 
-    def find(
-        marks: array, mark: int, start: int, stop: int, near: Callable, sure: Callable
-    ) -> int:
-        tries = 0
-        while start < stop and tries < _TRIES:
-            try:
-                start = marks.index(mark, start, stop)
-            except ValueError:
-                break
-            if near(start):
-                if sure(start):
-                    return start
-                tries += 1
-            start += 1
-        return -1
-
-    misses = matches = 0
     while i < end_i and j < end_j:
         here, there = old_rows[i] + offset, new_rows[j]
         if here == there and old_marks[i] == new_marks[j]:
@@ -224,32 +294,24 @@ def align(
                 misses = 0
             continue
         matches = 0
-        if not in_place(i, j):
+        stay = evidence(i, offset, needed(1))
+        if stay < needed(1):
             check()
             # Where nothing matches any more, looking far for every row would
             # cost the square of the sheet.
             ahead = max(_NEAR, _LOOK_AHEAD // (1 + misses))
-            k = find(
-                new_marks,
-                old_marks[i],
-                j,
-                min(end_j, j + ahead),
-                lambda b: new_rows[b] > here and follow(i, b),
-                lambda b: moved(i, b),
-            )
-            m = -1
-            if k < 0:
-                m = find(
-                    old_marks,
-                    new_marks[j],
-                    i,
-                    min(end_i, i + ahead),
-                    lambda a: old_rows[a] + offset > there and follow(a, j),
-                    lambda a: moved(a, j),
-                )
-            if k >= 0 or m >= 0:
-                a, b = (i, k) if k >= 0 else (m, j)
+            found, best = None, 0.0
+            typed: range | None = range(-1, 0)  # Not looked at yet.
+            for a, b in places(i, j, ahead):
                 rows = new_rows[b] - (old_rows[a] + offset)
+                gain = evidence(a, offset + rows) - needed(rows)
+                if gain > stay and gain > best:
+                    if typed is not None and typed.start < 0:
+                        typed = typed_over(i)
+                    if typed is None or not simpler(typed, a, rows):
+                        found, best = (a, b, rows), gain
+            if found:
+                a, b, rows = found
                 cuts.append(block(a, b, rows))
                 offset += rows
                 i, j, misses = a, b, 0
@@ -388,8 +450,8 @@ class Comparison:
         self.late = late
         #: Whether results were seen to change without being asked for.
         self.unasked = False
-        #: Whether most cells seen of some sheet differ.
-        self.upset = False
+        #: Per sheet, whether most changes are values that moved along their row.
+        self._slid: dict[str, bool] = {}
         before, after = old.sheets(), new.sheets()
         #: ``(old, new)`` details of each sheet there is in both versions.
         self.pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
@@ -406,6 +468,8 @@ class Comparison:
                 self.added.append(sheet)
         self.removed = list(before.values())
         self.alignments: dict[str, Alignment] = {}
+        #: Per sheet, the cells changed and those that moved along their row.
+        self._counts: defaultdict[str, tuple[int, int]] = defaultdict(lambda: (0, 0))
         self.books = [
             {
                 book["bookKey"]: book["filename"]
@@ -516,7 +580,6 @@ class Comparison:
         alignment = self.alignments[old["name"].casefold()]
         last = after or (0, 0, 0, 0)
         row, offset = 1, 0  # In the new version.
-        self._seen = self._differ = 0
         ends = []
         for side, sheet in ((self.old, old), (self.new, new)):
             with side.reading() as store:
@@ -542,6 +605,10 @@ class Comparison:
                 yield key, self._block(old, new, cut)
             offset += cut.rows
             row = cut.new + max(0, cut.rows)
+
+    @property
+    def columns_moved(self) -> bool:
+        return any(self._slid.values())
 
     def _block(
         self, old: dict[str, Any], new: dict[str, Any], cut: Cut
@@ -577,18 +644,29 @@ class Comparison:
             (cell[:2], cell)
             for cell in self.new.read("compared_cells", new["name"], top, bottom)
         )
+        at, held, differ, slid = 0, (set(), set()), *self._counts[old["name"]]
         for (row, column), was, now in _merged(before, after):
             if not (was and now):
                 lacking = new if was else old
                 if lacking["status"] != "complete":
                     continue  # Not read, perhaps.
             kind = self._changed(old["name"], was, now)
-            self._seen += 1
             if kind is None:
                 continue
-            self._differ += kind != "result"
-            if self._differ >= _MANY and 2 * self._differ > self._seen:
-                self.upset = True
+            if kind != "result":
+                if row != at:
+                    at, held = row, (set(), set())
+                # What one version holds here, the other held to the left.
+                slid += any(
+                    cell and cell[3] and cell[3] in others
+                    for cell, others in ((was, held[1]), (now, held[0]))
+                )
+                for cell, values in zip((was, now), held, strict=True):
+                    if cell and cell[3]:
+                        values.add(cell[3])
+                differ += 1
+                self._counts[old["name"]] = differ, slid
+                self._slid[old["name"]] = slid >= _MANY and 2 * slid >= differ
             if kind not in self.kinds:
                 self.unasked |= kind == "result"
                 continue

@@ -654,9 +654,9 @@ class FileIndexes:
         # Publication writes the path record before creating its index folder.
         # Only consider folders already present when we start reading records.
         folders = list((self.root / "indexes").glob("*"))
-        # The other of two workbooks compared, given by its snapshot: its own path
-        # can hold other bytes now.
-        named = {_key(self.held.snapshot)} if self.held else set()
+        # A workbook asked for by its snapshot: its own path can hold other bytes.
+        asked = (self.request.workbook, self.request.new_workbook)
+        named = {_key(book[1:]) for book in asked if book and book.startswith("@")}
         for record in (self.root / "paths").glob("*.json"):
             try:
                 text = once_released(lambda record=record: record.read_bytes(), 0.5)
