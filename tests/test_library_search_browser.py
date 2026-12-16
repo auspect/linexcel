@@ -370,77 +370,33 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
             assert "0 synthetic links" in english_counts
             page.locator("#ui-language").select_option("fr")
             # Changing the language remounts the graph: its cards are drawn one
-            # animation frame later and fitted one frame after that. Reading
-            # the minimap before then found no node, skipped the zoom and
-            # dragged a viewport that the first fit then replaced.
+            # animation frame later and fitted one frame after that.
             page.wait_for_function(
                 """() => {
                   const canvas = document.querySelector('.library-graph-canvas');
-                  const minimap = canvas?.querySelector('.react-flow__minimap');
-                  if (!minimap) return false;
-                  const drawn = minimap.querySelectorAll(
-                    '.react-flow__minimap-node').length;
-                  return minimap.querySelector('title')?.textContent
-                      === 'Carte du graphe'
-                    && drawn > 0
-                    && drawn === canvas.querySelectorAll('.react-flow__node').length
+                  if (!canvas) return false;
+                  const zoom = canvas.querySelector(
+                    '.react-flow__controls button[aria-label="Agrandir"]'
+                  );
+                  return !!zoom
+                    && canvas.querySelectorAll('.react-flow__node').length > 0
                     && canvas.querySelector('.react-flow__viewport').style.transform
                       !== 'translate(0px, 0px) scale(1)';
                 }"""
+            )
+            assert (
+                page.locator(".library-graph-canvas .react-flow__minimap").count() == 0
             )
             assert (
                 page.locator(".library-graph-canvas .flow-card.is-selected").count()
                 == 0
             )
             if viewport[0] == 390:
-                minimap = page.locator(".library-graph-canvas .react-flow__minimap")
-                for node in minimap.locator(".react-flow__minimap-node").all():
-                    node_box = node.bounding_box()
-                    minimap_box = minimap.bounding_box()
-                    assert node_box["x"] >= minimap_box["x"]
-                    assert node_box["x"] + node_box["width"] <= (
-                        minimap_box["x"] + minimap_box["width"] + 1
-                    )
-                    assert node_box["y"] >= minimap_box["y"]
-                    assert node_box["y"] + node_box["height"] <= (
-                        minimap_box["y"] + minimap_box["height"] + 1
-                    )
-                    zoom = page.locator(
-                        ".library-graph-canvas .react-flow__controls"
-                    ).get_by_role("button", name="Agrandir")
-                    for _ in range(3):
-                        zoom.click()
-                svg = minimap.locator("svg")
-                drag_state = svg.evaluate(
-                    """element => {
-                      const path = element.querySelector('.react-flow__minimap-mask');
-                      const match = [...path.getAttribute('d').matchAll(
-                        /M([-\\d.]+),([-\\d.]+)h([-\\d.]+)v([-\\d.]+)/g
-                      )][1];
-                      const point = element.createSVGPoint();
-                      point.x = Number(match[1]) + Number(match[3]) / 2;
-                      point.y = Number(match[2]) + Number(match[4]) / 2;
-                      const center = point.matrixTransform(element.getScreenCTM());
-                      return { x: center.x, y: center.y, maskX: Number(match[1]),
-                        svgWidth: element.getBoundingClientRect().width,
-                        viewBoxWidth: element.viewBox.baseVal.width };
-                    }"""
-                )
-                page.mouse.move(drag_state["x"], drag_state["y"])
-                page.mouse.down()
-                page.mouse.move(drag_state["x"] + 20, drag_state["y"], steps=4)
-                page.mouse.up()
-                after_mask_x = svg.evaluate(
-                    """element => Number([...element.querySelector(
-                      '.react-flow__minimap-mask'
-                    ).getAttribute('d').matchAll(/M([-\\d.]+),([-\\d.]+)h/g)][1][1])"""
-                )
-                moved_pixels = (
-                    (after_mask_x - drag_state["maskX"])
-                    * drag_state["svgWidth"]
-                    / drag_state["viewBoxWidth"]
-                )
-                assert 15 <= moved_pixels <= 25
+                zoom = page.locator(
+                    ".library-graph-canvas .react-flow__controls"
+                ).get_by_role("button", name="Agrandir")
+                for _ in range(3):
+                    zoom.click()
                 label = page.locator(
                     ".library-graph-canvas .react-flow__edge-text"
                 ).first.bounding_box()
@@ -874,11 +830,8 @@ def test_pin_unpin_and_direction_changes_replace_the_lineage_verdict(browser):
         page.locator(".library-verdict.is-incomplete").wait_for()
         assert page.locator(".library-verdict.is-complete").count() == 0
         page.get_by_label("Sens").select_option("downstream")
-        page.wait_for_timeout(100)
-        summary = page.locator(".library-trace-summary").inner_text()
-        assert "En aval" in summary, (
-            f"summary={summary!r}; requests={requests}; "
-            f"trace={page.locator('.library-trace li').all_inner_texts()}"
+        playwright.expect(page.locator(".library-trace-summary")).to_contain_text(
+            "En aval"
         )
         assert any(
             "direction=downstream" in path
@@ -1223,10 +1176,21 @@ def test_scoped_attachment_waits_for_catalog_before_loading_links(browser):
             }
         )
         page.locator(".library-attachment-actions button").first.wait_for()
-        for _ in range(60):
-            if scoped_link_calls["ready"]:
-                break
-            page.wait_for_timeout(100)
+        # While status reports "building", links must stay deferred and never fetch.
+        playwright.expect(page.locator(".library-catalog-state")).to_contain_text(
+            "Mise à jour en cours", timeout=15000
+        )
+        playwright.expect(page.locator(".library-links")).to_contain_text(
+            "Les liens apparaîtront lorsque l’indexation sera terminée.",
+            timeout=15000,
+        )
+        # Wait for the actual ready UI state rather than a fixed wall-clock loop.
+        playwright.expect(page.locator(".library-catalog-state")).to_contain_text(
+            "À jour", timeout=25000
+        )
+        playwright.expect(page.locator(".library-links")).to_contain_text(
+            "Aucun lien dans cette portée.", timeout=25000
+        )
         assert scoped_status_calls["count"] >= 5
         assert scoped_link_calls == {"pending": 0, "ready": 1}
         assert not any(
@@ -1235,5 +1199,234 @@ def test_scoped_attachment_waits_for_catalog_before_loading_links(browser):
         )
         assert page.locator(".library-attachment-actions button").count() == 2
         assert page.get_by_role("alert").count() == 0
+    finally:
+        page.close()
+
+
+def test_library_lineage_minimap_drag_pans_large_desktop_graph(browser):
+    """Desktop graphs with 15+ nodes render the MiniMap and support dragging it."""
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
+    revisions = [
+        {
+            "projectId": f"{index:032x}",
+            "sha256": f"{index + 1:064x}",
+            "id": f"{index:032x}:{index + 1:064x}",
+        }
+        for index in range(1, 17)
+    ]
+    nodes = [
+        {
+            "id": f"node-{index}",
+            "filename": f"book-{index:02d}.xlsx",
+            "projectId": rev["projectId"],
+            "revision": rev,
+            "sheet": "S",
+            "address": f"A{index}",
+            "kind": "input" if index == 1 else "formula",
+            "value": index * 10,
+        }
+        for index, rev in enumerate(revisions, start=1)
+    ]
+    edges = [
+        {
+            "source": f"node-{index + 1}",
+            "target": f"node-{index}",
+            "kind": "cell_reference",
+        }
+        for index in range(1, len(nodes))
+    ]
+    hit = {
+        "kind": "cell",
+        "filename": "book-16.xlsx",
+        "revision": revisions[-1],
+        "sheet": "S",
+        "address": "A16",
+        "value": 160,
+        "valueProvenance": "saved_cache",
+        "labels": [],
+        "formula": "=A15+10",
+        "handle": "lx1.large",
+    }
+
+    def handle(route):
+        url = route.request.url
+        if url.endswith(("app-graph.js", "app-graph.css")):
+            asset = APP.parent / url.rsplit("/", 1)[-1]
+            route.fulfill(
+                body=asset.read_text(encoding="utf-8"),
+                content_type="text/css"
+                if asset.suffix == ".css"
+                else "application/javascript",
+            )
+            return
+        path = url.split("/mounted/", 1)[-1]
+        if not path:
+            route.fulfill(
+                body=APP.read_text(encoding="utf-8"), content_type="text/html"
+            )
+            return
+        if path == "api/config":
+            body = {
+                "limits": {"memoryMb": 1024, "uploadMb": 64, "retentionDays": 7},
+                "uploads": {"chunkBytes": 8388608},
+            }
+        elif path == "api/projects":
+            body = {"projects": []}
+        elif path == "api/library/attachments":
+            body = {"attachments": []}
+        elif path.startswith("api/library/status"):
+            body = {
+                "buildState": {"status": "ready"},
+                "stale": False,
+                "revisions": [
+                    {
+                        "projectId": rev["projectId"],
+                        "filename": f"book-{index:02d}.xlsx",
+                        "revision": rev,
+                    }
+                    for index, rev in enumerate(revisions, start=1)
+                ],
+            }
+        elif path.startswith("api/library/links"):
+            body = {"links": []}
+        elif path.startswith("api/library/search"):
+            body = {
+                "results": [hit],
+                "generation": "generation-large",
+                "pagination": {
+                    "offset": 0,
+                    "limit": 50,
+                    "matched": 1,
+                    "hasMore": False,
+                },
+                "coverage": {"complete": True, "capsHit": []},
+                "trace": {
+                    "schemaVersion": "linexcel.search.v1",
+                    "tool": "search_catalog",
+                    "terms": ["book"],
+                    "normalization": "NFD fold; word tokens; AND",
+                    "scope": {"project": None, "revision": None, "kinds": ["cell"]},
+                    "revisions": revisions,
+                    "generation": "generation-large",
+                    "backend": "fts5",
+                    "counts": {"eligibleEntries": 16, "matched": 1, "returned": 1},
+                    "capsHit": [],
+                    "durationMs": 5,
+                    "complete": True,
+                },
+            }
+        elif path.startswith("api/library/lineage"):
+            body = {
+                "nodes": nodes,
+                "edges": edges,
+                "boundaries": [{"nodeId": "node-1", "reason": "input_constant"}],
+                "coverage": {
+                    "complete": True,
+                    "exhaustive": True,
+                    "boundaries": ["input_constant"],
+                    "capsHit": [],
+                    "nodesReturned": len(nodes),
+                    "edgesReturned": len(edges),
+                },
+                "trace": {
+                    "schemaVersion": "linexcel.lineage.v1",
+                    "direction": "upstream",
+                    "generation": "generation-large",
+                    "revisions": revisions,
+                    "counts": {"nodes": len(nodes), "edges": len(edges)},
+                    "durationMs": 6,
+                    "capsHit": [],
+                    "complete": True,
+                },
+            }
+        else:
+            route.fulfill(status=404, json={"message": "unknown route"})
+            return
+        route.fulfill(body=json.dumps(body), content_type="application/json")
+
+    page.route("**/*", handle)
+    try:
+        page.goto("http://localhost/mounted/")
+        page.wait_for_function(
+            "document.querySelector('#connection')?.dataset.state === 'ok'"
+        )
+        page.locator(".library-search-trigger").click()
+        page.locator("#library-search-query").fill("book")
+        page.get_by_role("button", name="Rechercher", exact=True).last.click()
+        page.get_by_role(
+            "button", name="Afficher la piste pour book-16.xlsx S!A16"
+        ).first.click()
+        page.locator(".library-verdict").wait_for()
+        page.wait_for_function(
+            """() => {
+              const canvas = document.querySelector('.library-graph-canvas');
+              const minimap = canvas?.querySelector('.react-flow__minimap');
+              if (!minimap) return false;
+              const drawn = minimap.querySelectorAll(
+                '.react-flow__minimap-node'
+              ).length;
+              return minimap.querySelector('title')?.textContent === 'Carte du graphe'
+                && drawn === 16
+                && drawn === canvas.querySelectorAll('.react-flow__node').length
+                && canvas.querySelector('.react-flow__viewport').style.transform
+                  !== 'translate(0px, 0px) scale(1)';
+            }"""
+        )
+        minimap = page.locator(".library-graph-canvas .react-flow__minimap")
+        minimap_box = minimap.bounding_box()
+        for node in minimap.locator(".react-flow__minimap-node").all():
+            node_box = node.bounding_box()
+            assert node_box["x"] >= minimap_box["x"]
+            assert node_box["x"] + node_box["width"] <= (
+                minimap_box["x"] + minimap_box["width"] + 1
+            )
+            assert node_box["y"] >= minimap_box["y"]
+            assert node_box["y"] + node_box["height"] <= (
+                minimap_box["y"] + minimap_box["height"] + 1
+            )
+        zoom = page.locator(".library-graph-canvas .react-flow__controls").get_by_role(
+            "button", name="Agrandir"
+        )
+        for _ in range(3):
+            zoom.click()
+        svg = minimap.locator("svg")
+        drag_state = svg.evaluate(
+            """element => {
+              const path = element.querySelector('.react-flow__minimap-mask');
+              const match = [...path.getAttribute('d').matchAll(
+                /M([-\\d.]+),([-\\d.]+)h([-\\d.]+)v([-\\d.]+)/g
+              )][1];
+              const point = element.createSVGPoint();
+              point.x = Number(match[1]) + Number(match[3]) / 2;
+              point.y = Number(match[2]) + Number(match[4]) / 2;
+              const center = point.matrixTransform(element.getScreenCTM());
+              return {
+                x: center.x,
+                y: center.y,
+                maskX: Number(match[1]),
+                svgWidth: element.getBoundingClientRect().width,
+                viewBoxWidth: element.viewBox.baseVal.width,
+              };
+            }"""
+        )
+        page.mouse.move(drag_state["x"], drag_state["y"])
+        page.mouse.down()
+        page.mouse.move(drag_state["x"] + 20, drag_state["y"], steps=4)
+        page.mouse.up()
+        after_mask_x = svg.evaluate(
+            """element => Number([...element.querySelector(
+              '.react-flow__minimap-mask'
+            ).getAttribute('d').matchAll(/M([-\\d.]+),([-\\d.]+)h/g)][1][1])"""
+        )
+        moved_pixels = (
+            (after_mask_x - drag_state["maskX"])
+            * drag_state["svgWidth"]
+            / drag_state["viewBoxWidth"]
+        )
+        assert 15 <= moved_pixels <= 25, moved_pixels
+        assert errors == []
     finally:
         page.close()

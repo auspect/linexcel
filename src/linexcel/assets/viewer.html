@@ -869,6 +869,7 @@
   // `sw` keeps the legend and rail swatches aligned with that card geometry.
   var KIND = {
     cell:  { color: PALETTE.blue, shape: 'round-rectangle', labelKey: 'kind_cell', sw: 'box' },
+    array_result: { color: PALETTE.blue, shape: 'round-rectangle', labelKey: 'kind_array_result', sw: 'box' },
     group: { color: PALETTE.violet, shape: 'round-rectangle', labelKey: 'kind_group', sw: 'box' },
     input: { color: PALETTE.green, shape: 'round-rectangle', labelKey: 'kind_input', sw: 'box' },
     name:  { color: PALETTE.amber, shape: 'round-rectangle', labelKey: 'kind_name', sw: 'box' },
@@ -2252,7 +2253,7 @@
     if (n.kind === 'misc') return (n.count || 0).toLocaleString(LANG) + ' ' + _t('cells');
     if (n.value !== undefined && n.value !== null)
       return temporalReading(n.value, n.valueDate || n.date);
-    if (n.kind === 'input' && n.values && n.values.length) {
+    if ((n.kind === 'input' || n.kind === 'array_result') && n.values && n.values.length) {
       var first = n.values[0];
       return temporalReading(first.value, first.valueDate || first.date);
     }
@@ -2911,7 +2912,9 @@
       p.appendChild(sf);
       p.appendChild(valueSection(n));
     }
-    if (n.kind === 'input' && n.values && n.values.length) {
+    if (n.kind === 'array_result' && n.count === 1) {
+      p.appendChild(valueSection(n));
+    } else if ((n.kind === 'input' || n.kind === 'array_result') && n.values && n.values.length) {
       var si = section(_t('value_samples'));
       n.values.forEach(function (s) {
         si.appendChild(el('div', 'lin-hint', s.addr + ' = ' +

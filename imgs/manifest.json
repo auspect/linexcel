@@ -4,8 +4,8 @@
     "scripts/capture_viewer.py": "bd39403a472a0f0307c918cb4965396a2b3d9fb6c5246f0bf5dd5e24237b9aca",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "src/linexcel/viewer.py": "3fcc5a78f628e9b472a10981e20a470369b4701dd008d3cb5546dd91d9485197",
-    "src/linexcel/assets/viewer.html": "12a693d135b673e8c82a776e63ab960f54e5fbe10c2e408dccd4a28b86aa7846",
-    "src/linexcel/i18n.py": "e494c642eced3c419259625af5e11f71115378cdf02a67a43f9b525308047d33"
+    "src/linexcel/assets/viewer.html": "e915e6a38858fa21be53848c9448fed2815c31ef8e09b69b80d0f61f6b3f1cc4",
+    "src/linexcel/i18n.py": "afe84938eb3d3d5fb25226df8ec0f92c8cce18c245193715b88c7294934f98ac"
   },
   "images": {
     "viewer_graph.png": "Dependency graph, workbook-wide",
@@ -33,5 +33,5 @@
     "aiWorkbookOverview": false,
     "aiImageDescriptions": false
   },
-  "accepted_without_recapture": "2026-11-19"
+  "accepted_without_recapture": "2026-12-15"
 }

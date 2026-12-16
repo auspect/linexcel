@@ -267,7 +267,7 @@ def test_web_completed_worker_must_still_meet_deadline(
     try:
         clock = [0.0]
         monkeypatch.setattr(
-            "linexcel.web.time", SimpleNamespace(monotonic=lambda: clock[0])
+            budget, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time)
         )
         children = workload(
             monkeypatch,

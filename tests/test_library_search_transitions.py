@@ -6,6 +6,7 @@ import os
 import threading
 import time
 from socketserver import ThreadingMixIn
+from urllib.parse import parse_qs, urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 import pytest
@@ -55,14 +56,18 @@ def live_library(tmp_path):
         def log_message(self, *args):
             pass
 
-    gate = {"active": False, "started": threading.Event(), "release": threading.Event()}
+    gate = {"active": False, "ready": threading.Event(), "release": threading.Event()}
     app.test_search_gate = gate
 
     def gated_app(environ, start_response):
         if gate["active"] and environ["PATH_INFO"] == "/api/library/search":
             gate["active"] = False
-            gate["started"].set()
+            # Delay delivery of the answer. Running the old query after a scope
+            # switch would rebuild the shared catalog for the old attachment.
+            response = app(environ, start_response)
+            gate["ready"].set()
             gate["release"].wait(10)
+            return response
         return app(environ, start_response)
 
     server = make_server(
@@ -129,10 +134,14 @@ def scope_ready(page, url, scope=None):
 
 
 def search(page, query):
+    def matches(response):
+        url = urlsplit(response.url)
+        if url.path != "/api/library/search":
+            return False
+        return parse_qs(url.query).get("q") == [query]
+
     page.locator("#library-search-query").fill(query)
-    with page.expect_response(
-        lambda response: "/api/library/search?" in response.url
-    ) as response:
+    with page.expect_response(matches) as response:
         page.locator(".library-search-form-row button[type=submit]").click()
     assert response.value.ok, response.value.text()
     return response.value.json()
@@ -163,7 +172,7 @@ def test_superseding_real_search_unlocks_controls_and_settles_trace(
         gate["active"] = True
         page.locator("#library-search-query").fill("ALPHA")
         page.locator(".library-search-form-row button[type=submit]").click()
-        assert gate["started"].wait(5)
+        assert gate["ready"].wait(5)
         page.locator(".library-trace-summary").filter(
             has_text="Recherche en cours"
         ).wait_for()
@@ -210,7 +219,7 @@ def test_recovery_changes_scope_and_invalidates_completed_or_pending_answer(
             gate = app.test_search_gate
             gate["active"] = True
             page.locator(".library-search-form-row button[type=submit]").click()
-            assert gate["started"].wait(5)
+            assert gate["ready"].wait(5)
             page.locator(".library-trace-summary").filter(
                 has_text="Recherche en cours"
             ).wait_for()
@@ -291,7 +300,19 @@ def test_group_membership_counts_null_evidence_and_current_pin_confirmation(
             "0 lien synthétique" in page.locator(".library-graph-counts").inner_text()
         )
         page.locator(".library-graph-canvas").scroll_into_view_if_needed()
-        page.wait_for_timeout(100)
+        page.wait_for_function("""() => {
+              const canvas = document.querySelector('.library-graph-canvas');
+              if (!canvas) return false;
+              const c = canvas.getBoundingClientRect();
+              const nodes = [...canvas.querySelectorAll('.react-flow__node')];
+              const labels = [...canvas.querySelectorAll('.react-flow__edge-textbg')];
+              if (nodes.length < 2 || !labels.length) return false;
+              return nodes.every(n => {
+                const b = n.getBoundingClientRect();
+                return b.left >= c.left && b.right <= c.right
+                  && b.top >= c.top && b.bottom <= c.bottom && b.width >= 130;
+              });
+        }""")
         bounds = page.locator(".library-graph-canvas").evaluate("""e => {
               const c=e.getBoundingClientRect();
               return [...e.querySelectorAll('.react-flow__node')].map(n=>{

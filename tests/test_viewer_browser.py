@@ -124,6 +124,29 @@ def test_search_does_not_select_hidden_results(report):
     assert not errors
 
 
+def test_array_result_shows_its_owner_and_both_readings(report):
+    from test_batch_source_regions import dynamic_array_package
+
+    from linexcel import ExecutionPolicy, analyze
+
+    result = analyze(
+        dynamic_array_package(),
+        targets=["Sheet!A2"],
+        execution=ExecutionPolicy(isolated=False),
+    )
+    page, errors = report(result.graph)
+    page.fill("#lin-search", "Sheet!A2")
+    page.press("#lin-search", "Enter")
+    page.locator("#lin-result-list button").first.click()
+    panel = page.locator("#lin-panel")
+    playwright.expect(panel.locator("h2")).to_have_text("Sheet!A2")
+    text = panel.inner_text().casefold()
+    assert "array result" in text
+    assert "sheet!a1" in text
+    assert panel.locator(".lin-reading-val").all_text_contents() == ["999", "3"]
+    assert not errors
+
+
 @pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
 @pytest.mark.parametrize("reader_open", [False, True])
 def test_sheet_filter_frames_changed_and_equal_node_counts(

@@ -398,23 +398,17 @@ export function mount(element, options) {
   function Graph() {
     const hudRef = useRef(null);
     const [model, setModel] = useState(current);
-    const [minimapSize, setMinimapSize] = useState(() =>
-      window.matchMedia("(max-width: 650px)").matches
-        ? { width: 100, height: 74 }
-        : { width: 200, height: 150 },
+    const [isMobile, setIsMobile] = useState(
+      () => window.matchMedia("(max-width: 650px)").matches,
     );
     update = setModel;
     const en = model.language === "en";
+    const showMinimap = !isMobile && model.nodes.length >= 15;
     useEffect(() => {
       const mobile = window.matchMedia("(max-width: 650px)");
-      const updateSize = () =>
-        setMinimapSize(
-          mobile.matches
-            ? { width: 100, height: 74 }
-            : { width: 200, height: 150 },
-        );
-      mobile.addEventListener("change", updateSize);
-      return () => mobile.removeEventListener("change", updateSize);
+      const updateMobile = () => setIsMobile(mobile.matches);
+      mobile.addEventListener("change", updateMobile);
+      return () => mobile.removeEventListener("change", updateMobile);
     }, []);
     useEffect(() => {
       let previousSize=`${element.clientWidth}:${element.clientHeight}`;
@@ -479,6 +473,7 @@ export function mount(element, options) {
         onMove={(_, viewport) => options.onMove?.(viewport)}
         onMoveStart={(event) => {if(event)current.fit=false;}}
         nodesConnectable={false}
+        edgesFocusable={false}
         // React Flow 13 follows the system colour mode unless told otherwise;
         // the page is designed for a light theme only.
         forceColorMode="light"
@@ -512,24 +507,28 @@ export function mount(element, options) {
               }
         }
       >
-        <MiniMap
-          style={{ width: minimapSize.width, height: minimapSize.height }}
-          pannable
-          zoomable
-          nodeColor={(node) =>
-            node.data.tone === "focus"
-              ? "#145b4b"
-              : node.type === "sheet"
-                ? "#c6dff5"
-                : "#cde9df"
-          }
-          ariaLabel={en ? "Graph overview" : "Carte du graphe"}
-        />
+        {showMinimap && (
+          <MiniMap
+            style={{ width: 200, height: 150 }}
+            pannable
+            zoomable
+            nodeColor={(node) =>
+              node.data.tone === "focus"
+                ? "#145b4b"
+                : node.type === "sheet"
+                  ? "#c6dff5"
+                  : "#cde9df"
+            }
+            ariaLabel={en ? "Graph overview" : "Carte du graphe"}
+          />
+        )}
         <Controls orientation={model.portrait?'horizontal':'vertical'} showInteractive={false} fitViewOptions={api.fitOptions()} />
         <Background gap={22} size={1} color="#ccd9d4" />
-        <Panel ref={hudRef} position="top-left" className="graph-hud">
-          <Dock elements={options.toolbar} />
-        </Panel>
+        {options.toolbar?.length ? (
+          <Panel ref={hudRef} position="top-left" className="graph-hud">
+            <Dock elements={options.toolbar} />
+          </Panel>
+        ) : null}
         <Panel position="top-left" className="graph-breadcrumb-panel">
           <Dock elements={options.breadcrumbs} />
         </Panel>
@@ -620,15 +619,14 @@ export function mount(element, options) {
       flushSync(() => update(current));
     },
     fitOptions: () => {
-      const hud =
-        element.querySelector(".graph-hud")?.getBoundingClientRect().height ||
-        50;
+      const hudEl = element.querySelector(".graph-hud");
+      const hud = hudEl ? hudEl.getBoundingClientRect().height + 26 : 12;
       const breadcrumbs = element.querySelector("#graph-breadcrumbs");
       const panel=element.querySelector('.graph-breadcrumb-panel');
       const trail=breadcrumbs&&!breadcrumbs.hidden&&panel
         ? panel.getBoundingClientRect().bottom-element.getBoundingClientRect().top+12 : 0;
       const overlays=['.graph-status-panel','.react-flow__minimap','.react-flow__controls'].map(s=>element.querySelector(s)?.getBoundingClientRect().height||0);
-      const top=options.compact?12:Math.max(hud+26,trail),bottom=Math.min(Math.max(...overlays)+16,element.clientHeight*.34);
+      const top=options.compact?12:Math.max(hud,trail),bottom=Math.min(Math.max(...overlays)+16,element.clientHeight*.34);
       return {
         padding: {
           top: `${top}px`,
@@ -782,7 +780,21 @@ function provenanceLabel(value, english) {
   return searchText(labels[value] || ["origine enregistrée", "saved provenance"], english);
 }
 
-function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate = (message) => message }) {
+function workspaceNodeId(hit) {
+  if (!hit) return null;
+  if (hit.sheet && hit.address) {
+    const quoted = /^[A-Za-z_][A-Za-z_0-9.]*$/.test(hit.sheet)
+      ? hit.sheet
+      : `'${hit.sheet.replaceAll("'", "''")}'`;
+    return `${quoted}!${hit.address}`;
+  }
+  if (typeof hit.objectId === "string" && hit.objectId && !hit.objectId.startsWith("catalog:")) {
+    return hit.objectId;
+  }
+  return null;
+}
+
+function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWorkspace, translate = (message) => message }) {
   const english = language === "en";
   const text = (fr, en) => (english ? en : fr);
   const [query, setQuery] = useState("");
@@ -1296,7 +1308,6 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate =
           ? { ...event, status: "completed", detail: text("Import terminé · fichier temporaire récupérable pendant 24 h", "Import complete · temporary file recoverable for 24 hours") }
           : event,
       ));
-      await refreshStatus(scopeId);
     } catch (cause) {
       let cleanupError = "";
       if (scopeId) {
@@ -1384,6 +1395,15 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate =
     } catch (cause) {
       setError(cause.message);
     }
+  };
+  const openWorkspaceTarget = (hit) => {
+    const targetProjectId = hit?.revision?.projectId;
+    if (!onOpenInWorkspace || !targetProjectId) return;
+    onOpenInWorkspace({
+      projectId: targetProjectId,
+      nodeId: workspaceNodeId(hit),
+      sheet: hit.sheet || null,
+    });
   };
   const results = search?.results || [];
   const revisions = status?.revisions || [];
@@ -1579,6 +1599,14 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate =
                 {shownOccurrences.map((occurrence) => <button key={occurrence.handle || occurrence.address} type="button" onClick={() => selectResult({ ...hit, handle: occurrence.handle, sheet: occurrence.sheet || hit.sheet, address: occurrence.address })}>{occurrence.sheet || hit.sheet}!{occurrence.address}{occurrenceValue(occurrence, hit, english)}</button>)}
                 {hit.occurrenceGroup && !occurrenceState?.done && (hit.occurrencesOmitted > 0 || !hit.occurrenceCountComplete) && <button type="button" onClick={() => addOccurrences(hit)}>{text("Afficher la page suivante", "Show next page")}</button>}
               </div>}
+              {onOpenInWorkspace && hit.revision?.projectId && (workspaceNodeId(hit) || hit.sheet) && <div className="library-result-actions">
+                <button
+                  type="button"
+                  className="library-open-workspace"
+                  onClick={() => openWorkspaceTarget(hit)}
+                  aria-label={`${text("Ouvrir dans l’espace de travail", "Open in workspace")} — ${[hit.filename, hit.sheet && hit.address ? `${hit.sheet}!${hit.address}` : hit.sheet || hit.name].filter(Boolean).join(" ")}`}
+                >{text("Ouvrir dans l’espace de travail", "Open in workspace")}</button>
+              </div>}
             </article>;
           })}
           {results.length > visibleResultCount && <button type="button" onClick={() => setVisibleResultCount((count) => count + 10)}>{text("Afficher 10 résultats supplémentaires", "Show 10 more results")}</button>}
@@ -1586,7 +1614,10 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, translate =
         </section>
         <section className="library-lineage" hidden={intent === "ask" && !lineage} aria-labelledby="library-lineage-heading">
           <div className="library-section-heading"><h3 id="library-lineage-heading">{text("Piste de lignage", "Lineage trail")}</h3>
-            {intent === "search" && <label>{text("Sens", "Direction")}<select value={direction} onChange={(event) => { const nextDirection = event.target.value; setDirection(nextDirection); if (selected) selectResult(selected, nextDirection); }}><option value="upstream">{text("En amont", "Upstream")}</option><option value="downstream">{text("En aval", "Downstream")}</option></select></label>}
+            <div className="library-lineage-controls">
+              {onOpenInWorkspace && selected?.revision?.projectId && (workspaceNodeId(selected) || selected.sheet) && <button type="button" className="library-open-workspace" onClick={() => openWorkspaceTarget(selected)}>{text("Ouvrir dans l’espace de travail", "Open in workspace")}</button>}
+              {intent === "search" && <label>{text("Sens", "Direction")}<select value={direction} onChange={(event) => { const nextDirection = event.target.value; setDirection(nextDirection); if (selected) selectResult(selected, nextDirection); }}><option value="upstream">{text("En amont", "Upstream")}</option><option value="downstream">{text("En aval", "Downstream")}</option></select></label>}
+            </div>
           </div>
           {selected && lineageCoverage && <p className={`library-verdict ${lineageCoverage.complete ? "is-complete" : "is-incomplete"}`} role="status">
             {lineageCoverage.exhaustive ? text("Parcours exhaustif dans le périmètre chargé.", "Traversal exhaustive within the loaded scope.") : text("Parcours non exhaustif.", "Traversal is not exhaustive.")}
@@ -1707,7 +1738,7 @@ export function mountLibrarySearch(element, options = {}) {
   function SearchRoot() {
     const [language, setLanguage] = useState(options.language || "fr");
     update = setLanguage;
-    return <LibrarySearch apiBase={options.apiBase} language={language} onClose={options.onClose} translate={options.translate} />;
+    return <LibrarySearch apiBase={options.apiBase} language={language} onClose={options.onClose} onOpenInWorkspace={options.onOpenInWorkspace} translate={options.translate} />;
   }
   flushSync(() => root.render(<SearchRoot />));
   return {

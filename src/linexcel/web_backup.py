@@ -14,6 +14,7 @@ import uuid
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from linexcel.lazy_store import INDEX_FILENAME
 from linexcel.web_limits import STORAGE_BACKUP
 
 FORMAT = "linexcel-workspace"
@@ -473,6 +474,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                     ):
                         store.tasks.pop(task_id, None)
                         store.events.pop(task_id, None)
+                store.index_readers.release(published_path / INDEX_FILENAME)
                 shutil.rmtree(published_path, ignore_errors=True)
 
 

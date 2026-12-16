@@ -1,6 +1,7 @@
 import pytest
 from openpyxl import Workbook
 from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.formula import ArrayFormula
 
 from linexcel.lazy import build_structure, evaluate_node
 
@@ -937,3 +938,68 @@ def test_refused_closure_keeps_structure_without_partially_calculating(tmp_path)
         if s["kind"] == "cell"
     )
     assert all("calculatedValue" not in s for s in result["steps"])
+
+
+def test_a_function_the_engine_lacks_gives_no_result(tmp_path):
+    def setup(book):
+        sheet = book.active
+        sheet["A1"] = '=FILTERXML("<a/>","//a")'
+        # A fallback would hide that the engine never calculated A1.
+        sheet["A2"] = "=IFERROR(A1,0)"
+        sheet["A3"] = '=_xlfn.REGEXTEST("a","a")'
+        sheet["B1"] = "=_xlfn.LET(_xlpm.f,_xlfn.LAMBDA(_xlpm.x,_xlpm.x+1),_xlpm.f(2))"
+        sheet["B2"] = '=IF(TRUE,5,FILTERXML("<a/>","//a"))'
+        sheet["B3"] = "=_xlfn.STDEV.S(1,3)^2"
+
+    path = save(tmp_path, setup)
+    missing = {"A1": "FILTERXML", "A2": "FILTERXML", "A3": "REGEXTEST"}
+    for cell, function in missing.items():
+        result = evaluate_node(path, f"Sheet!{cell}")
+        assert (result["status"], result["value"]) == ("unsupported", None)
+        (reason,) = result["capabilityDiagnostics"]
+        assert reason["code"] == "function_unavailable"
+        assert function in reason["message"]
+    # A function the formula defines, one in a branch that is not taken, and one
+    # the engine has under another prefix leave the result as it is.
+    for cell, value in {"B1": 3, "B2": 5, "B3": 2}.items():
+        result = evaluate_node(path, f"Sheet!{cell}")
+        assert result["value"] == pytest.approx(value)
+
+
+def test_a_missing_function_behind_a_name_or_an_array_gives_no_result(tmp_path):
+    def setup(book):
+        sheet = book.active
+        for name, formula in {
+            "Parsed": 'FILTERXML("<a/>","//a")',
+            "Written": "VDB(100,10,5,0,1)+1",
+            "Through": "Parsed",
+        }.items():
+            book.defined_names.add(DefinedName(name, attr_text=formula))
+        sheet["A1"], sheet["A2"] = "=Parsed", "=IFERROR(Written,99)"
+        sheet["A3"], sheet["A4"] = "=IFERROR(Through,99)", "=IF(TRUE,7,Parsed)"
+        for cell in ("B1", "B2", "C1", "C2"):
+            sheet[cell] = 1
+        sheet["D1"] = ArrayFormula("D1:E2", "=MMULT(B1:C2,B1:C2)")
+        sheet["F1"] = "=D1+1"
+
+    path = save(tmp_path, setup)
+    missing = {"A1": "FILTERXML", "A2": "VDB", "A3": "FILTERXML"}
+    for cell, function in {**missing, "D1": "MMULT", "F1": "MMULT"}.items():
+        result = evaluate_node(path, f"Sheet!{cell}")
+        assert (result["status"], result["value"]) == ("unsupported", None), cell
+        (reason,) = result["capabilityDiagnostics"]
+        assert reason["code"] == "function_unavailable"
+        assert function in reason["message"]
+    assert evaluate_node(path, "Sheet!A4")["value"] == 7
+
+
+def test_a_local_name_keeps_its_meaning_beside_a_missing_function(tmp_path):
+    def setup(book):
+        sheet = book.active
+        sheet["A1"] = "=LET(f,LAMBDA(x,x+1),f(10))"
+        sheet["A2"] = "=IF(TRUE,A1,f(1))"
+        sheet["A3"] = "=A1+IFERROR(f(1),0)"
+
+    path = save(tmp_path, setup)
+    assert evaluate_node(path, "Sheet!A2")["value"] == 11
+    assert evaluate_node(path, "Sheet!A3")["status"] == "unsupported"

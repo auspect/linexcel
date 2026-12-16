@@ -12,10 +12,32 @@ import re
 from linexcel.external import parse_external_refs, read_external_links
 from linexcel.refs import parse_ref
 from linexcel.structured_refs import formula_tokens
+from linexcel.values import SpreadsheetError
 
 _BOOK = re.compile(r"\[([^\]]+)\]")
 _A1 = re.compile(r"\$?[A-Za-z]{1,3}\$?[1-9]\d*(?::\$?[A-Za-z]{1,3}\$?[1-9]\d*)?")
 FACTS_VERSION = 2
+
+
+def _cached_cells(book, rect):
+    """``(row, column, value)`` of the cells the link keeps of a rectangle.
+
+    Looked up one by one, unless the rectangle is larger than all that is
+    kept: each formula of a long column would otherwise scan the whole column.
+    """
+    wanted = (rect.sheet or "").lower()
+    # A value kept for a sheet that the link does not name has an empty one.
+    sheets = {s for s in (*book.sheets, "") if s.lower() == wanted}
+    if rect.ncells > len(book.cached):
+        for (s, r, c), value in book.cached.items():
+            if s in sheets and rect.r1 <= r <= rect.r2 and rect.c1 <= c <= rect.c2:
+                yield r, c, value
+        return
+    for s in sheets:
+        for r in range(rect.r1, rect.r2 + 1):
+            for c in range(rect.c1, rect.c2 + 1):
+                if (s, r, c) in book.cached:
+                    yield r, c, book.cached[s, r, c]
 
 
 def reference_facts(formula, books):
@@ -97,15 +119,12 @@ def reference_facts(formula, books):
             if book
             else ((ref.directory if ref else "") + key)
         )
-        cached = []
-        if book and rect:
-            for (s, r, c), value in book.cached.items():
-                if (
-                    s.lower() == (sheet or "").lower()
-                    and rect.r1 <= r <= rect.r2
-                    and rect.c1 <= c <= rect.c2
-                ):
-                    cached.append({"row": r, "column": c, "value": _json(value)})
+        cached = [
+            {"row": r, "column": c, "value": _json(value)}
+            # Text can be spelt like an error: only the file tells them apart.
+            | ({"error": True} if isinstance(value, SpreadsheetError) else {})
+            for r, c, value in (_cached_cells(book, rect) if book and rect else ())
+        ]
         facts.append(
             {
                 "bookKey": key,

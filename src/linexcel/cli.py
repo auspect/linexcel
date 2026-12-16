@@ -13,9 +13,9 @@ import os
 import sys
 from pathlib import Path
 
-from linexcel import __version__
+from linexcel import __version__, agent_cli
 from linexcel.i18n import LANGUAGES
-from linexcel.web_limits import MAX_TASK_SECONDS
+from linexcel.web_limits import DEFAULT_WORKERS, MAX_TASK_SECONDS
 
 STORAGE_HELP = (
     "Disk quota in MiB for workspaces, pending uploads and task outputs "
@@ -45,6 +45,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--version", action="version", version=f"linexcel {__version__}"
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    agent_cli.add_commands(sub)
+    sub.add_parser("mcp", help="Serve workbook questions over MCP on stdio.")
 
     library = sub.add_parser(
         "library", help="Search the deterministic workbook library."
@@ -143,7 +145,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--mount-path", default="")
     serve.add_argument("--data-dir", type=Path, default=Path.home() / ".linexcel")
-    serve.add_argument("--workers", type=int, default=2)
+    serve.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     serve.add_argument(
         "--memory-mb",
         type=int,
@@ -515,6 +517,18 @@ def _report_recommendations(
         print(f"hint: {hint}", file=sys.stderr)
 
 
+#: The analysis worker has its own cap and names it when it stops; this is the
+#: process that reads the worker's graph back and writes the reports.
+PARENT_OUT_OF_MEMORY = (
+    "linexcel: memory_limit: the linexcel process ran out of memory after the "
+    "analysis, while reading its graph back or writing the reports. Its limit "
+    "is the memory free on this machine: --memory-mb caps only the analysis "
+    "worker, and no linexcel option raises this one. Free memory, or ask for "
+    "less: --no-html skips the HTML report, and --target SHEET!A1 keeps only "
+    "the cells that feed one cell. Only the reports listed above are complete."
+)
+
+
 def _run_analyze(args: argparse.Namespace) -> int:
     from linexcel import analyze as analyze_workbook
     from linexcel.structure import inspect_workbook
@@ -632,11 +646,11 @@ def _run_analyze(args: argparse.Namespace) -> int:
             )
 
     if args.json_path:
-        payload = result.to_json(indent=2)
         if str(args.json_path) == "-":
-            sys.stdout.write(payload + "\n")
+            result.write_json(sys.stdout, indent=2)
+            sys.stdout.write("\n")
         else:
-            args.json_path.write_text(payload, encoding="utf-8")
+            result.save_json(args.json_path, indent=2)
             print(f"JSON:  {args.json_path}", file=sys.stderr)
 
     if not args.no_html:
@@ -682,8 +696,18 @@ def _run_analyze(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in agent_cli.OPERATIONS:
+        return agent_cli.main(argv)
     args = _build_parser().parse_args(argv)
     try:
+        if args.command == "mcp":
+            import asyncio
+
+            from linexcel.mcp_server import serve
+
+            asyncio.run(serve())
+            return 0
         if args.command == "library":
             from linexcel.library_cli import run
 
@@ -726,7 +750,11 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 args.output.write_text(text, encoding="utf-8")
             return 3 if report["status"] == "partial" else 0
-        return _run_analyze(args)
+        try:
+            return _run_analyze(args)
+        except MemoryError:
+            print(PARENT_OUT_OF_MEMORY, file=sys.stderr)
+            return 2
     except KeyboardInterrupt:
         return 130
     except (ValueError, OSError, RuntimeError) as exc:

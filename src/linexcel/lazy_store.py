@@ -8,6 +8,7 @@ members and worksheet row objects never accumulate in Python memory.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import heapq
 import json
@@ -19,9 +20,9 @@ import sqlite3
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path, PureWindowsPath
 from typing import Any
 from urllib.parse import quote, unquote
@@ -46,19 +47,18 @@ from linexcel.cell_grid import (
     cell_id,
     sqlite_real,
 )
+from linexcel.formula_scope import local_tokens
 from linexcel.formula_source import cell_source_fields
 from linexcel.refs import a1, parse_ref, quote_sheet, split_sheet_prefix
 from linexcel.structured_refs import formula_tokens
 
-#: Schema 5 keeps literal input cells in per-sheet grids (``cell_grid``).
-SCHEMA_VERSION = 5
-#: The file name carries the schema: an older linexcel, which does not check
-#: the schema, finds no index and asks for an import instead of reading a
-#: grid index as if its literal cells were blank.
-INDEX_FILENAME = "index-v5.sqlite"
+#: Schema 6 rebuilds dependency edges with lexical LET and LAMBDA bindings.
+SCHEMA_VERSION = 6
+#: Distinct file names also keep older versions from reading a newer index.
+INDEX_FILENAME = "index-v6.sqlite"
 #: Index files of earlier schemas, left in place until the project is
 #: reimported.
-LEGACY_INDEX_FILENAMES = ("index.sqlite",)
+LEGACY_INDEX_FILENAMES = ("index.sqlite", "index-v5.sqlite")
 MAX_PAGE_SIZE = 200
 #: The node kinds that stand for one worksheet cell.
 _CELL_KINDS = "kind IN ('cell','input','array_result')"
@@ -72,6 +72,8 @@ _VALUE_TYPES = {
     "e": "error",
     "d": "date",
 }
+_STORED_AS = {"n": "number", "d": "number", "b": "boolean", "e": "error"}
+_STORAGE_KEY = b'"storageType":"'
 #: Positions after a sheet's cells: a cell's opaque position in one sheet is
 #: ``row * _COLUMN_SPAN + col``; nodes added after the import come later.
 _COLUMN_SPAN = 16385
@@ -165,6 +167,28 @@ def _unpack(data):
         if provenance := node.get("sourceValueProvenance"):
             provenance.update(role="formula_cache", arrayAnchor=node["arrayAnchor"])
     return node
+
+
+def _stored_value(text, data):
+    """``(type, value)`` a node holds, read without decoding its record.
+
+    The type is the only fact that the columns do not tell. Its key cannot be
+    met inside a text of the workbook, where JSON escapes the quotes.
+    """
+    record = zlib.decompress(data)
+    if text is None:
+        unreadable = b'"status":"unreadable"' in record
+        return ("unreadable", None) if unreadable else None
+    at = record.find(_STORAGE_KEY)
+    start = at + len(_STORAGE_KEY)
+    storage = record[start : record.find(b'"', start)].decode() if at >= 0 else ""
+    kind = _STORED_AS.get(storage, "text")
+    if kind == "number":
+        try:
+            return kind, float(text)
+        except ValueError:  # A date or a time, which compares by its serial.
+            return kind, _unpack(data).get("cached_comparison_value")
+    return kind, text == "True" if kind == "boolean" else text
 
 
 class IndexSchemaError(ValueError):
@@ -486,6 +510,27 @@ NOT_ANALYZED = (
 )
 
 
+#: What starts the diagnostic of a formula whose sources cannot be read.
+UNPARSED = "Formula tokenization failed"
+#: Why a formula cannot use a sheet that the import did not read, or not whole.
+SHEET_NOT_IMPORTED = (
+    "Source worksheet was not imported within the import's budget; its cells "
+    "are unknown, never blank."
+)
+SHEET_INCOMPLETE = (
+    "Source worksheet is incomplete; missing cells cannot be treated as blank."
+)
+
+
+def only_import_incomplete(diagnostics) -> bool:
+    """Whether a complete import would remove every one of these diagnostics.
+
+    The evaluator puts the node first, as in ``S!A1: …``.
+    """
+    causes = (NOT_ANALYZED, SHEET_NOT_IMPORTED, SHEET_INCOMPLETE)
+    return bool(diagnostics) and all(d.endswith(causes) for d in diagnostics)
+
+
 def _without_not_analyzed(diagnostics):
     return [d for d in diagnostics if d != NOT_ANALYZED]
 
@@ -652,6 +697,44 @@ def _stream_elements(archive, member: str, tag: str):
             stack.pop()
 
 
+#: SQL: a blank kept because a formula names it; takes where the import ended.
+_REFERENCED_BLANK = "kind='input' AND search_value IS NULL AND seq>?"
+
+
+def _stands_for_cells(column):
+    """SQL: a name or a span of sheets, which leads its readers to its cells."""
+    return (
+        f"({column}>='name:' AND {column}<'name;' "
+        f"OR {column}>='sheet-span:' AND {column}<'sheet-span;')"
+    )
+
+
+#: The edges that leave one sheet, directly or through names. The identifier of
+#: a cell starts with its sheet, so a sheet is one stretch of the primary key.
+_SHEET_READERS = f"""
+    WITH RECURSIVE through(id) AS (
+        SELECT target FROM edges WHERE source>=:low AND source<:high
+            AND {_stands_for_cells("target")}
+        UNION SELECT e.target FROM through JOIN edges e ON e.source=through.id
+            WHERE {_stands_for_cells("e.target")}),
+    reads(target) AS (
+        SELECT target FROM edges WHERE source>=:low AND source<:high
+            AND NOT (target>=:low AND target<:high)
+        UNION ALL
+        SELECT e.target FROM through JOIN edges e ON e.source=through.id)
+"""
+#: ``[`` is in no name of a sheet: those of supplied workbooks hold one.
+_FROM_OTHER_SHEETS = (
+    "FROM reads JOIN nodes n ON n.id=reads.target WHERE n.kind='cell' "
+    "AND n.sheet<>:sheet AND instr(n.sheet,'[')=0"
+)
+
+
+def _sheet_stretch(sheet):
+    start = quote_sheet(sheet)
+    return {"low": start + "!", "high": start + chr(ord("!") + 1), "sheet": sheet}
+
+
 class WorkbookIndex(Mapping):
     """A read-through node mapping; iteration streams rows, never a workbook."""
 
@@ -674,8 +757,13 @@ class WorkbookIndex(Mapping):
             uri_path if writable else readonly_uri,
             uri=not writable,
         )
-        self.db.execute("PRAGMA cache_size=-8192")
-        self.db.execute("PRAGMA temp_store=FILE")
+        try:
+            self.db.execute("PRAGMA cache_size=-8192")
+            self.db.execute("PRAGMA temp_store=FILE")
+        except sqlite3.DatabaseError:
+            # Windows replaces no file that a connection still holds.
+            self.db.close()
+            raise
         if not writable:
             # One read transaction for the reader's lifetime: every statement
             # reads the same snapshot, and the file lock is taken once. In
@@ -713,18 +801,30 @@ class WorkbookIndex(Mapping):
             self._label_index.close()
         self.db.close()
 
-    def cell_labels(self, sheet, row, column):
+    def _ensure_label_index(self):
         from linexcel.cell_labels import NON_TEXT_CELL, CellLabelIndex
 
         if not hasattr(self, "_label_index"):
-
+            # Neighbouring cells look for their labels in the same places: a
+            # search reads each of them about eight times. Kept short, since a
+            # cell may hold 32,767 characters and reads stay close together.
+            @lru_cache(maxsize=2048)
             def literal(s, r, c):
                 hit = self.db.execute(
-                    "SELECT data FROM nodes WHERE sheet=? AND row=? AND col=? "
+                    "SELECT CASE WHEN kind='input' OR formula IS NULL THEN data END "
+                    "FROM nodes WHERE sheet=? AND row=? AND col=? "
                     "AND kind IN ('input','cell','array_result') LIMIT 1",
                     (s, r, c),
                 ).fetchone()
-                node = _unpack(hit[0]) if hit else self.grid.get(s, r, c)
+                if hit is None:
+                    raw = self.grid.raw(s, r, c)
+                    if raw is None:
+                        return None
+                    text = self.grid.formats[raw[1]][0] in _TEXT_STORAGE_TYPES
+                    return raw[0] if text else NON_TEXT_CELL
+                if hit[0] is None:
+                    return NON_TEXT_CELL  # A formula: no need to decode it.
+                node = _unpack(hit[0])
                 if node:
                     if node["kind"] == "array_result":
                         return NON_TEXT_CELL
@@ -770,7 +870,10 @@ class WorkbookIndex(Mapping):
                 ),
                 names=names,
             )
-        return self._label_index.labels(sheet, row, column)
+        return self._label_index
+
+    def cell_labels(self, sheet, row, column):
+        return self._ensure_label_index().labels(sheet, row, column)
 
     @property
     def meta(self) -> dict[str, Any]:
@@ -797,6 +900,14 @@ class WorkbookIndex(Mapping):
             "SELECT value FROM metadata WHERE key=?", (key,)
         ).fetchone()
         return row[0] if row else None
+
+    def note(self, key: str) -> str | None:
+        """What ``set_note`` wrote beside the index, for whoever keeps it."""
+        return self._metadata_value(key)
+
+    def set_note(self, key: str, value: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO metadata VALUES (?,?)", (key, value))
+        self.db.commit()
 
     def _grid_cell(self, key):
         """``(sheet, row, col, raw)`` when ``key`` is a grid cell's id."""
@@ -885,75 +996,6 @@ class WorkbookIndex(Mapping):
             (end, *sheet_args, *args),
         ):
             yield "node", row
-
-    def _search(self, *, sheet, where, args, accept, wanted):
-        """A search's first ``wanted`` items and its grid matches, in one pass.
-
-        The items are those ``_import_order`` gives, in its order, as
-        ``("node", row)`` without data or ``("grid", (sheet, row, col, raw))``.
-        Once ``wanted`` are kept, the rest of each grid is only counted: no
-        more node rows are read or merged.
-        """
-        columns = "seq,id,kind,sheet,row,col"
-        end, order = self._layout_info()
-        by_sheet, sheet_args = ("AND sheet IS ? ", (sheet,)) if sheet else ("", ())
-        extra = f"AND ({where}) " if where else ""
-        found: list[tuple] = []
-        matched = 0
-        keeping = True
-
-        def matching(name):
-            # Counts each grid cell that matches as the scan reaches it, and
-            # yields it only while the page still needs items.
-            nonlocal matched
-            for r, c, *raw in self.grid.scan(name):
-                if accept(name, r, c, raw):
-                    matched += 1
-                    if keeping:
-                        yield r, c, 1, (name, r, c, raw)
-
-        for row in self.db.execute(
-            f"SELECT {columns} FROM nodes WHERE seq<=? AND NOT {_CELL_KINDS} "
-            f"{by_sheet}{extra}ORDER BY seq",
-            (end, *sheet_args, *args),
-        ):
-            if len(found) >= wanted:
-                break
-            found.append(("node", row))
-        for name in order:
-            if sheet and name != sheet:
-                continue
-            cells = matching(name)
-            if len(found) < wanted:
-                nodes = (
-                    (row[4] or 0, row[5] or 0, 0, row)
-                    for row in self.db.execute(
-                        f"SELECT {columns} FROM nodes WHERE sheet=? AND seq<=? "
-                        f"AND {_CELL_KINDS} {extra}ORDER BY row,col,seq",
-                        (name, end, *args),
-                    )
-                )
-                # heapq.merge ends with ``yield from`` the last iterator left:
-                # leaving the merge would close ``cells`` with it. An iterator
-                # without ``close`` keeps the scan open for counting.
-                kept = iter(cells.__next__, None)
-                for *_, source, item in heapq.merge(nodes, kept, key=_merge_key):
-                    found.append(("grid" if source else "node", item))
-                    if len(found) >= wanted:
-                        break
-            keeping = len(found) < wanted
-            for _ in cells:  # the rest of the sheet: counted, not kept
-                pass
-        if len(found) < wanted:
-            for row in self.db.execute(
-                f"SELECT {columns} FROM nodes WHERE seq>? {by_sheet}{extra}"
-                "ORDER BY seq",
-                (end, *sheet_args, *args),
-            ):
-                if len(found) >= wanted:
-                    break
-                found.append(("node", row))
-        return found, matched
 
     def _sheet_merge(self, sheet, bounds, node_sql, node_args, *, accept=None):
         """One sheet's node rows and grid cells, by row and column.
@@ -1295,6 +1337,35 @@ class WorkbookIndex(Mapping):
             (sheet, r1, r2, c1, c2),
         ).fetchone()[0] + self.grid.count(sheet, (r1, c1, r2, c2))
 
+    def count_file_cells(self, sheet, bounds):
+        """``count_cells`` without the blanks that only a formula names.
+
+        Those are added once the sheets are read; a cell the reader moved out
+        of a grid is later too, but holds a value.
+        """
+        r1, c1, r2, c2 = bounds
+        return (
+            self.count_cells(sheet, bounds)
+            - self.db.execute(
+                "SELECT count(*) FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
+                f"AND col BETWEEN ? AND ? AND {_REFERENCED_BLANK}",
+                (sheet, r1, r2, c1, c2, self._layout_info()[0]),
+            ).fetchone()[0]
+        )
+
+    def file_members(self, sheet, bounds):
+        """The cells ``count_file_cells`` counts, row by row."""
+        r1, c1, r2, c2 = bounds
+        for row, col, record, _ in self._sheet_merge(
+            sheet,
+            bounds,
+            "SELECT row,col,id FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
+            f"AND col BETWEEN ? AND ? AND {_CELL_KINDS} AND NOT ({_REFERENCED_BLANK}) "
+            "ORDER BY row,col",
+            (sheet, r1, r2, c1, c2, self._layout_info()[0]),
+        ):
+            yield record[2] if record else cell_id(sheet, row, col)
+
     def sheet_cells_after(self, sheet, after, limit):
         """``(position, id, row, col, decode)`` of one sheet's cells.
 
@@ -1496,6 +1567,67 @@ class WorkbookIndex(Mapping):
         ):
             yield node_id, _unpack(data)
 
+    def workbook_readers(self):
+        """``(filename, path, formulas, unresolved, first)`` of each linked book.
+
+        ``unresolved`` counts the formulas with any source there that no
+        supplied file gives.
+        """
+        for *found, _ in self.db.execute(
+            "SELECT json_extract(f.data,'$.filename') name,"
+            "json_extract(f.data,'$.relationshipPath'),count(DISTINCT n.id),"
+            "count(DISTINCT CASE WHEN coalesce(json_extract(f.data,"
+            "'$.placeholder'),'') NOT LIKE 'external:%' THEN n.id END),"
+            "n.id,min(n.seq) "
+            "FROM external_facts f JOIN nodes n ON n.id=f.node GROUP BY name"
+        ):
+            yield found
+
+    def formulas_reading_workbook(self, filename, after, limit):
+        """``(position, id, formula)`` past a position, in import order."""
+        return self.db.execute(
+            "SELECT DISTINCT n.seq,n.id,n.formula FROM external_facts f "
+            "JOIN nodes n ON n.id=f.node WHERE json_extract(f.data,'$.filename')=? "
+            "AND n.seq>? ORDER BY n.seq LIMIT ?",
+            (filename, after, limit),
+        ).fetchall()
+
+    def sheets_reading(self, sheet):
+        """``(sheet, formulas, first)`` of the others whose formulas read it."""
+        for *found, _ in self.db.execute(
+            f"{_SHEET_READERS} SELECT n.sheet,count(DISTINCT n.id),n.id,min(n.seq) "
+            f"{_FROM_OTHER_SHEETS} GROUP BY n.sheet",
+            _sheet_stretch(sheet),
+        ):
+            yield found
+
+    def formulas_reading_sheet(self, sheet, after, limit):
+        """``(position, id, formula, sources)`` of other sheets' formulas.
+
+        Past a position, in import order. A source is a cell or a range of this
+        sheet, or a name that leads to one.
+        """
+        stretch = _sheet_stretch(sheet)
+        through = {
+            node
+            for (node,) in self.db.execute(
+                f"{_SHEET_READERS} SELECT id FROM through", stretch
+            )
+        }
+        for position, node, formula in self.db.execute(
+            f"{_SHEET_READERS} SELECT DISTINCT n.seq,n.id,n.formula "
+            f"{_FROM_OTHER_SHEETS} AND n.seq>:after ORDER BY n.seq LIMIT :limit",
+            {**stretch, "after": after, "limit": limit},
+        ).fetchall():
+            sources = [
+                source
+                for (source,) in self.db.execute(
+                    "SELECT source FROM edges WHERE target=? ORDER BY source", (node,)
+                )
+                if source in through or stretch["low"] <= source < stretch["high"]
+            ]
+            yield position, node, formula, sources
+
     def sheet_cells(self, sheet):
         """The stored nodes of one sheet's cells, row by row, as stored.
 
@@ -1618,6 +1750,192 @@ class WorkbookIndex(Mapping):
                     col,
                     partial(self._grid_node, sheet, row, col, raw),
                 )
+
+    # Findings (``file_risks``) read formulas by group and inputs by reader.
+
+    def last_row(self, sheet):
+        """The last row of a sheet that holds a cell, 0 when it is empty."""
+        last = self.db.execute(
+            f"SELECT row FROM nodes WHERE sheet=? AND {_CELL_KINDS} "
+            "ORDER BY row DESC LIMIT 1",
+            (sheet,),
+        ).fetchone()
+        info = self.grid.sheets.get(sheet)
+        rows = [last[0] or 0] if last else [0]
+        if info is not None and info.cells:
+            rows += self.db.execute(
+                f'SELECT coalesce(max(row),0) FROM "{info.table}"'
+            ).fetchone()
+        return max(rows)
+
+    def first_formulas(self, sheet, top, bottom, words=None):
+        """``(row, column, node)`` of the first cell of each copied formula.
+
+        ``words`` keeps the formulas that hold one of them, in upper case.
+        """
+        clause = ""
+        if words is not None:
+            clause = " OR ".join("instr(upper(n.formula),?)" for _ in words)
+            clause = f"AND ({clause}) "
+        for row, col, data in self.db.execute(
+            "SELECT n.row,n.col,n.data FROM nodes n WHERE n.sheet=? "
+            f"AND n.row BETWEEN ? AND ? AND n.kind='cell' {clause}"
+            "AND NOT EXISTS(SELECT 1 FROM nodes m WHERE m.pattern_id=n.pattern_id "
+            "AND (m.row,m.col)<(n.row,n.col)) ORDER BY n.row,n.col",
+            (sheet, top, bottom, *(words or ())),
+        ):
+            yield row, col, _unpack(data)
+
+    def formula_patterns(self, sheet, top, bottom):
+        """``(row, column, pattern)`` of the formulas of some rows, in order."""
+        return self.db.execute(
+            "SELECT row,col,pattern_id FROM nodes WHERE sheet=? "
+            "AND row BETWEEN ? AND ? AND kind='cell' AND pattern_id IS NOT NULL "
+            "ORDER BY row,col",
+            (sheet, top, bottom),
+        )
+
+    def calculated_cells(self, sheet):
+        """``(row, column, pattern)`` of formulas and array members, in order."""
+        return self.db.execute(
+            "SELECT row,col,pattern_id FROM nodes WHERE sheet=? "
+            "AND kind IN ('cell','array_result') ORDER BY row,col",
+            (sheet,),
+        )
+
+    def compared_cells(self, sheet, top, bottom):
+        """The cells of some rows, as ``file_diff`` compares them.
+
+        ``(row, column, formula, value, pattern, array member, decode)`` in
+        order. ``value`` is equal for two cells that hold the same value of the
+        same type, whatever their format; ``decode()`` gives the node. A blank
+        the file does not hold is left out, an empty text is not.
+        """
+        formats = self.grid.formats
+        for row, col, record, raw in self._sheet_merge(
+            sheet,
+            (top, 1, bottom, 1 << 31),
+            "SELECT row,col,formula,search_value,data,pattern_id,kind FROM nodes "
+            f"WHERE sheet=? AND row BETWEEN ? AND ? AND {_CELL_KINDS} "
+            "ORDER BY row,col",
+            (sheet, top, bottom),
+        ):
+            if record is None:
+                value, fmt, _ = raw
+                kind = _STORED_AS.get(formats[fmt][0], "text")
+                decode = partial(self._grid_node, sheet, row, col, raw)
+                yield row, col, None, (kind, value), None, False, decode
+                continue
+            _, _, formula, text, data, pattern, kind = record
+            value = _stored_value(text, data)
+            if value is None and formula is None:
+                continue
+            decode = partial(_unpack, data)
+            yield row, col, formula, value, pattern, kind == "array_result", decode
+
+    def names_in_order(self, scopes):
+        """``((name, scope), id)`` of the defined names, both in lower case.
+
+        ``scopes`` gives the new name of a sheet, by its own in lower case.
+        """
+        found = []
+        for node_id, sheet in self.db.execute(
+            "SELECT id,sheet FROM nodes WHERE kind='name'"
+        ):
+            prefix = f"name:{sheet or '*'}:"
+            if node_id.startswith(prefix) and not str(sheet).startswith("["):
+                scope = (sheet or "").casefold()
+                scope = scopes.get(scope, scope).casefold()
+                found.append(((node_id[len(prefix) :].casefold(), scope), node_id))
+        yield from sorted(found)
+
+    def pattern_at(self, sheet, row, col):
+        found = self.db.execute(
+            "SELECT pattern_id FROM nodes WHERE sheet=? AND row=? AND col=? "
+            "AND kind='cell'",
+            (sheet, row, col),
+        ).fetchone()
+        return found[0] if found else None
+
+    def formula_group(self, node_id):
+        """``(cells, id of the last)`` of a formula copied from cell to cell."""
+        return self.db.execute(
+            "SELECT p.member_count,(SELECT id FROM nodes WHERE pattern_id=p.id "
+            "ORDER BY row DESC,col DESC LIMIT 1) "
+            "FROM nodes n JOIN patterns p ON p.id=n.pattern_id WHERE n.id=?",
+            (node_id,),
+        ).fetchone()
+
+    def saved_as(self, sheet, top, bottom, texts):
+        """``(row, column, id, pattern, text)`` of results that read like a text.
+
+        Formulas and array members, in order. A text can be spelt like an
+        error: the node says which it is.
+        """
+        return self.db.execute(
+            "SELECT row,col,id,pattern_id,search_value FROM nodes WHERE sheet=? "
+            "AND row BETWEEN ? AND ? AND kind IN ('cell','array_result') "
+            f"AND search_value IN ({','.join('?' * len(texts))}) ORDER BY row,col",
+            (sheet, top, bottom, *texts),
+        )
+
+    def group_errors(self, pattern_id, error):
+        """``(cells, first id, last id)`` of a copied formula that gave an error."""
+        cells, first, last = 0, None, None
+        for node_id, data in self.db.execute(
+            "SELECT id,data FROM nodes WHERE pattern_id=? AND search_value=? "
+            "ORDER BY row,col",
+            (pattern_id, error),
+        ):
+            if _unpack(data).get("cachedValueKind") == "error":
+                cells, first, last = cells + 1, first or node_id, node_id
+        return cells, first, last
+
+    def linked_workbooks(self, node_id):
+        """The other workbooks a formula or a name reads, by file name."""
+        return [
+            name
+            for (name,) in self.db.execute(
+                "SELECT DISTINCT json_extract(data,'$.filename') FROM external_facts "
+                "WHERE node=? ORDER BY ordinal",
+                (node_id,),
+            )
+        ]
+
+    def unused_names(self):
+        """The defined names that no formula reads."""
+        return frozenset(
+            name
+            for (name,) in self.db.execute(
+                "SELECT id FROM nodes WHERE kind='name' "
+                "AND NOT EXISTS(SELECT 1 FROM edges WHERE source=nodes.id)"
+            )
+        )
+
+    def read_ranges(self, sheet, unused):
+        """Bounds of the ranges of a sheet that are read, by first row.
+
+        One read only by the names in ``unused`` is not.
+        """
+        clause, args = "", [sheet.lower()]
+        if unused:
+            clause = (
+                "AND EXISTS(SELECT 1 FROM edges e WHERE e.source=r.node "
+                "AND e.target NOT IN (SELECT value FROM json_each(?))) "
+            )
+            args.append(json.dumps(sorted(unused)))
+        return self.db.execute(
+            f"SELECT r1,c1,r2,c2 FROM lineage_ranges r WHERE sheet=? {clause}"
+            "ORDER BY r1",
+            args,
+        )
+
+    def readers_of(self, node_id):
+        """The ids of the nodes that read one node by its own address."""
+        for (target,) in self.db.execute(
+            "SELECT target FROM edges WHERE source=?", (node_id,)
+        ):
+            yield target
 
     # Region detection (``data_regions``) reads cells by kind.
 
@@ -2826,40 +3144,32 @@ def _reference_feature(reference: str) -> str:
     return "references"
 
 
-_LOCAL_SCOPE = re.compile(r"_xlfn\.(?=(?:LET|LAMBDA)\s*\()", re.IGNORECASE)
-_PARAMETER = re.compile(r"_xlpm\.", re.IGNORECASE)
-
-
-def _local_names(formula: str, tokens) -> set[str]:
-    """Upper-cased LET/LAMBDA names bound by one formula, without prefixes.
-
-    Reuses the static ``analyze`` rule (``resolver._bound_names``). Excel saves
-    ``LET(x,…)`` as ``_xlfn.LET(_xlpm.x,…)``; that rule only recognises the
-    bare spelling, so both prefixes are removed before parsing. An expression
-    the parser refuses binds nothing, which leaves its names unresolved and
-    the calculation refused.
-    """
-    if not any(
-        t.type == "FUNC"
-        and t.subtype == "OPEN"
-        and t.value[:-1].upper().removeprefix("_XLFN.") in {"LET", "LAMBDA"}
-        for t in tokens
-    ):
-        return set()
-    import formualizer as fz
-
-    from linexcel.engine import is_too_deep
-    from linexcel.resolver import _bound_names
-
-    expression = _PARAMETER.sub("", _LOCAL_SCOPE.sub("", formula))
-    if not expression.startswith("="):
-        expression = "=" + expression
-    if is_too_deep(expression):
-        return set()
+def _index_local_tokens(tokens, node):
+    """Keep the other sources visible even if scope prevents calculation."""
     try:
-        return _bound_names(fz.parse(expression).to_dict())
-    except Exception:
+        return local_tokens(tokens)
+    except Exception as exc:
+        node["diagnostics"].append(f"Local names could not be resolved: {exc}")
         return set()
+
+
+def _reads_unknown(node) -> bool:
+    """Whether a formula reads something its index cannot name.
+
+    Any cell can be what it reads: an answer about the formulas that depend on
+    a cell is open while one of these exists. A name or a sheet that does not
+    exist reads nothing; a range built from a local name, ``x:A3``, does.
+    """
+    unresolved = (
+        dep.split(":", 2)[2]
+        for dep in node["dependencies"]
+        if dep.startswith("unresolved:")
+    )
+    return (
+        bool(node.get("capabilityDiagnostics"))
+        or any(UNPARSED in diagnostic for diagnostic in node["diagnostics"])
+        or any(":" in reference and "!" not in reference for reference in unresolved)
+    )
 
 
 def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
@@ -2880,6 +3190,8 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
     }
     from linexcel.external_index import ExternalSources
 
+    unknown: dict[str, Any] = {"formulas": 0, "first": []}
+    metadata["unknownReads"] = unknown
     with tempfile.TemporaryDirectory(
         prefix="linexcel-refs-", dir=store.path.parent
     ) as temporary:
@@ -3026,16 +3338,9 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                         "diagnostics": [],
                     }
                 if rect.sheet in not_imported:
-                    node["diagnostics"].append(
-                        "Source worksheet was not imported within the import's "
-                        "budget; its cells are unknown, never blank."
-                    )
+                    node["diagnostics"].append(SHEET_NOT_IMPORTED)
                 elif rect.sheet in partial:
-                    node["diagnostics"].append(
-                        "Source worksheet is incomplete; missing cells "
-                        "cannot be treated as "
-                        "blank."
-                    )
+                    node["diagnostics"].append(SHEET_INCOMPLETE)
                 store.put(node, only_if_absent=True)
                 for member in node["dependencies"]:
                     db.execute(
@@ -3102,6 +3407,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                             )
                     try:
                         tokens = formula_tokens(node["formula"])
+                        local = _index_local_tokens(tokens, node)
                         if any(
                             t.type == "FUNC"
                             and t.subtype == "OPEN"
@@ -3122,11 +3428,15 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                     resolved.get("diagnostics", [])
                                 )
                                 expression = _binding_expression(resolved)
-                                if expression is None or resolved.get("diagnostics"):
-                                    raise ValueError(
+                                problems = resolved.get("diagnostics", [])
+                                if expression is None or problems:
+                                    message = (
                                         "Unresolved dynamic source reference: "
                                         + reference
                                     )
+                                    if only_import_incomplete(problems):
+                                        message += f". {problems[0]}"
+                                    raise ValueError(message)
                                 if member not in node["dependencies"]:
                                     node["dependencies"].append(member)
                                 db.execute(
@@ -3152,7 +3462,9 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                 node["evaluationFormula"] = plan.formula
                                 node["dynamicReferences"] = plan.evidence
                                 node["volatile"] = True
-                                tokens += formula_tokens(plan.formula)
+                                rewritten = formula_tokens(plan.formula)
+                                local.update(_index_local_tokens(rewritten, node))
+                                tokens += rewritten
                             except ValueError as exc:
                                 node["diagnostics"].append(str(exc))
                                 node.setdefault("capabilityDiagnostics", []).append(
@@ -3182,28 +3494,9 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                             node["threeDimensionalArguments"] = [
                                 value for value, valid in spans.items() if valid
                             ]
-                        local = _local_names(node["formula"], tokens)
                         for token in tokens:
-                            if (
-                                local
-                                and token.type == "OPERAND"
-                                and token.subtype == "RANGE"
-                                and split_sheet_prefix(token.value)[0] is None
-                            ):
-                                body = token.value
-                                parameter = body.lower().startswith("_xlpm.")
-                                bare = body[6:] if parameter else body
-                                # A bare name that is also a defined name keeps
-                                # that dependency: a superset never hides a
-                                # source. Excel's _xlpm. marks a parameter.
-                                if bare.upper() in local and (
-                                    parameter
-                                    or not (
-                                        names.get((node.get("sheet"), bare.casefold()))
-                                        or names.get((None, bare.casefold()))
-                                    )
-                                ):
-                                    continue
+                            if token in local:
+                                continue
                             if token.type == "FUNC" and token.subtype == "OPEN":
                                 function = (
                                     token.value[:-1].upper().removeprefix("_XLFN.")
@@ -3259,9 +3552,7 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                     (dep, node["id"]),
                                 )
                     except Exception as exc:
-                        node["diagnostics"].append(
-                            f"Formula tokenization failed: {exc}"
-                        )
+                        node["diagnostics"].append(f"{UNPARSED}: {exc}")
                     if node["kind"] == "cell":
                         signature, tokens, reason = _pattern_signature(node, store)
                         identity = ["copied-r1c1-v1", node["sheet"], tokens]
@@ -3289,6 +3580,10 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                             ),
                             (key, node["sheet"], _dump(group)),
                         )
+                    if _reads_unknown(node) and not node.get("external"):
+                        unknown["formulas"] += 1
+                        if len(unknown["first"]) < 3:
+                            unknown["first"].append(node["id"])
                     store.put(node)
                 db.commit()
             if stopped:
@@ -3615,12 +3910,180 @@ def _like_pattern(text: str) -> str:
     )
 
 
-def _filters(sheet=None, query=None, kind=None, reference=None):
+class InvalidCursorError(ValueError):
+    """Raised when a pagination cursor is malformed or belongs to another query."""
+
+
+class StaleCursorError(ValueError):
+    """Raised when the workbook index changed after a pagination cursor was issued."""
+
+
+class ReadStoppedError(Exception):
+    """Raised when the caller of ``graph_page`` no longer wants its answer."""
+
+
+_CURRENCY_SYMBOLS = frozenset("€$£¥")
+_DIGIT_SIGN = re.compile(r"[0-9][+-]")
+_NUM_TEXT_CHARS = frozenset("0123456789.+-e")
+_TEXT_STORAGE_TYPES = frozenset({"s", "str", "inlineStr"})
+_FORMULA_KINDS = frozenset({"cell", "array_result"})
+MAX_LABEL_SOURCES = 2000
+MAX_TABLE_LABEL_CELLS = 500
+#: Cells whose labels one search reads, over all the labels, tables and names
+#: it matches: about a second of work, however large the workbook is.
+MAX_LABEL_CANDIDATES = 10_000
+MAX_CURSOR_CHARS = 512
+
+
+def _cursor_digest(*parts) -> str:
+    return hashlib.sha256(
+        json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()[:16]
+
+
+def _encode_page_cursor(query_digest: str, revision_digest: str, offset: int) -> str:
+    seal = _cursor_digest(query_digest, revision_digest, offset)
+    raw = json.dumps(
+        [query_digest, revision_digest, offset, seal], separators=(",", ":")
+    )
+    return "s1." + base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _decode_page_cursor(
+    cursor: str, expected_query: str, expected_revision: str
+) -> int:
+    if (
+        not isinstance(cursor, str)
+        or len(cursor) > MAX_CURSOR_CHARS
+        or not cursor.startswith("s1.")
+    ):
+        raise InvalidCursorError("Curseur de pagination invalide")
+    text = cursor[3:]
+    try:
+        padded = text + "=" * (-len(text) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded))
+        if not isinstance(payload, list) or len(payload) != 4:
+            raise ValueError
+        q_dig, r_dig, offset, seal = payload
+        if (
+            not isinstance(q_dig, str)
+            or not isinstance(r_dig, str)
+            or not isinstance(offset, int)
+            or isinstance(offset, bool)
+            or offset < 0
+            or seal != _cursor_digest(q_dig, r_dig, offset)
+        ):
+            raise ValueError
+    except (ValueError, TypeError, RecursionError):
+        raise InvalidCursorError("Curseur de pagination invalide") from None
+    if q_dig != expected_query:
+        raise InvalidCursorError("Ce curseur correspond à une autre recherche")
+    if r_dig != expected_revision:
+        raise StaleCursorError(
+            "L’index a changé depuis l’émission de ce curseur ; "
+            "relancez la recherche depuis la première page"
+        )
+    return offset
+
+
+def _search_numeric_ranges(query: str) -> list[tuple[float, float]]:
+    """Numeric value bounds for workspace search, with optional currency symbols."""
+    from linexcel.catalog_query import displayed_numbers
+
+    text = query.strip()
+    if not text:
+        return []
+    ranges = displayed_numbers(text)
+    if ranges:
+        return ranges
+    stripped = text
+    if stripped and stripped[0] in _CURRENCY_SYMBOLS:
+        stripped = stripped[1:].lstrip()
+    if stripped and stripped[-1] in _CURRENCY_SYMBOLS:
+        stripped = stripped[:-1].rstrip()
+    if stripped and stripped != text:
+        return displayed_numbers(stripped)
+    return []
+
+
+def _node_numeric_value(search_value: str | None) -> float | None:
+    """Parse ``nodes.search_value`` as a finite float, rejecting dates and text."""
+    if (
+        not search_value
+        or not _numeric_search_value(search_value)
+        or _DIGIT_SIGN.search(search_value)
+    ):
+        return None
+    try:
+        value = float(search_value)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+class _WorstFirst:
+    """Heap element ordering the worst rank key at index 0 for bounded top-k."""
+
+    __slots__ = ("rank", "node_id", "loader", "stale")
+
+    def __init__(self, rank: tuple, node_id: str, loader):
+        self.rank = rank
+        self.node_id = node_id
+        self.loader = loader
+        self.stale = False
+
+    def __lt__(self, other: _WorstFirst) -> bool:
+        return self.rank > other.rank
+
+
+class _BoundedTopK:
+    """Keep at most ``limit`` best-ranked unique node ids in O(limit) memory.
+
+    A better rank for an id already kept adds an entry and marks the former
+    one stale; a stale entry leaves when it reaches the top. The top is never
+    stale between two calls, so it is the worst rank kept.
+    """
+
+    def __init__(self, limit: int):
+        self.limit = max(0, limit)
+        self._heap: list[_WorstFirst] = []
+        self._by_id: dict[str, _WorstFirst] = {}
+
+    def offer(self, rank: tuple, node_id: str, loader) -> None:
+        if self.limit <= 0:
+            return
+        existing = self._by_id.get(node_id)
+        if existing is not None:
+            if rank >= existing.rank:
+                return
+            existing.stale = True
+        elif len(self._by_id) >= self.limit:
+            if rank >= self._heap[0].rank:
+                return
+            del self._by_id[heapq.heappop(self._heap).node_id]
+        entry = self._by_id[node_id] = _WorstFirst(rank, node_id, loader)
+        heapq.heappush(self._heap, entry)
+        while self._heap[0].stale:
+            heapq.heappop(self._heap)
+
+    def would_reject_row(self, tier: int, sub: int, s_ord: int, row: int) -> bool:
+        if self.limit <= 0:
+            return True
+        if len(self._by_id) < self.limit:
+            return False
+        return (tier, sub, s_ord, row) > self._heap[0].rank[:4]
+
+    def sorted_entries(self) -> list[_WorstFirst]:
+        return sorted(self._by_id.values(), key=lambda item: item.rank)
+
+
+def _filters(sheet=None, query=None, kind=None, reference=None, num_ranges=None):
     """``WHERE`` clause and values of a node search.
 
     ``reference`` is what ``_search_reference`` read in ``query``: ids and
     formulas are searched for it as well, the text typed stays searched for
-    in formulas and values.
+    in formulas and values. ``num_ranges`` adds numeric bounds over saved
+    values so formatted or rounded numbers match their cells.
     """
     conditions, values = [], []
     if sheet:
@@ -3638,12 +4101,20 @@ def _filters(sheet=None, query=None, kind=None, reference=None):
             )
         else:
             searched = tuple((column, query) for column in searched)
-        conditions.append(
-            "("
-            + " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column, _ in searched)
-            + ")"
-        )
+        clauses = [f"{column} LIKE ? ESCAPE '\\'" for column, _ in searched]
         values += [_like_pattern(text) for _, text in searched]
+        if num_ranges:
+            num_clause = " OR ".join(
+                "CAST(search_value AS REAL) BETWEEN ? AND ?" for _ in num_ranges
+            )
+            clauses.append(
+                "(search_value GLOB '*[0-9]*' "
+                "AND search_value NOT GLOB '*[^0-9.eE+-]*' "
+                "AND search_value NOT GLOB '*[0-9][+-]*' "
+                f"AND ({num_clause}))"
+            )
+            values += [bound for pair in num_ranges for bound in pair]
+        conditions.append("(" + " OR ".join(clauses) + ")")
     return " WHERE " + " AND ".join(conditions) if conditions else "", values
 
 
@@ -3734,15 +4205,819 @@ def _pattern(store, row, member_limit=MAX_PAGE_SIZE):
     return group
 
 
+def _search_ranked(
+    store: WorkbookIndex,
+    *,
+    query: str,
+    reference: str | None,
+    sheet: str | None,
+    kind: str | None,
+    offset: int,
+    limit: int,
+    check: Callable[[], None],
+) -> tuple[list[dict], int, bool]:
+    """Bounded, ranked workspace search over ids, formulas, values and nearbyLabels.
+
+    Reads each grid cell at most once, keeps at most ``offset + limit`` ranked
+    items in memory, expands exact-text labels ahead of substring labels, and
+    reports ``partial=True`` whenever a label or table expansion cap is reached.
+    """
+    from linexcel.cell_labels import MAX_BLANK_RUN, SCAN_DISTANCE
+    from linexcel.cell_labels import _text as _label_text
+    from linexcel.refs import num_to_col
+
+    num_ranges = _search_numeric_ranges(query)
+    exact_targets = [(lo + hi) / 2.0 for lo, hi in num_ranges]
+    like = _like_search(query)
+    like_id = _like_search(reference or query)
+    needle = _ascii_lower(query)
+    stripped_needle = _ascii_lower(query.strip())
+    id_needle = _ascii_lower(reference or query)
+    digits = any(c.isdigit() for c in id_needle)
+
+    _, layout_sheets = store._layout_info()
+    sheet_order: dict[str | None, int] = {}
+    for name in (*(store.meta.get("sheets") or []), *layout_sheets):
+        if name not in sheet_order:
+            sheet_order[name] = len(sheet_order)
+    fallback_sheet_ord = len(sheet_order)
+
+    def _is_exact_num(val: float | None) -> bool:
+        return val is not None and any(
+            abs(val - target) <= max(1e-9, abs(target) * 1e-12)
+            for target in exact_targets
+        )
+
+    def _in_num_ranges(val: float | None) -> bool:
+        return val is not None and any(lo <= val <= hi for lo, hi in num_ranges)
+
+    def _rank_key(
+        *,
+        node_id: str,
+        node_kind: str,
+        node_sheet: str | None,
+        row: int | None,
+        col: int | None,
+        source_flag: int,
+        seq: int,
+        is_text_input: bool,
+        is_exact_text: bool = False,
+        is_exact_label: bool = False,
+        is_row_or_name_label: bool = False,
+        is_label_match: bool = False,
+        is_exact_num: bool = False,
+        is_num_match: bool = False,
+    ) -> tuple:
+        if reference is not None and node_id == reference:
+            tier, sub = 0, 0
+        elif reference is not None and node_id.startswith(reference):
+            tier, sub = 0, 1
+        elif node_kind in _FORMULA_KINDS:
+            tier = 1
+            if is_exact_label and is_row_or_name_label:
+                sub = 0
+            elif is_exact_label:
+                sub = 1
+            elif is_exact_num:
+                sub = 2
+            elif is_label_match and is_row_or_name_label:
+                sub = 3
+            elif is_num_match:
+                sub = 4
+            else:
+                sub = 5
+        elif node_kind == "input" and is_text_input:
+            tier = 3
+            sub = 0 if is_exact_text else 1
+        else:
+            tier = 2
+            if (node_kind == "name" and is_exact_text) or (
+                is_exact_label and is_row_or_name_label
+            ):
+                sub = 0
+            elif is_exact_num:
+                sub = 1
+            elif is_label_match or is_num_match:
+                sub = 2
+            else:
+                sub = 3
+        s_ord = sheet_order.get(node_sheet, fallback_sheet_ord)
+        return (tier, sub, s_ord, row or 0, col or 0, source_flag, seq, node_id)
+
+    def _node_loader(nid: str):
+        def load():
+            row = store.db.execute(
+                "SELECT data,pattern_id FROM nodes WHERE id=?", (nid,)
+            ).fetchone()
+            return store._decode(row, context=True)
+
+        return load
+
+    def _grid_loader(s: str, r: int, c: int, raw: tuple):
+        return lambda: store._finish(store._grid_node(s, r, c, raw), None, context=True)
+
+    topk = _BoundedTopK(offset + limit)
+    total = 0
+    exact_sources: list[tuple[str, int, int]] = []
+    sub_sources: list[tuple[str, int, int]] = []
+    label_source_seen: set[tuple[str, int, int]] = set()
+    label_cap_hit = False
+    table_cap_hit = False
+    candidates = 0
+    candidate_cap_hit = False
+
+    def _record_label_source(
+        s: str | None, r: int | None, c: int | None, exact: bool = False
+    ) -> None:
+        nonlocal label_cap_hit
+        if s is None or r is None or c is None:
+            return
+        key = (s, r, c)
+        if key in label_source_seen:
+            return
+        bucket = exact_sources if exact else sub_sources
+        if len(bucket) >= MAX_LABEL_SOURCES:
+            label_cap_hit = True
+            return
+        label_source_seen.add(key)
+        bucket.append(key)
+
+    # Pass 1: Direct matches from the ``nodes`` table.
+    where, args = _filters(sheet, query, kind, reference, num_ranges=num_ranges)
+    for (
+        seq,
+        nid,
+        nkind,
+        nsheet,
+        nrow,
+        ncol,
+        formula,
+        search_value,
+        input_blob,
+    ) in _checked(
+        store.db.execute(
+            "SELECT seq,id,kind,sheet,row,col,formula,search_value,"
+            "CASE WHEN kind='input' THEN data ELSE NULL END "
+            "FROM nodes" + where,
+            args,
+        ),
+        check,
+    ):
+        is_text_input = False
+        is_exact_text = False
+        if nkind == "input" and input_blob is not None:
+            unpacked = _unpack(input_blob)
+            raw_val = unpacked.get("value")
+            if (
+                not unpacked.get("formula")
+                and unpacked.get("sourceDataType") in _TEXT_STORAGE_TYPES
+                and isinstance(raw_val, str)
+            ):
+                is_text_input = True
+                if needle in _ascii_lower(raw_val):
+                    is_exact_text = _ascii_lower(raw_val.strip()) == stripped_needle
+                    if _label_text(raw_val) is not None:
+                        _record_label_source(nsheet, nrow, ncol, is_exact_text)
+        elif nkind == "name":
+            short = nid.rsplit(":", 1)[-1]
+            is_exact_text = _ascii_lower(short) == stripped_needle
+
+        num_val = (
+            None
+            if is_text_input or not num_ranges
+            else _node_numeric_value(search_value)
+        )
+        is_num_match = _in_num_ranges(num_val)
+        if num_ranges and not (
+            like_id(nid)
+            or (
+                formula is not None
+                and (like(formula) or (reference is not None and like_id(formula)))
+            )
+            or (search_value is not None and like(search_value))
+            or is_num_match
+        ):
+            continue
+        is_exact_num = is_num_match and _is_exact_num(num_val)
+        total += 1
+        rank = _rank_key(
+            node_id=nid,
+            node_kind=nkind,
+            node_sheet=nsheet,
+            row=nrow,
+            col=ncol,
+            source_flag=0,
+            seq=seq,
+            is_text_input=is_text_input,
+            is_exact_text=is_exact_text,
+            is_exact_num=is_exact_num,
+            is_num_match=is_num_match,
+        )
+        topk.offer(rank, nid, _node_loader(nid))
+
+    # When filtering out ``input`` nodes (e.g. kind="cell"), still gather any
+    # literal text inputs stored in ``nodes`` (e.g. commented labels) as label sources.
+    if kind in _FORMULA_KINDS:
+        l_where = " WHERE kind='input' AND search_value LIKE ? ESCAPE '\\'"
+        l_args: list[Any] = [_like_pattern(query)]
+        if sheet:
+            l_where += " AND sheet=?"
+            l_args.append(sheet)
+        for nsheet, nrow, ncol, blob in store.db.execute(
+            "SELECT sheet,row,col,data FROM nodes" + l_where,
+            l_args,
+        ):
+            unpacked = _unpack(blob)
+            raw_val = unpacked.get("value")
+            if (
+                not unpacked.get("formula")
+                and unpacked.get("sourceDataType") in _TEXT_STORAGE_TYPES
+                and isinstance(raw_val, str)
+                and _label_text(raw_val) is not None
+            ):
+                _record_label_source(
+                    nsheet,
+                    nrow,
+                    ncol,
+                    _ascii_lower(raw_val.strip()) == stripped_needle,
+                )
+
+    # Pass 2: Single pass over grid sheets for direct matches and text label sources.
+    include_grid_matches = kind in {None, "input"}
+    scan_grid_for_labels = kind in {None, "cell", "input", "array_result"}
+    prefixes: dict[str, tuple[str, bool, bool]] = {}
+    letters: dict[int, str] = {}
+    columns: dict[tuple[str, int], bool] = {}
+
+    def _sheet_prefix(name: str) -> tuple[str, bool, bool]:
+        prefix = prefixes.get(name)
+        if prefix is None:
+            text = quote_sheet(name) + "!"
+            lower = _ascii_lower(text)
+            possible = any(
+                lower.endswith(id_needle[:cut]) and set(id_needle[cut:]) <= _ADDRESS
+                for cut in range(len(id_needle) + 1)
+            )
+            prefix = prefixes[name] = (text, like_id(text), possible)
+        return prefix
+
+    def _grid_id_matches(name: str, row: int, col: int) -> bool:
+        prefix = _sheet_prefix(name)
+        if prefix[1]:
+            return True
+        if not prefix[2]:
+            return False
+        if not digits:
+            hit = columns.get((name, col))
+            if hit is None:
+                hit = columns[(name, col)] = like_id(prefix[0] + num_to_col(col))
+            return hit
+        column = letters.get(col)
+        if column is None:
+            column = letters[col] = num_to_col(col)
+        return like_id(prefix[0] + column + str(row))
+
+    if include_grid_matches or scan_grid_for_labels:
+        formats = store.grid.formats
+        search_text = store.grid.search_text
+        num_text_possible = set(needle) <= _NUM_TEXT_CHARS
+        for name in layout_sheets:
+            if (sheet and name != sheet) or name not in store.grid.sheets:
+                continue
+            s_ord = sheet_order.get(name, fallback_sheet_ord)
+            for r, c, *raw_list in _checked(store.grid.scan(name), check):
+                raw = tuple(raw_list)
+                value, fmt, _ = raw
+                fmt_kind, _, date_kind, _ = formats[fmt]
+                is_text = fmt_kind in _TEXT_STORAGE_TYPES and type(value) is str
+                text_matched = is_text and (needle in _ascii_lower(value))
+                is_exact_text = False
+                if text_matched:
+                    is_exact_text = _ascii_lower(value.strip()) == stripped_needle
+                    if _label_text(value) is not None:
+                        _record_label_source(name, r, c, is_exact_text)
+                if not include_grid_matches:
+                    continue
+                id_matched = _grid_id_matches(name, r, c)
+                if is_text:
+                    val_matched = text_matched
+                elif fmt_kind == "n" and not date_kind and not num_text_possible:
+                    val_matched = False
+                else:
+                    val_matched = like(search_text(raw))
+                num_val = (
+                    float(value)
+                    if num_ranges and fmt_kind == "n" and not date_kind
+                    else None
+                )
+                num_matched = _in_num_ranges(num_val)
+                if not (id_matched or val_matched or num_matched):
+                    continue
+                total += 1
+                is_exact_num = num_matched and _is_exact_num(num_val)
+                if reference is None:
+                    tier = 3 if is_text else 2
+                    sub = (
+                        (0 if is_exact_text else 1)
+                        if is_text
+                        else (1 if is_exact_num else (2 if num_matched else 3))
+                    )
+                    if topk.would_reject_row(tier, sub, s_ord, r):
+                        continue
+                nid = cell_id(name, r, c)
+                rank = _rank_key(
+                    node_id=nid,
+                    node_kind="input",
+                    node_sheet=name,
+                    row=r,
+                    col=c,
+                    source_flag=1,
+                    seq=0,
+                    is_text_input=is_text,
+                    is_exact_text=is_exact_text,
+                    is_exact_num=is_exact_num,
+                    is_num_match=num_matched,
+                )
+                topk.offer(rank, nid, _grid_loader(name, r, c, raw))
+
+    # Pass 3: Bounded reverse expansion from matching labels (nearbyLabels,
+    # table column headers and single-cell defined names) onto data/formula cells.
+    if kind in {None, "cell", "input", "array_result"}:
+        formats = store.grid.formats
+        search_text = store.grid.search_text
+        probed_ids: set[str] = set()
+        probed_coords: set[tuple[str, int, int]] = set()
+        sheet_has_nodes_cache: dict[str, bool] = {}
+
+        def _sheet_has_node_cells(s: str) -> bool:
+            cached = sheet_has_nodes_cache.get(s)
+            if cached is None:
+                cached = sheet_has_nodes_cache[s] = (
+                    store.db.execute(
+                        f"SELECT 1 FROM nodes WHERE sheet=? AND {_CELL_KINDS} LIMIT 1",
+                        (s,),
+                    ).fetchone()
+                    is not None
+                )
+            return cached
+
+        def _node_matched_directly(
+            nid: str,
+            nkind: str,
+            nsheet: str | None,
+            nrow: int | None,
+            ncol: int | None,
+            formula: str | None,
+            search_value: str | None,
+        ) -> bool:
+            if kind and nkind != kind:
+                return False
+            if nsheet and nrow and ncol:
+                id_hit = _grid_id_matches(nsheet, nrow, ncol)
+            else:
+                id_hit = like_id(nid)
+            if id_hit:
+                return True
+            if formula is not None and (
+                like(formula) or (reference is not None and like_id(formula))
+            ):
+                return True
+            if search_value is not None and like(search_value):
+                return True
+            if num_ranges and _in_num_ranges(_node_numeric_value(search_value)):
+                return True
+            return False
+
+        def _grid_matched_directly(s: str, r: int, c: int, raw: tuple) -> bool:
+            if not include_grid_matches:
+                return False
+            if _grid_id_matches(s, r, c):
+                return True
+            value, fmt, _ = raw
+            fmt_kind, _, date_kind, _ = formats[fmt]
+            if fmt_kind in _TEXT_STORAGE_TYPES and type(value) is str:
+                return needle in _ascii_lower(value)
+            if like(search_text(raw)):
+                return True
+            return bool(
+                num_ranges
+                and fmt_kind == "n"
+                and not date_kind
+                and _in_num_ranges(float(value))
+            )
+
+        def _consider_label_candidate(
+            *,
+            nid: str,
+            nkind: str,
+            nsheet: str,
+            nrow: int,
+            ncol: int,
+            source_flag: int,
+            seq: int,
+            loader,
+            already_direct: bool,
+            num_val: float | None,
+        ) -> None:
+            nonlocal total, candidates, candidate_cap_hit
+            if nid in probed_ids:
+                return
+            probed_ids.add(nid)
+            if kind and nkind != kind:
+                return
+            check()
+            if candidates >= MAX_LABEL_CANDIDATES:
+                candidate_cap_hit = True
+                return
+            candidates += 1
+            labels = store.cell_labels(nsheet, nrow, ncol)
+            matched = [lbl for lbl in labels if like(lbl["text"])]
+            if not matched:
+                return
+            exact_hits = [
+                lbl
+                for lbl in matched
+                if _ascii_lower(lbl["text"].strip()) == stripped_needle
+            ]
+            is_exact_label = bool(exact_hits)
+            pool = exact_hits if is_exact_label else matched
+            is_row_or_name_label = any(
+                lbl.get("role") in {"row", "name"} for lbl in pool
+            )
+            is_num_match = _in_num_ranges(num_val)
+            is_exact_num = is_num_match and _is_exact_num(num_val)
+            if not already_direct:
+                total += 1
+            rank = _rank_key(
+                node_id=nid,
+                node_kind=nkind,
+                node_sheet=nsheet,
+                row=nrow,
+                col=ncol,
+                source_flag=source_flag,
+                seq=seq,
+                is_text_input=False,
+                is_exact_label=is_exact_label,
+                is_row_or_name_label=is_row_or_name_label,
+                is_label_match=True,
+                is_exact_num=is_exact_num,
+                is_num_match=is_num_match,
+            )
+            topk.offer(rank, nid, loader)
+
+        def _probe_rect(
+            s: str,
+            r1: int,
+            c1: int,
+            r2: int,
+            c2: int,
+            *,
+            cell_budget: int | None = None,
+        ) -> None:
+            """Consider the cells of a small rectangle, or of one table column.
+
+            ``cell_budget`` goes with a table column (``c1 == c2``).
+            """
+            nonlocal table_cap_hit
+            if r1 > r2 or c1 > c2:
+                return
+            seen_coords: set[tuple[int, int]] = set()
+            added = 0
+            if _sheet_has_node_cells(s):
+                sql = (
+                    "SELECT seq,id,kind,row,col,formula,search_value,"
+                    "CASE WHEN kind='input' THEN data ELSE NULL END "
+                    f"FROM nodes WHERE sheet=? AND row BETWEEN ? AND ? "
+                    f"AND col BETWEEN ? AND ? AND {_CELL_KINDS}"
+                )
+                q_args: list[Any] = [s, r1, r2, c1, c2]
+                if cell_budget is not None:
+                    sql += " LIMIT ?"
+                    q_args.append(cell_budget + 1)
+                rows_fetched = 0
+                for (
+                    seq,
+                    nid,
+                    nkind,
+                    nrow,
+                    ncol,
+                    formula,
+                    search_value,
+                    input_blob,
+                ) in store.db.execute(sql, q_args):
+                    rows_fetched += 1
+                    seen_coords.add((nrow, ncol))
+                    if nkind == "input" and input_blob is not None:
+                        unpacked = _unpack(input_blob)
+                        if (
+                            not unpacked.get("formula")
+                            and unpacked.get("sourceDataType") in _TEXT_STORAGE_TYPES
+                        ):
+                            continue
+                    if cell_budget is not None and added >= cell_budget:
+                        table_cap_hit = True
+                        return
+                    if (s, nrow, ncol) not in probed_coords:
+                        probed_coords.add((s, nrow, ncol))
+                        num_val = (
+                            _node_numeric_value(search_value) if num_ranges else None
+                        )
+                        _consider_label_candidate(
+                            nid=nid,
+                            nkind=nkind,
+                            nsheet=s,
+                            nrow=nrow,
+                            ncol=ncol,
+                            source_flag=0,
+                            seq=seq,
+                            loader=_node_loader(nid),
+                            already_direct=_node_matched_directly(
+                                nid, nkind, s, nrow, ncol, formula, search_value
+                            ),
+                            num_val=num_val,
+                        )
+                    added += 1
+                if cell_budget is not None and rows_fetched > cell_budget:
+                    table_cap_hit = True
+                    return
+            if include_grid_matches and s in store.grid.sheets:
+                # A table may be declared down to the last row of the sheet:
+                # its column is read by the cells it holds, not row by row.
+                rows = (
+                    range(r1, r2 + 1)
+                    if cell_budget is None
+                    else store.grid.value_rows(s, c1, r1, r2)
+                )
+                for rr in rows:
+                    for cc in range(c1, c2 + 1):
+                        if (rr, cc) in seen_coords:
+                            continue
+                        raw = store.grid.raw(s, rr, cc)
+                        if raw is None:
+                            continue
+                        value, fmt, _ = raw
+                        fmt_kind, _, date_kind, _ = formats[fmt]
+                        if fmt_kind in _TEXT_STORAGE_TYPES:
+                            continue
+                        if cell_budget is not None and added >= cell_budget:
+                            table_cap_hit = True
+                            return
+                        if (s, rr, cc) not in probed_coords:
+                            probed_coords.add((s, rr, cc))
+                            nid = cell_id(s, rr, cc)
+                            num_val = (
+                                float(value)
+                                if num_ranges and fmt_kind == "n" and not date_kind
+                                else None
+                            )
+                            _consider_label_candidate(
+                                nid=nid,
+                                nkind="input",
+                                nsheet=s,
+                                nrow=rr,
+                                ncol=cc,
+                                source_flag=1,
+                                seq=0,
+                                loader=_grid_loader(s, rr, cc, raw),
+                                already_direct=_grid_matched_directly(s, rr, cc, raw),
+                                num_val=num_val,
+                            )
+                        added += 1
+
+        def _walk_unmerged_axis(s: str, r: int, c: int, dr: int, dc: int) -> None:
+            """Walk one axis from an unmerged label, stopping at barriers/blanks."""
+            has_grid = s in store.grid.sheets
+            has_nodes = _sheet_has_node_cells(s)
+            blank_run = 0
+            for dist in range(1, SCAN_DISTANCE + 1):
+                nr, nc = r + dr * dist, c + dc * dist
+                raw = store.grid.raw(s, nr, nc) if has_grid else None
+                if raw is not None:
+                    value, fmt, _ = raw
+                    fmt_kind, _, date_kind, _ = formats[fmt]
+                    if fmt_kind in _TEXT_STORAGE_TYPES and type(value) is str:
+                        if _label_text(value) is not None:
+                            break
+                        if not value.strip():
+                            blank_run += 1
+                            if blank_run > MAX_BLANK_RUN:
+                                break
+                        else:
+                            blank_run = 0
+                        continue
+                    blank_run = 0
+                    if include_grid_matches and (s, nr, nc) not in probed_coords:
+                        probed_coords.add((s, nr, nc))
+                        nid = cell_id(s, nr, nc)
+                        num_val = (
+                            float(value)
+                            if num_ranges and fmt_kind == "n" and not date_kind
+                            else None
+                        )
+                        _consider_label_candidate(
+                            nid=nid,
+                            nkind="input",
+                            nsheet=s,
+                            nrow=nr,
+                            ncol=nc,
+                            source_flag=1,
+                            seq=0,
+                            loader=_grid_loader(s, nr, nc, raw),
+                            already_direct=_grid_matched_directly(s, nr, nc, raw),
+                            num_val=num_val,
+                        )
+                    continue
+                node_row = (
+                    store.db.execute(
+                        "SELECT seq,id,kind,formula,search_value,"
+                        "CASE WHEN kind='input' THEN data ELSE NULL END "
+                        f"FROM nodes WHERE sheet=? AND row=? AND col=? "
+                        f"AND {_CELL_KINDS} LIMIT 1",
+                        (s, nr, nc),
+                    ).fetchone()
+                    if has_nodes
+                    else None
+                )
+                if node_row is None:
+                    blank_run += 1
+                    if blank_run > MAX_BLANK_RUN:
+                        break
+                    continue
+                seq, nid, nkind, formula, search_value, input_blob = node_row
+                if nkind == "input" and input_blob is not None:
+                    unpacked = _unpack(input_blob)
+                    raw_val = unpacked.get("value")
+                    if (
+                        not unpacked.get("formula")
+                        and unpacked.get("sourceDataType") in _TEXT_STORAGE_TYPES
+                        and isinstance(raw_val, str)
+                    ):
+                        if _label_text(raw_val) is not None:
+                            break
+                        if not raw_val.strip():
+                            blank_run += 1
+                            if blank_run > MAX_BLANK_RUN:
+                                break
+                        else:
+                            blank_run = 0
+                        continue
+                blank_run = 0
+                if (s, nr, nc) not in probed_coords:
+                    probed_coords.add((s, nr, nc))
+                    num_val = _node_numeric_value(search_value) if num_ranges else None
+                    _consider_label_candidate(
+                        nid=nid,
+                        nkind=nkind,
+                        nsheet=s,
+                        nrow=nr,
+                        ncol=nc,
+                        source_flag=0,
+                        seq=seq,
+                        loader=_node_loader(nid),
+                        already_direct=_node_matched_directly(
+                            nid, nkind, s, nr, nc, formula, search_value
+                        ),
+                        num_val=num_val,
+                    )
+
+        def _expand_labels(sources: list[tuple[str, int, int]]) -> None:
+            if not sources:
+                return
+            label_idx = store._ensure_label_index()
+            for s, r, c in sources:
+                check()
+                if candidate_cap_hit:
+                    return
+                if not label_idx.has_merges(s):
+                    _walk_unmerged_axis(s, r, c, 0, 1)
+                    _walk_unmerged_axis(s, r, c, 1, 0)
+                else:
+                    bounds = label_idx.merge_bounds(s, r, c) or (r, c, r, c)
+                    r1, c1, r2, c2 = bounds
+                    # A label reaches cells at most SCAN_DISTANCE from its
+                    # anchor, however far its merged block extends.
+                    last_r, last_c = r1 + SCAN_DISTANCE, c1 + SCAN_DISTANCE
+                    # Right of label (left_text / merged_heading)
+                    _probe_rect(s, r1, c2 + 1, min(r2, last_r), last_c)
+                    # Below label (above_text / merged_heading)
+                    _probe_rect(s, r2 + 1, c1, last_r, min(c2, last_c))
+
+        # The caps leave out the least precise matches: a name stands for one
+        # cell, then come the labels that say exactly what was typed.
+        # Single-cell defined names matching query.
+        for (blob,) in store.db.execute(
+            "SELECT data FROM nodes WHERE kind='name' AND id LIKE ? ESCAPE '\\'",
+            (_like_pattern(query),),
+        ):
+            name_node = _unpack(blob)
+            expr = name_node.get("formula")
+            if not isinstance(expr, str):
+                continue
+            rect = parse_ref(expr.removeprefix("="))
+            if rect is None or (rect.r1, rect.c1) != (rect.r2, rect.c2):
+                continue
+            target_sheet = rect.sheet or name_node.get("sheet")
+            if not target_sheet or (sheet and target_sheet != sheet):
+                continue
+            _probe_rect(target_sheet, rect.r1, rect.c1, rect.r1, rect.c1)
+
+        if len(exact_sources) + len(sub_sources) > MAX_LABEL_SOURCES:
+            label_cap_hit = True
+        _expand_labels(exact_sources)
+
+        # Table column headers matching query.
+        t_sql = "SELECT data FROM table_definitions"
+        t_args: tuple[Any, ...] = ()
+        if sheet:
+            t_sql += " WHERE sheet=?"
+            t_args = (sheet,)
+        for (blob,) in store.db.execute(t_sql, t_args):
+            if candidate_cap_hit:
+                break
+            table = json.loads(blob)
+            if table.get("headerRows") != 1:
+                continue
+            tr1, tc1, tr2, _ = table["bounds"]
+            tsheet = table["sheet"]
+            for i, header in enumerate(table.get("headers", [])):
+                if isinstance(header, str) and like(header):
+                    col = tc1 + i
+                    _probe_rect(
+                        tsheet,
+                        tr1 + 1,
+                        col,
+                        tr2,
+                        col,
+                        cell_budget=MAX_TABLE_LABEL_CELLS,
+                    )
+
+        _expand_labels(sub_sources[: MAX_LABEL_SOURCES - len(exact_sources)])
+
+    ranked = topk.sorted_entries()
+    nodes = [entry.loader() for entry in ranked[offset : offset + limit]]
+    return nodes, total, (label_cap_hit or table_cap_hit or candidate_cap_hit)
+
+
 def graph_page(
-    index_path: Path, *, offset=0, limit=200, sheet=None, query=None, kind=None
+    index_path: Path,
+    *,
+    offset=0,
+    limit=200,
+    sheet=None,
+    query=None,
+    kind=None,
+    cursor=None,
+    stopped: Callable[[], bool] | None = None,
+) -> dict:
+    """One page of nodes, all of them or those a search finds.
+
+    ``stopped`` is asked now and then whether the caller still wants the page;
+    once it says so, ``ReadStoppedError`` is raised and the index is closed.
+    """
+    if stopped is None:
+        return _graph_page(index_path, offset, limit, sheet, query, kind, cursor)
+    try:
+        return _graph_page(
+            index_path, offset, limit, sheet, query, kind, cursor, stopped
+        )
+    except sqlite3.OperationalError as error:
+        if stopped() and "interrupt" in str(error):
+            raise ReadStoppedError from None
+        raise
+
+
+def _checked(rows, check):
+    """``rows``, with ``check`` called every thousand of them."""
+    for number, row in enumerate(rows):
+        if not number & 1023:
+            check()
+        yield row
+
+
+def _graph_page(
+    index_path, offset, limit, sheet, query, kind, cursor, stopped=None
 ) -> dict:
     from itertools import islice
 
-    offset, limit = max(0, int(offset)), max(1, min(MAX_PAGE_SIZE, int(limit)))
+    def check() -> None:
+        if stopped is not None and stopped():
+            raise ReadStoppedError
+
+    limit = max(1, min(MAX_PAGE_SIZE, int(limit)))
+    stat = index_path.stat()
+    revision = f"{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_size}"
+    q_digest = _cursor_digest("nodes", query or "", sheet or "", kind or "")
+    r_digest = _cursor_digest(revision)
+    if cursor is not None:
+        offset = _decode_page_cursor(cursor, q_digest, r_digest)
+    else:
+        offset = max(0, int(offset))
     with WorkbookIndex(index_path) as store:
+        if stopped is not None:
+            # A statement that returns no row is stopped by SQLite itself.
+            store.db.set_progress_handler(stopped, 10_000)
         # An exact Excel reference uses the unique id index, or the grid.
-        # Substring search remains available when no exact node matches.
+        # Substring/label/numeric search remains available when no exact node matches.
         exact = None
         # ``Cross Refs!$B$15`` names the id ``'Cross Refs'!B15``, and
         # ``Cross Refs!B`` the start of such ids. Typed as its id, a reference
@@ -3770,160 +5045,73 @@ def graph_page(
                             store._grid_node(*found), None, context=True
                         ),
                     )
+        partial = False
         if exact is not None and reference in (None, query):
             matches = [exact[1]] if not kind or exact[0] == kind else []
             total = len(matches)
             nodes = [make() for make in matches[offset : offset + limit]]
-        else:
-            # The cell a reference typed otherwise names leads the first
-            # page; the list read below follows it, without it. The search
-            # counts it once among its matches: its id holds the reference.
-            lead = (
-                exact if exact is not None and (not kind or exact[0] == kind) else None
+        elif query:
+            nodes, total, partial = _search_ranked(
+                store,
+                query=query,
+                reference=reference,
+                sheet=sheet,
+                kind=kind,
+                offset=offset,
+                limit=limit,
+                check=check,
             )
-            skip = max(0, offset - 1) if lead else offset
-            count = limit - 1 if lead and offset == 0 else limit
-            wanted = skip + count + (1 if lead else 0)
-            where, args = _filters(sheet, query, kind, reference)
+        else:
+            where, args = _filters(sheet, None, kind, None)
             total = store.db.execute("SELECT count(*) FROM nodes" + where, args)
             total = total.fetchone()[0]
-            where, args = _filters(None, query, kind, reference)
+            where, args = _filters(None, None, kind, None)
             condition = where.removeprefix(" WHERE ")
-            accept = None
-            if query:
-                from linexcel.refs import num_to_col
-
-                # Ids are searched for the reference the query names, if it
-                # names one; values for the text typed.
-                like = _like_search(query)
-                like_id = _like_search(reference or query)
-                search = store.grid.search_text
-                needle = _ascii_lower(query)
-                id_needle = _ascii_lower(reference or query)
-                prefixes: dict[str, tuple[str, bool, bool]] = {}
-                letters: dict[int, str] = {}
-                columns: dict[tuple[str, int], bool] = {}
-                # The row number ends an id, so a query without a digit can
-                # only lie in ``Sheet!B``: one test per sheet and column.
-                digits = any(c.isdigit() for c in id_needle)
-
-                def accept(name, row, col, raw):
-                    # The id, ``Sheet!B12``, built once per sheet and column.
-                    prefix = prefixes.get(name)
-                    if prefix is None:
-                        text = quote_sheet(name) + "!"
-                        # Past its sheet prefix an id holds letters and digits
-                        # only. Unless the query lies in the prefix, it must
-                        # be an end of the prefix followed by such characters.
-                        lower = _ascii_lower(text)
-                        possible = any(
-                            lower.endswith(id_needle[:cut])
-                            and set(id_needle[cut:]) <= _ADDRESS
-                            for cut in range(len(id_needle) + 1)
-                        )
-                        prefix = prefixes[name] = (text, like_id(text), possible)
-                    if prefix[1]:
-                        return True
-                    if prefix[2]:
-                        if not digits:
-                            hit = columns.get((name, col))
-                            if hit is None:
-                                hit = columns[(name, col)] = like_id(
-                                    prefix[0] + num_to_col(col)
-                                )
-                            if hit:
-                                return True
-                        else:
-                            column = letters.get(col)
-                            if column is None:
-                                column = letters[col] = num_to_col(col)
-                            if like_id(prefix[0] + column + str(row)):
-                                return True
-                    value = raw[0]
-                    if type(value) is str:
-                        # The grid keeps text with a text type and no date
-                        # kind, so its search text is the text itself.
-                        return needle in _ascii_lower(value)
-                    return like(search(raw))
-
             grid = kind in {None, "input"}
-            if grid and accept is not None:
-                # One pass keeps the page and counts the grid cells that
-                # match. Counting first read every grid cell twice when few
-                # matched: 10.4 s on 2.5 million cells against 3.6 s with
-                # schema 4 (batch 2 ter).
-                page, matched = store._search(
-                    sheet=sheet,
-                    where=condition,
-                    args=args,
-                    accept=accept,
-                    wanted=wanted,
+            if grid:
+                names = [sheet] if sheet else list(store.grid.sheets)
+                total += sum(store.grid.count(name) for name in names)
+            listed = [
+                (
+                    (
+                        item[0][1],
+                        lambda row=item[0]: store._decode(row[6:], context=True),
+                    )
+                    if source == "node"
+                    else (
+                        cell_id(*item[:3]),
+                        lambda item=item: store._finish(
+                            store._grid_node(*item), None, context=True
+                        ),
+                    )
                 )
-                total += matched
-                # (id, how to read the node), in the order of the search.
-                listed = [
-                    (
-                        (
-                            item[1],
-                            lambda id=item[1]: store._decode(
-                                store.db.execute(
-                                    "SELECT data,pattern_id FROM nodes WHERE id=?",
-                                    (id,),
-                                ).fetchone(),
-                                context=True,
-                            ),
-                        )
-                        if source == "node"
-                        else (
-                            cell_id(*item[:3]),
-                            lambda item=item: store._finish(
-                                store._grid_node(*item), None, context=True
-                            ),
-                        )
-                    )
-                    for source, item in page
-                ]
-            else:
-                if grid:
-                    names = [sheet] if sheet else list(store.grid.sheets)
-                    total += sum(store.grid.count(name) for name in names)
-                listed = [
-                    (
-                        (
-                            item[0][1],
-                            lambda row=item[0]: store._decode(row[6:], context=True),
-                        )
-                        if source == "node"
-                        else (
-                            cell_id(*item[:3]),
-                            lambda item=item: store._finish(
-                                store._grid_node(*item), None, context=True
-                            ),
-                        )
-                    )
-                    for source, *item in islice(
+                for source, *item in islice(
+                    _checked(
                         store._import_order(
                             data=True,
                             sheet=sheet,
                             where=condition,
                             args=args,
                             grid=grid,
-                            accept=accept,
                         ),
-                        wanted,
-                    )
-                ]
-            if lead:
-                listed = [entry for entry in listed if entry[0] != reference]
-            nodes = ([lead[1]()] if lead and offset == 0 else []) + [
-                make() for _, make in listed[skip : skip + count]
+                        check,
+                    ),
+                    offset + limit,
+                )
             ]
+            nodes = [make() for _, make in listed[offset : offset + limit]]
         patterns = []
         for key in dict.fromkeys(n["patternId"] for n in nodes if n.get("patternId")):
             row = store.db.execute(
                 "SELECT data,member_count FROM patterns WHERE id=?", (key,)
             ).fetchone()
             patterns.append(_pattern(store, row, member_limit=20))
+        has_more = offset + len(nodes) < total
+        next_cursor = (
+            _encode_page_cursor(q_digest, r_digest, offset + len(nodes))
+            if has_more
+            else None
+        )
         return {
             "lazy": True,
             "nodes": nodes,
@@ -3934,7 +5122,9 @@ def graph_page(
                 "offset": offset,
                 "limit": limit,
                 "total": total,
-                "hasMore": offset + len(nodes) < total,
+                "hasMore": has_more,
+                "cursor": next_cursor,
+                "partial": partial,
             },
         }
 

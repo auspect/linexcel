@@ -17,7 +17,7 @@ MAX_TABLE_PART_BYTES = 4 * 1024 * 1024
 
 
 def formula_tokens(formula: str):
-    """Keep escaped table brackets literal for openpyxl's bracket scanner.
+    """Keep escaped table brackets and spill suffixes literal for openpyxl.
 
     Reversible placeholders affect tokenization only; returned tokens retain
     the exact input spelling, including text literals and external references.
@@ -62,7 +62,7 @@ def formula_tokens(formula: str):
             character == "#"
             and not depth
             and index
-            and formula[index - 1] in "0123456789]"
+            and (formula[index - 1].isalnum() or formula[index - 1] in "]._")
         ):
             protected.append(marker + "spill")
             index += 1

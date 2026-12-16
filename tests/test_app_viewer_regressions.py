@@ -741,21 +741,18 @@ def test_failed_back_access_keeps_optimistic_target_and_local_retry(app):
     assert not errors
 
 
-@pytest.mark.parametrize("stage", ["neighborhood", "graph-view"])
-def test_explicit_group_navigation_cancels_staged_node_selection(app, stage):
+def test_explicit_group_navigation_cancels_staged_node_selection(app):
     page, requests, errors, _, fulfill = app
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
     heading = page.locator("#graph-preview .graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("Second")
-    if stage == "neighborhood":
-        open_graph_depth(page)
-        page.locator("#graph-depth").fill("2")
-        page.locator("#graph-depth").press("Tab")
-        page.wait_for_function(
-            "document.querySelector('#graph-notice').textContent"
-            ".includes('profondeur 2')"
-        )
+    open_graph_depth(page)
+    page.locator("#graph-depth").fill("2")
+    page.locator("#graph-depth").press("Tab")
+    page.wait_for_function(
+        "document.querySelector('#graph-notice').textContent.includes('profondeur 2')"
+    )
     open_graph_options(page)
     page.locator("#graph-build").click()
     page.wait_for_function(
@@ -771,19 +768,25 @@ def test_explicit_group_navigation_cancels_staged_node_selection(app, stage):
         else:
             route.fallback()
 
-    page.route(f"**/api/projects/p/{stage}?*", delay_first)
+    page.route("**/api/projects/p/neighborhood?*", delay_first)
     page.locator("#graph-search").fill("First!A1")
     page.locator('#graph-results [data-related="First!A1"]').click()
     wait_until(page, lambda: pending)
     playwright.expect(heading).to_contain_text("First")
-    page.locator("#graph-list").evaluate("e=>e.open=true")
-    page.locator("[data-structure-node='0']").click()
+    # Explicitly returning to workbook overview while First!A1's neighborhood is
+    # still in flight cancels the staged neighborhood selection.
+    open_graph_options(page)
+    page.locator("#graph-build").click()
     wait_until(
         page,
         lambda: any(
-            path.endswith("/graph-view") and p.get("view") == ["1"]
+            path.endswith("/graph-view") and p.get("view") == ["0"]
             for path, p in requests
         ),
+    )
+    page.wait_for_function(
+        "document.querySelector('#graph-canvas')._flow?.getNodes()"
+        ".map(n=>n.id).sort().join(',')==='left,right'"
     )
     response = {
         "nodes": [
@@ -797,25 +800,6 @@ def test_explicit_group_navigation_cancels_staged_node_selection(app, stage):
         ],
         "edges": [],
     }
-    if stage == "graph-view":
-        response.update(
-            {
-                "viewId": -1,
-                "breadcrumbs": [{"viewId": -1, "label": "First"}],
-                "scopeNodeCount": 1,
-                "meta": {"generation": 1, "nodeCount": 3, "edgeCount": 0},
-            }
-        )
-        response["nodes"] = [
-            {
-                "id": "first-leaf",
-                "nodeId": "First!A1",
-                "kind": "input",
-                "label": "First!A1",
-                "internalEdges": 0,
-                "position": {"x": 0, "y": 0},
-            }
-        ]
     try:
         fulfill(pending.pop(), response)
     except playwright.Error:

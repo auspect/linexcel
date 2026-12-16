@@ -15,7 +15,7 @@ import zipfile
 
 from openpyxl import Workbook
 
-from linexcel.lazy_store import WorkbookIndex, build_index
+from linexcel.lazy_store import INDEX_FILENAME, WorkbookIndex, build_index
 
 ROWS, COLUMNS, DISTINCT = 12_500, 2, 3_000
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -94,7 +94,7 @@ def test_shared_string_lookups_run_inside_a_transaction(tmp_path, monkeypatch):
         return connect(target, *args, **kwargs)
 
     monkeypatch.setattr(sqlite3, "connect", watched_connect)
-    index = tmp_path / "index-v5.sqlite"
+    index = tmp_path / INDEX_FILENAME
     build_index(workbook, index)
     monkeypatch.setattr(sqlite3, "connect", connect)
 

@@ -1,8 +1,11 @@
+import io
 import json
+import os
 
 import pytest
 
 from linexcel.cli import main
+from linexcel.result import LineageResult
 
 
 @pytest.fixture()
@@ -23,6 +26,124 @@ def test_analyze_json_output(workbook_path, tmp_path):
     assert main(["analyze", str(workbook_path), "--no-html", "--json", str(out)]) == 0
     graph = json.loads(out.read_text(encoding="utf-8"))
     assert graph["nodes"] and graph["edges"]
+
+
+def test_json_file_and_stdout_keep_their_exact_text(workbook_path, tmp_path, capsys):
+    """Indented by two, text not escaped to ASCII, lines ending as text files do."""
+    out = tmp_path / "graph.json"
+    assert main(["analyze", str(workbook_path), "--no-html", "--json", str(out)]) == 0
+    written = out.read_bytes().decode("utf-8")
+    text = json.dumps(json.loads(written), ensure_ascii=False, indent=2)
+    assert written == text.replace("\n", os.linesep)
+    capsys.readouterr()
+    assert main(["analyze", str(workbook_path), "--no-html", "--json", "-"]) == 0
+    printed = capsys.readouterr().out
+    assert (
+        printed == json.dumps(json.loads(printed), ensure_ascii=False, indent=2) + "\n"
+    )
+
+
+def test_saving_json_leaves_other_files_of_the_folder_alone(tmp_path):
+    neighbour = tmp_path / "graph.json.partial"
+    neighbour.write_text("another program's file", encoding="utf-8")
+    saved = LineageResult({"nodes": [], "edges": []}, None).save_json(
+        tmp_path / "graph.json"
+    )
+    assert json.loads(saved.read_text(encoding="utf-8")) == {"nodes": [], "edges": []}
+    assert neighbour.read_text(encoding="utf-8") == "another program's file"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "graph.json",
+        "graph.json.partial",
+    ]
+
+
+@pytest.mark.parametrize("indent", [None, 0, 1, 2])
+def test_written_json_is_the_text_of_to_json(indent, tmp_path):
+    graph = {
+        "meta": {
+            "filename": "Café\nbudget.xlsx",
+            "empty": {},
+            "byRow": {1: "first"},
+            "stats": {"sheets": [{"name": "S", "totalNodes": 2}]},
+            "path": tmp_path,
+        },
+        "nodes": [
+            {"id": "S!A1", "value": 1.5, "steps": [["=", 1]], "range": (1, 2)},
+            {"id": "S!A2", "value": None, "tags": [], "text": 'a "quote"'},
+        ],
+        "edges": [],
+        "sheets": ["S"],
+    }
+    result = LineageResult(graph, None)
+    out = io.StringIO()
+    result.write_json(out, indent=indent)
+    assert out.getvalue() == result.to_json(indent=indent)
+    saved = result.save_json(tmp_path / "graph.json", indent=indent)
+    assert saved.read_text(encoding="utf-8") == result.to_json(indent=indent)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="The Windows Job reports the peak")
+def test_diagnostics_record_the_peak_memory_of_the_worker(workbook_path, tmp_path):
+    diagnostics = tmp_path / "execution.json"
+    argv = ["analyze", str(workbook_path), "--no-html", "--diagnostics"]
+    assert main([*argv, str(diagnostics)]) == 0
+    execution = json.loads(diagnostics.read_text(encoding="utf-8"))
+    assert 10 < execution["memoryPeakMiB"] < execution["memoryLimitMiB"]
+
+
+class _TooLarge:
+    def __str__(self):
+        raise MemoryError
+
+
+def test_running_out_of_memory_after_the_analysis_names_the_limit(
+    workbook_path, tmp_path, monkeypatch, capsys
+):
+    """The process writing the reports is not under --memory-mb; it says so."""
+    import linexcel
+
+    analyze = linexcel.analyze
+
+    def analyze_then_grow(*args, **kwargs):
+        result = analyze(*args, **kwargs)
+        result.graph["nodes"].append({"value": _TooLarge()})
+        return result
+
+    monkeypatch.setattr(linexcel, "analyze", analyze_then_grow)
+    out = tmp_path / "graph.json"
+    out.write_text("earlier graph", encoding="utf-8")
+    argv = ["analyze", str(workbook_path), "--no-html", "--json", str(out)]
+    assert main(argv) == 2
+    error = capsys.readouterr().err
+    assert error.startswith("linexcel: memory_limit:")
+    for named in ("--memory-mb", "--no-html", "--target"):
+        assert named in error
+    assert out.read_text(encoding="utf-8") == "earlier graph"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "book.xlsx",
+        "graph.json",
+    ]
+
+
+def test_running_out_of_memory_reading_the_worker_graph_names_the_limit(
+    workbook_path, monkeypatch, capsys
+):
+    """Reading the worker's result back is the parent's work too."""
+    from linexcel import execution
+
+    read_json = execution._read_json
+
+    def read_without_memory(path):
+        if path.name == "result.json":
+            raise MemoryError
+        return read_json(path)
+
+    monkeypatch.setattr(execution, "_read_json", read_without_memory)
+    assert main(["analyze", str(workbook_path), "--no-html", "--json", "-"]) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith("linexcel: memory_limit:")
+    assert "--memory-mb" in captured.err
+    assert captured.out == ""
 
 
 def test_deterministic_only_is_the_default(workbook_path, tmp_path, monkeypatch):

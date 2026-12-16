@@ -520,7 +520,7 @@ def test_chat_template_thinking_reaches_private_worker_configuration(
         seen.append(json.loads(env["LINEXCEL_WEB_AI_CONFIG"]))
         raise RuntimeError("worker launch intercepted")
 
-    monkeypatch.setattr("linexcel.web.subprocess.Popen", capture_worker)
+    monkeypatch.setattr("linexcel._process_budget.subprocess.Popen", capture_worker)
     task = {
         "operation": "document",
         "nodeId": None,

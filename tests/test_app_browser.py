@@ -1594,8 +1594,9 @@ def test_english_ui_translates_uncalculated_node_status_and_limits(browser, view
         page.locator('[data-node="name:*:RebateRate"]').click()
         detail = page.locator("#node-detail")
         assert "À la sélection" not in detail.inner_text()
+        assert "Sans recalcul" not in detail.inner_text()
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-            "Linexcel result · On selection"
+            "Linexcel result · No recalculation"
         )
         detail.locator(".inspector-evidence > summary").click()
         detail.locator(".detail-section > summary").first.click()
@@ -1613,11 +1614,11 @@ def test_english_ui_translates_uncalculated_node_status_and_limits(browser, view
         # Toggling UI language switches the status back to French and then English.
         page.locator("#ui-language").select_option("fr")
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-            "Résultat Linexcel · À la sélection"
+            "Résultat Linexcel · Sans recalcul"
         )
         page.locator("#ui-language").select_option("en")
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-            "Linexcel result · On selection"
+            "Linexcel result · No recalculation"
         )
         page.locator("#tab-tasks").click()
         playwright.expect(page.locator("#task-list")).to_contain_text("Loading…")

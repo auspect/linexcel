@@ -16,13 +16,11 @@ import os
 import re
 import secrets
 import shutil
-import signal
-import subprocess
 import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -31,15 +29,18 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from linexcel._files import delete_released, long_path, try_lock
 from linexcel.ask import AskLimits
 from linexcel.catalog import CatalogLimits
 from linexcel.lazy_store import INDEX_FILENAME, LEGACY_INDEX_FILENAMES
 from linexcel.web_limits import (
+    DEFAULT_WORKERS,
     LIMIT_KINDS,
     MAX_TASK_SECONDS,
     STORAGE_REFUSED,
     MiB,
     TaskDefaults,
+    directory_bytes,
     import_timeout_remedy,
     limit_message,
     storage_quota_message,
@@ -112,7 +113,7 @@ def inside(base: Path, name: str) -> Path:
 class WebConfig:
     data_dir: Path
     mount_path: str = ""
-    max_workers: int = 2
+    max_workers: int = DEFAULT_WORKERS
     total_memory_mb: int = 2048
     max_upload_mb: int = 256
     max_storage_mb: int = 2048
@@ -240,41 +241,6 @@ OUTDATED_INDEX_MESSAGE = (
 _INDEX_DERIVED = ("hierarchy.sqlite", "source-data.sqlite")
 
 
-def _disk_usage(root: Path) -> int:
-    size = 0
-    for path in root.rglob("*"):
-        try:
-            if path.is_file():
-                size += path.stat().st_size
-        except FileNotFoundError:
-            pass  # Another task atomically published its result.
-    return size
-
-
-def _delete_released(paths: Iterable[Path], seconds: float = 2.0) -> None:
-    """Delete the scratch of a task that something may hold a moment longer.
-
-    Windows reports a job as empty before the handles of its processes are
-    closed, and a scanner can open a file that was just written. Deleting
-    then fails with a sharing violation or a denied access that clears by
-    itself. Any other failure, and one that lasts, is raised.
-    """
-    deadline = time.monotonic() + seconds
-    for path in paths:
-        while True:
-            try:
-                if path.is_dir():
-                    shutil.rmtree(path)
-                else:
-                    path.unlink(missing_ok=True)
-                break
-            except PermissionError as exc:
-                held = getattr(exc, "winerror", None) in {5, 32}
-                if not held or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.02)
-
-
 def outdated_index(path: Path) -> bool:
     """An earlier schema's index is on disk and the current one is not.
 
@@ -300,42 +266,66 @@ class APIError(Exception):
         super().__init__(message)
 
 
+class IndexReaders:
+    """Who reads an index without holding the store lock.
+
+    Windows refuses to replace or delete a file that is open. Whoever is about
+    to do so calls ``release`` with the store lock held: it stops the readers
+    of that index and waits for them to close it. A reader registers under the
+    same lock, so none can start meanwhile, and ends without it.
+    """
+
+    def __init__(self):
+        self._ended = threading.Condition()
+        self._stops: dict[Path, set[threading.Event]] = {}
+
+    def begin(self, index: Path) -> threading.Event:
+        """Register a reader, the store lock held; the event says to stop."""
+        stop = threading.Event()
+        with self._ended:
+            self._stops.setdefault(index, set()).add(stop)
+        return stop
+
+    def end(self, index: Path, stop: threading.Event) -> None:
+        with self._ended:
+            readers = self._stops[index]
+            readers.discard(stop)
+            if not readers:
+                del self._stops[index]
+            self._ended.notify_all()
+
+    def release(self, index: Path | None = None) -> None:
+        """Stop the readers of one index, or of all, and wait for their end."""
+        with self._ended:
+            for path, readers in self._stops.items():
+                if index in {None, path}:
+                    for stop in readers:
+                        stop.set()
+            self._ended.wait_for(
+                lambda: not self._stops if index is None else index not in self._stops
+            )
+
+
 class TaskStore:
     """A single process owns scheduling; task results survive browser reconnects."""
 
     def __init__(self, config: WebConfig):
         self.config = config
-        self.root = Path(config.data_dir).resolve()
-        if os.name == "nt" and not str(self.root).startswith("\\\\?\\"):
-            # User/project/task IDs can exceed legacy MAX_PATH in a nested host
-            # data directory. The explicit prefix works without registry edits.
-            raw = str(self.root)
-            self.root = Path(
-                "\\\\?\\UNC\\" + raw[2:] if raw.startswith("\\\\") else "\\\\?\\" + raw
-            )
+        # User/project/task IDs can exceed legacy MAX_PATH in a nested host
+        # data directory.
+        self.root = long_path(Path(config.data_dir))
         self.root.mkdir(parents=True, exist_ok=True)
         self._lock_file = (self.root / "coordinator.lock").open("a+b")
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                self._lock_file.seek(0)
-                self._lock_file.write(b"0")
-                self._lock_file.flush()
-                self._lock_file.seek(0)
-                msvcrt.locking(self._lock_file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        if not try_lock(self._lock_file):
             self._lock_file.close()
-            raise RuntimeError(
-                "This data directory already has a coordinator"
-            ) from None
+            raise RuntimeError("This data directory already has a coordinator")
         self.lock = threading.RLock()
         self.capacity = threading.Condition(self.lock)
         self.used_memory = 0
+        self.index_readers = IndexReaders()
+        # Searches take turns: each keeps one processor busy, and several at
+        # once would slow every other request without ending any sooner.
+        self._search_turn = threading.Lock()
         # Storage in use as the page shows it: (bytes, monotonic time until
         # which it is reused). Limits never read it; they measure.
         self._storage_shown: tuple[int, float] | None = None
@@ -472,6 +462,7 @@ class TaskStore:
             for event in self.events.values():
                 event.set()
             self.capacity.notify_all()
+            self.index_readers.release()
         self.executor.shutdown(wait=True)
         self.ask.tracing.close()
         self.library.close()
@@ -539,7 +530,7 @@ class TaskStore:
             )
 
     def _storage_bytes(self) -> int:
-        return _disk_usage(self.root)
+        return directory_bytes(self.root)
 
     def storage_shown_bytes(self) -> int:
         """Storage in use, for display only.
@@ -732,6 +723,8 @@ class TaskStore:
     def graph_query(self, owner: str, project_id: str, kind: str, query: dict) -> dict:
         from linexcel.web_library import project_revision
 
+        if kind == "nodes":
+            return self._nodes_page(owner, project_id, query)
         with self.lock:
             path = self.project_path(owner, project_id)
             result = self._graph_query(owner, project_id, kind, query)
@@ -739,6 +732,108 @@ class TaskStore:
                 _read(path / "project.json"), path
             )["workbookRevision"]
             return result
+
+    def _nodes_page(self, owner: str, project_id: str, query: dict) -> dict:
+        """A page of nodes or a search, read without holding the store lock.
+
+        A search reads the whole index, which takes seconds on a large one:
+        under the lock, every other request would wait for it. When an import
+        replaces the index meanwhile, the page is read again from the new one.
+        """
+        from linexcel.lazy_store import (
+            InvalidCursorError,
+            ReadStoppedError,
+            StaleCursorError,
+            graph_page,
+        )
+        from linexcel.web_library import project_revision
+
+        offset, limit, _ = self._pagination(query)
+        cursor = self._parameter(query, "cursor") or None
+        if cursor is not None and "offset" in query:
+            raise APIError(400, "Indiquez soit cursor, soit offset")
+        node_kind = self._parameter(query, "kind") or None
+        if node_kind not in {
+            None,
+            "cell",
+            "input",
+            "range",
+            "name",
+            "unresolved",
+            "vba",
+            "opaque",
+        }:
+            raise APIError(400, "Type de nœud invalide")
+        sheet = self._parameter(query, "sheet") or None
+        text = self._parameter(query, "q") or None
+        while True:
+            with self._search_turn if text else nullcontext():
+                with self.lock:
+                    if self.closed:
+                        raise APIError(503, "Serveur en cours d’arrêt")
+                    path = self.project_path(owner, project_id)
+                    index = self._published_index(owner, project_id)
+                    revision = project_revision(_read(path / "project.json"), path)
+                    stop = self.index_readers.begin(index)
+                try:
+                    page = graph_page(
+                        index,
+                        offset=offset,
+                        limit=limit,
+                        sheet=sheet,
+                        query=text,
+                        kind=node_kind,
+                        cursor=cursor,
+                        stopped=stop.is_set,
+                    )
+                except InvalidCursorError as exc:
+                    raise APIError(400, str(exc)) from None
+                except StaleCursorError as exc:
+                    raise APIError(409, str(exc)) from None
+                except ReadStoppedError:
+                    continue
+                finally:
+                    self.index_readers.end(index, stop)
+                return {**page, "workbookRevision": revision["workbookRevision"]}
+
+    def _published_index(self, owner: str, project_id: str) -> Path:
+        index = self.project_path(owner, project_id) / INDEX_FILENAME
+        if not index.is_file():
+            raise self.missing_index_error(
+                owner,
+                project_id,
+                "Actualisez la structure pour activer l’index sur disque",
+            )
+        return index
+
+    @staticmethod
+    def _parameter(query: dict, name: str, default: str = "") -> str:
+        values = query.get(name, [default])
+        if len(values) != 1 or len(values[0]) > 1024:
+            raise APIError(400, "Paramètre de recherche invalide")
+        return values[0]
+
+    @staticmethod
+    def _pagination(query: dict) -> tuple[int, int, int]:
+        """Offset, limit and depth of a request, each within its bounds."""
+        from linexcel.lazy_store import MAX_NEIGHBORHOOD_DEPTH
+
+        try:
+            offset = int(TaskStore._parameter(query, "offset", "0"))
+            limit = int(TaskStore._parameter(query, "limit", "200"))
+            depth = int(TaskStore._parameter(query, "depth", "1"))
+        except ValueError:
+            raise APIError(400, "Pagination invalide") from None
+        if (
+            offset < 0
+            or not 1 <= limit <= 200
+            or not 1 <= depth <= MAX_NEIGHBORHOOD_DEPTH
+        ):
+            raise APIError(
+                400,
+                f"Pagination : 1–200 éléments, profondeur 1–{MAX_NEIGHBORHOOD_DEPTH}",
+            )
+        return offset, limit, depth
 
     def missing_index_error(
         self, owner: str, project_id: str, fallback: str
@@ -766,44 +861,19 @@ class TaskStore:
 
     def _graph_query(self, owner: str, project_id: str, kind: str, query: dict) -> dict:
         """Read only bounded SQL results in the HTTP coordinator."""
+        from functools import partial
+
         from linexcel.lazy_store import (
-            MAX_NEIGHBORHOOD_DEPTH,
             graph_neighborhood,
-            graph_page,
             patterns_page,
             structure_page,
         )
 
-        def value(name: str, default: str = "") -> str:
-            values = query.get(name, [default])
-            if len(values) != 1 or len(values[0]) > 1024:
-                raise APIError(400, "Paramètre de recherche invalide")
-            return values[0]
-
-        try:
-            offset = int(value("offset", "0"))
-            limit = int(value("limit", "200"))
-            depth = int(value("depth", "1"))
-        except ValueError:
-            raise APIError(400, "Pagination invalide") from None
-        if (
-            offset < 0
-            or not 1 <= limit <= 200
-            or not 1 <= depth <= MAX_NEIGHBORHOOD_DEPTH
-        ):
-            raise APIError(
-                400,
-                f"Pagination : 1–200 éléments, profondeur 1–{MAX_NEIGHBORHOOD_DEPTH}",
-            )
+        value = partial(self._parameter, query)
+        offset, limit, depth = self._pagination(query)
         with self.lock:
             path = self.project_path(owner, project_id)
-            index = path / INDEX_FILENAME
-            if not index.is_file():
-                raise self.missing_index_error(
-                    owner,
-                    project_id,
-                    "Actualisez la structure pour activer l’index sur disque",
-                )
+            index = self._published_index(owner, project_id)
             if kind == "graph-view":
                 from linexcel.graph_store import generation, read_view
 
@@ -855,22 +925,9 @@ class TaskStore:
                 if self._node(path, node_id) is None:
                     raise APIError(404, "Nœud introuvable")
                 return graph_neighborhood(index, node_id, limit=limit, depth=depth)
-            kwargs = {"offset": offset, "limit": limit, "sheet": value("sheet") or None}
-            if kind == "patterns":
-                return patterns_page(index, **kwargs)
-            node_kind = value("kind") or None
-            if node_kind not in {
-                None,
-                "cell",
-                "input",
-                "range",
-                "name",
-                "unresolved",
-                "vba",
-                "opaque",
-            }:
-                raise APIError(400, "Type de nœud invalide")
-            return graph_page(index, query=value("q") or None, kind=node_kind, **kwargs)
+            return patterns_page(
+                index, offset=offset, limit=limit, sheet=value("sheet") or None
+            )
 
     @staticmethod
     def _save_result(root: Path, task: dict, result: dict) -> None:
@@ -1333,6 +1390,7 @@ class TaskStore:
                 raise APIError(409, "Annulation demandée ; réessayez après leur arrêt")
             # path uses server-generated IDs, verified against this owner's root.
             path.resolve().relative_to(self.root / owner / "projects")
+            self.index_readers.release(path / INDEX_FILENAME)
             shutil.rmtree(path)
             self.storage_changed()
             self._revisions.pop(str(path), None)
@@ -1406,6 +1464,7 @@ class TaskStore:
                     if task["operation"] == "import":
                         project = root.parent.parent
                         if (root / INDEX_FILENAME).is_file():
+                            self.index_readers.release(project / INDEX_FILENAME)
                             (root / INDEX_FILENAME).replace(project / INDEX_FILENAME)
                             (project / "graph.json").unlink(missing_ok=True)
                         else:
@@ -1470,7 +1529,7 @@ class TaskStore:
                     # Server-generated task paths, never uploaded filenames.
                     root.resolve().relative_to(self.root)
                     # A stopped worker's files can stay held for a moment.
-                    _delete_released(
+                    delete_released(
                         [
                             *(
                                 root / name
@@ -1543,16 +1602,12 @@ class TaskStore:
             request.update(
                 seconds=task["budget"]["seconds"],
                 storageBytes=max(
-                    0, self.config.max_storage_mb * 1048576 - _disk_usage(self.root)
+                    0, self.config.max_storage_mb * 1048576 - directory_bytes(self.root)
                 ),
                 startedAt=wall_clock(),
             )
         _write(root / "request.json", request)
-        child_env = os.environ.copy()
-        if sys.platform == "linux":
-            # Reduce CPU-scaled glibc arena reservations under RLIMIT_AS.
-            child_env.setdefault("MALLOC_ARENA_MAX", "2")
-        child_env.pop("LINEXCEL_WEB_AI_CONFIG", None)
+        child_env = {}
         if task["operation"] in AI_OPERATIONS:
             child_env["LINEXCEL_WEB_AI_CONFIG"] = json.dumps(
                 {
@@ -1569,91 +1624,20 @@ class TaskStore:
                 }
             )
             child_env["LINEXCEL_AI_TIMEOUT_SECONDS"] = str(task["budget"]["seconds"])
-        from linexcel._process_budget import MemoryMonitor, worker_command
+        from linexcel._process_budget import supervise
 
-        memory = MemoryMonitor(request["memoryMb"])
-        command = worker_command("linexcel.web_worker", root, request["memoryMb"])
-        started = time.monotonic()
-        job = None
-        reason = None
-        quota = self.config.max_storage_mb * MiB
-        # A scan walks the whole data directory: seconds once it holds
-        # thousands of files. Space it out; the exact check below still runs.
-        next_scan = started
-        with (root / "stderr.txt").open("wb") as log:
-            process = subprocess.Popen(
-                command,
-                env=child_env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=log,
-                start_new_session=os.name != "nt",
-                creationflags=(subprocess.CREATE_NO_WINDOW | 0x4)
-                if os.name == "nt"
-                else 0,
-            )
-            try:
-                if os.name == "nt":
-                    from linexcel._windows_job import WorkerJob
-
-                    job = WorkerJob(process, request["memoryMb"])
-                    job.resume(process)
-                while process.poll() is None:
-                    # Stop an expired/cancelled job before sampling its process.
-                    # Native RSS reads can fail during startup; they must not
-                    # replace a termination reason that is already established.
-                    if event.is_set():
-                        reason = "cancelled"
-                        break
-                    remaining = task["budget"]["seconds"] - (time.monotonic() - started)
-                    if remaining <= 0:
-                        reason = "timeout"
-                        break
-                    if memory.exceeded(process.pid):
-                        reason = "memory_limit"
-                        break
-                    scanned = time.monotonic()
-                    if scanned >= next_scan:
-                        if self._storage_bytes() > quota:
-                            reason = "storage_limit"
-                            break
-                        took = time.monotonic() - scanned
-                        next_scan = scanned + max(1.0, 20 * took)
-                    if event.wait(min(0.05, remaining)):
-                        reason = "cancelled"
-                        break
-                # The child can exit during sampling or the final wait, so
-                # poll() alone cannot establish that completion was on time.
-                if reason is None:
-                    if event.is_set():
-                        reason = "cancelled"
-                    elif time.monotonic() - started >= task["budget"]["seconds"]:
-                        reason = "timeout"
-            finally:
-                if job is not None:
-                    job.close()
-                elif os.name != "nt":
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                elif process.poll() is None:
-                    process.kill()
-                process.wait(timeout=5)
-        # A fast child can finish between polls: enforce limits before publishing.
         # Disk-backed indexes may be much larger than the compressed source.
         # Enforce the explicit storage quota, never a multiple of upload size.
-        used = self._storage_bytes()
-        if used > quota:
-            reason = "storage_limit"
-        evidence = memory.evidence()
-        # Windows reports a job cap hit exactly. A descendant such as the
-        # renderer then dies with an unrelated code, like a stack overflow.
-        memory_cap_hit = job is not None and job.memory_limit_hit
-        if job is not None:
-            evidence["memoryPeakMiB"] = (
-                round(job.peak_bytes / MiB, 3) if job.peak_bytes is not None else None
-            )
+        quota = self.config.max_storage_mb * MiB
+        run = supervise(
+            "linexcel.web_worker",
+            root,
+            seconds=task["budget"]["seconds"],
+            memory_mb=request["memoryMb"],
+            over_storage=lambda: self._storage_bytes() > quota,
+            cancelled=event,
+            environment=child_env,
+        )
 
         def named(error: dict) -> dict:
             if error["kind"] not in LIMIT_KINDS:
@@ -1667,24 +1651,12 @@ class TaskStore:
             )
             return {**error, "message": message}
 
-        if reason or process.returncode or not (root / "result.json").exists():
-            with (root / "stderr.txt").open("rb") as errors:
-                diagnostic = errors.read(16384).decode("utf-8", "replace")
-            from linexcel.execution import _failure_details
-
-            failure = _failure_details("crashed", process.returncode, diagnostic)
-            kind = reason or ("memory_limit" if memory_cap_hit else failure["kind"])
-            error = named(
-                {
-                    "kind": kind,
-                    "message": reason or failure["summary"],
-                    "diagnostic": ""
-                    if task["operation"] in AI_OPERATIONS
-                    else diagnostic,
-                    "exitCode": process.returncode,
-                    **evidence,
-                }
-            )
+        failure = run.failure(root)
+        if failure is not None:
+            if task["operation"] in AI_OPERATIONS:
+                failure["diagnostic"] = ""
+            kind = failure["kind"]
+            error = named(failure)
             if kind == "timeout" and task["operation"] == "import":
                 # An import stopped here publishes nothing: say what remains.
                 previous = (root.parent.parent / INDEX_FILENAME).is_file()
@@ -1703,14 +1675,7 @@ class TaskStore:
         error = output.get("error")
         if not isinstance(error, dict):
             return output
-        if memory_cap_hit or error.get("kind") in {"memory_limit", "MemoryError"}:
-            # Linux reports RLIMIT_AS exhaustion as a bare MemoryError.
-            error = {
-                **error,
-                "kind": "memory_limit",
-                "diagnostic": error.get("message", ""),
-            }
-        return {"error": named({**error, **evidence})}
+        return {"error": named(run.classified(error))}
 
 
 class WebApp:

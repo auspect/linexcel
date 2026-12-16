@@ -15,6 +15,7 @@ import posixpath
 import re
 import threading
 import zipfile
+from array import array
 from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Callable
@@ -101,11 +102,12 @@ FORMUALIZER_PARSER_SAFE_LENGTH = 64
 #: ``scripts/perf_probe.py``.
 PARALLEL_EVALUATION = True
 
-#: Budgets for the upstream trace behind targeted evaluation. The defaults
-#: (depth 6, 512 nodes) are an interactive-explorer budget, not an analysis
-#: one: a running-total column is a chain exactly as deep as it is long.
-#: A trace that still hits one of these reports it through its truncation
-#: flag, and the warning names the analysis as partial.
+#: Budgets for the upstream trace behind targeted evaluation; the dependent
+#: walk (``_walk_dependents``) keeps to its node, link and work budgets too.
+#: The engine's defaults (depth 6, 512 nodes) are an interactive-explorer
+#: budget, not an analysis one: a running-total column is a chain exactly as
+#: deep as it is long. A trace that still hits one of these reports it through
+#: its truncation flag, and the warning names the analysis as partial.
 TRACE_MAX_DEPTH = 100_000
 TRACE_MAX_NODES = 2_000_000
 TRACE_MAX_LINKS = 4_000_000
@@ -154,6 +156,10 @@ def _open_workbook(data: bytes, parallel: bool):
     _register_legacy_normal_functions(workbook, eval_config.date_system)
     compatible = CompatibleWorkbook(workbook, read_name_bindings(data))
     compatible.array_regions = array_regions
+    compatible.declared_arrays = {
+        sheet: [area for area in regions if area.ncells > 1]
+        for sheet, regions in all_array_regions.items()
+    }
     compatible.source_limitations = {}
     compatible.visibility_nonresults = set()
     compatible.visibility_cells = {}
@@ -796,49 +802,34 @@ def _cycle_unavailable(
     labels = {f"{quote_sheet(s)}!{a1(r, c)}": (s, r, c) for s, r, c in cells}
     conservative = False
     try:
-        engine.get_eval_plan([])
-        trace = engine.trace(
-            list(labels),
-            direction=fz.TraceDirection.Dependents,
-            max_depth=TRACE_MAX_DEPTH,
-            max_nodes=TRACE_MAX_NODES,
-            max_links=TRACE_MAX_LINKS,
-            max_work=TRACE_MAX_WORK,
-            range_member_budget=TRACE_RANGE_MEMBERS,
-        )
-        if trace.truncation.incomplete:
-            raise ValueError("cycle trace incomplete")
-        adjacency = {key: set() for key in trace.nodes.keys()}
-        indegree = dict.fromkeys(adjacency, 0)
-        for link in trace.links:
-            source = link.source.address
-            for target in link.targets:
-                destination = target.node.address
-                if destination not in adjacency[source]:
-                    adjacency[source].add(destination)
-                    indegree[destination] += 1
-        pending = deque(key for key, degree in indegree.items() if degree == 0)
+        reached = _walk_dependents(engine, list(labels))
+        # Kahn's algorithm: what keeps an in-degree is on a cycle or below one.
+        indegree = array("l", [0]) * len(reached.cells)
+        for target in reached.links:
+            indegree[target] += 1
+        pending = deque(i for i, degree in enumerate(indegree) if degree == 0)
         while pending:
-            for destination in adjacency[pending.popleft()]:
-                indegree[destination] -= 1
-                if indegree[destination] == 0:
-                    pending.append(destination)
-        affected = {key for key, degree in indegree.items() if degree > 0}
+            for target in reached.dependents_of(pending.popleft()):
+                indegree[target] -= 1
+                if indegree[target] == 0:
+                    pending.append(target)
+        affected = {i for i, degree in enumerate(indegree) if degree > 0}
         if not affected and not capped and not telemetry.live_cycles_witnessed:
             return set()
-        # Static traces cannot prove a dynamic address independent of a cycle.
-        for label, cell in labels.items():
+        # Static dependents cannot prove a dynamic address independent of a cycle.
+        # The walk numbers its roots first, in order: root i is cell i.
+        for root, cell in enumerate(labels.values()):
             formula = re.sub(r'"(?:[^"]|"")*"', '""', cells[cell])
             if re.search(r"\b(?:INDIRECT|OFFSET)\s*\(", formula, re.IGNORECASE):
-                affected.add(label)
+                affected.add(root)
         pending = deque(affected)
         while pending:
-            for destination in adjacency.get(pending.popleft(), ()):
-                if destination not in affected:
-                    affected.add(destination)
-                    pending.append(destination)
+            for target in reached.dependents_of(pending.popleft()):
+                if target not in affected:
+                    affected.add(target)
+                    pending.append(target)
         unavailable = set()
-        for label in affected:
+        for label in (reached.cells[i] for i in affected):
             rect = parse_ref(label)
             if rect is not None and rect.ncells == 1 and rect.sheet in engine_sheets:
                 unavailable.add((rect.sheet, rect.r1, rect.c1))
@@ -847,7 +838,7 @@ def _cycle_unavailable(
     except Exception:
         if evaluation_failed and not capped:
             # Missing-sheet errors can prevent the engine from exposing any
-            # trace at all. Recover the static cell graph from the package so
+            # dependents at all. Recover the static cell graph from the package so
             # one broken reference does not hide every independent formula.
             unavailable = _static_cycle_dependents(data, cells)
             if not unavailable:
@@ -943,7 +934,7 @@ def _source_unavailable(
         # A fresh native calculation can still depend on a reading supplied
         # by another file or its cache. Keep that provenance on descendants.
         try:
-            engine.external_cells = _trace_dependent_cells(engine, external_cells)
+            engine.external_cells = _dependent_cells(engine, external_cells)
         except Exception:
             engine.external_cells = set()
             warnings.append(
@@ -1050,7 +1041,7 @@ def _uncached_dependents(
         if re.search(r"\b(?:INDIRECT|OFFSET)\s*\(", code, re.IGNORECASE):
             roots.append((sheet, row, col))
     try:
-        return _trace_dependent_cells(engine, roots)
+        return _dependent_cells(engine, roots)
     except Exception:
         warnings.append(
             "The dependents of an unavailable formula could not be fully "
@@ -1060,24 +1051,77 @@ def _uncached_dependents(
         return {(s, r, c) for s, r, c, _ in _iter_formulas_xml(data)}
 
 
-def _trace_dependent_cells(engine, roots):
-    """Return a complete bounded static dependent closure, or refuse it."""
+@dataclass(frozen=True)
+class _Dependents:
+    """Cells numbered in the order the walk reached them: distinct roots first,
+    in their order, so root ``i`` is cell ``i``.
+
+    The direct dependents of cell ``i`` are ``links[starts[i]:starts[i + 1]]``,
+    by number: integer arrays, because the links of 100,000 cells held as sets
+    of address strings cost more than the rest of the analysis.
+    """
+
+    cells: list[str]
+    starts: array
+    links: array
+
+    def dependents_of(self, cell: int) -> array:
+        return self.links[self.starts[cell] : self.starts[cell + 1]]
+
+
+def _walk_dependents(engine, roots: list[str]) -> _Dependents:
+    """Every cell reachable from ``roots`` through declared dependents.
+
+    One breadth-first walk from all the roots together asks the engine once per
+    cell for its direct dependents, so memory grows with the cells and links
+    reached. ``Workbook.trace`` was called here before with every root at once:
+    formualizer 0.17.1 sets aside about a byte per root for each node reached,
+    and one cycle among 100,000 formulas stopped the analysis on its 2 GiB cap
+    (tests/test_memory_gate.py). An exceeded budget raises ``ValueError``.
+    """
     # XLSX loading defers construction of the dependency graph. A plan
-    # materializes it without evaluating formulas; trace alone refuses it.
+    # materializes it without evaluating formulas; dependents alone refuse it.
     engine.get_eval_plan([])
-    trace = engine.trace(
-        [f"{quote_sheet(s)}!{a1(r, c)}" for s, r, c in roots],
-        direction=fz.TraceDirection.Dependents,
-        max_depth=TRACE_MAX_DEPTH,
-        max_nodes=TRACE_MAX_NODES,
-        max_links=TRACE_MAX_LINKS,
-        max_work=TRACE_MAX_WORK,
-        range_member_budget=TRACE_RANGE_MEMBERS,
+    cells: list[str] = []
+    number: dict[str, int] = {}
+    starts = array("l", [0])
+    links = array("l")
+
+    def reach(address: str) -> int:
+        if address not in number:
+            number[address] = len(cells)
+            cells.append(address)
+        return number[address]
+
+    # Dependents come back in the engine's spelling of a sheet name, which is
+    # not quote_sheet's ('Data.1' quoted, 'Données' not, in formualizer
+    # 0.17.1): ask the engine to spell each root too, so a cell has one name.
+    for root in roots:
+        reach(engine.dependents(root, max_results=0, max_work=0).cell)
+    # The list grows while it is read: it is the breadth-first queue.
+    for address in cells:
+        # One link past the budget left is enough to know it is exceeded.
+        report = engine.dependents(
+            address,
+            max_results=TRACE_MAX_LINKS - len(links) + 1,
+            max_work=TRACE_MAX_WORK,
+        )
+        if report.truncation.incomplete:
+            raise ValueError(f"dependents of {address} exceed the walk budget")
+        links.extend(reach(dependent.cell) for dependent in report.dependents)
+        if len(links) > TRACE_MAX_LINKS or len(cells) > TRACE_MAX_NODES:
+            raise ValueError("dependent walk budget exhausted")
+        starts.append(len(links))
+    return _Dependents(cells, starts, links)
+
+
+def _dependent_cells(engine, roots):
+    """Return a complete bounded static dependent closure, or refuse it."""
+    reached = _walk_dependents(
+        engine, [f"{quote_sheet(s)}!{a1(r, c)}" for s, r, c in roots]
     )
-    if trace.truncation.incomplete:
-        raise ValueError("dependent trace budget exhausted")
     cells = set(roots)
-    for key in trace.nodes.keys():
+    for key in reached.cells:
         rect = parse_ref(key)
         if rect is not None and rect.ncells == 1 and rect.sheet is not None:
             cells.add((rect.sheet, rect.r1, rect.c1))

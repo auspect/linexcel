@@ -179,7 +179,7 @@ def test_an_index_of_another_schema_is_refused(tmp_path):
         db.execute("INSERT INTO metadata VALUES ('schemaVersion','4')")
     with pytest.raises(IndexSchemaError, match="reimport"):
         WorkbookIndex(path)
-    assert lazy_store.INDEX_FILENAME == "index-v5.sqlite"
+    assert lazy_store.INDEX_FILENAME == "index-v6.sqlite"
 
 
 @pytest.fixture
