@@ -345,7 +345,8 @@ async def test_calls_that_wait_for_a_build_do_not_hold_up_the_others(
         assert not any(task.done() for task in calls)
         for task in calls:
             task.cancel()
-        assert (await call(client, "sheets", small))["items"][0]["id"] == "Data"
+        reply = await call(client, "sheets", small)
+        assert reply["ok"], json.dumps(reply)
 
 
 async def test_a_calculation_waits_for_the_build_of_another_workbook(

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MMULT`, `VDB` or `FILTERXML`, in the formula itself or behind a defined
   name. It is refused and names the function; one in a branch that is not taken
   changes nothing.
+- On Python 3.11 and 3.12, an operation of `linexcel serve` or a question of
+  the CLI no longer fails with `FileNotFoundError` when another one deletes its
+  temporary files at that moment.
 - Indexing a workbook with many links to another one no longer slows down with
   the square of their number.
 - `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
