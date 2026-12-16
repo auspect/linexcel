@@ -4,6 +4,7 @@ Every expected change is written by hand from the two workbooks built here;
 none comes from linexcel.
 """
 
+import gc
 import json
 import random
 import re
@@ -542,6 +543,7 @@ def test_a_page_that_stops_after_deleted_rows_gives_them_once(agent):
     assert len(pages) > 2 and ids(*pages) == ["S!300:301"]
 
 
+@pytest.mark.filterwarnings("error::pytest.PytestUnraisableExceptionWarning")
 def test_rows_not_matched_in_time_are_an_error_with_a_retry(agent, monkeypatch):
     save_many(agent.folder)
     request = Request(
@@ -557,6 +559,8 @@ def test_rows_not_matched_in_time_are_an_error_with_a_retry(agent, monkeypatch):
     error = caught.value
     assert (error.limit, error.phase) == ("--seconds", "matching the rows")
     assert answer(error.retry).items
+    del caught, error
+    gc.collect()  # Nothing is left reading an index that is closed.
 
 
 def test_the_snapshot_compared_outlives_the_build_of_the_new_version(

@@ -17,7 +17,7 @@ import time
 from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from itertools import accumulate, groupby
 from operator import itemgetter
@@ -311,27 +311,32 @@ def _marks(
     others. A row of formulas alone has nothing else than their patterns.
     """
     rows, marks = array("q"), array("q")
-    inputs = groupby(
-        side.read("literal_values", sheet, (1, 1, 1 << 31, 1 << 31)), itemgetter(0)
-    )
-    formulas = groupby(side.read("calculated_cells", sheet), itemgetter(0))
-    typed, copied = next(inputs, None), next(formulas, None)
-    while typed or copied:
-        row = min(found[0] for found in (typed, copied) if found)
-        if not len(rows) % 4096:
-            check()
-        mark: list[Any] = []
-        if typed and typed[0] == row:
-            mark += [cell[1:3] for cell in typed[1]]
-            typed = next(inputs, None)
-        alone = not mark
-        if copied and copied[0] == row:
-            mark += [
-                (cell[1], cell[2] if alone and patterns else None) for cell in copied[1]
-            ]
-            copied = next(formulas, None)
-        rows.append(row)
-        marks.append(hash(tuple(mark)))
+    everywhere = (1, 1, 1 << 31, 1 << 31)
+    # Closed here even if time runs out: the index is closed soon after.
+    with (
+        closing(side.read("literal_values", sheet, everywhere)) as values,
+        closing(side.read("calculated_cells", sheet)) as results,
+    ):
+        inputs = groupby(values, itemgetter(0))
+        formulas = groupby(results, itemgetter(0))
+        typed, copied = next(inputs, None), next(formulas, None)
+        while typed or copied:
+            row = min(found[0] for found in (typed, copied) if found)
+            if not len(rows) % 4096:
+                check()
+            mark: list[Any] = []
+            if typed and typed[0] == row:
+                mark += [cell[1:3] for cell in typed[1]]
+                typed = next(inputs, None)
+            alone = not mark
+            if copied and copied[0] == row:
+                mark += [
+                    (cell[1], cell[2] if alone and patterns else None)
+                    for cell in copied[1]
+                ]
+                copied = next(formulas, None)
+            rows.append(row)
+            marks.append(hash(tuple(mark)))
     return rows, marks
 
 
@@ -353,7 +358,7 @@ class Side:
         except sqlite3.DatabaseError as exc:
             raise self.damaged(exc) from None
 
-    def read(self, method: str, *arguments: Any) -> Iterator[Any]:
+    def read(self, method: str, *arguments: Any) -> Generator[Any]:
         with self.reading() as store:
             yield from getattr(store, method)(*arguments)
 
