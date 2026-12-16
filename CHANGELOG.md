@@ -7,39 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
-  and recalculating a formula. A local `Rate` can shadow a workbook name
-  without adding a false dependency or returning `#VALUE!`. Both `serve` and
-  `analyze` keep real workbook reads in initializers and outside the local
-  scope. Excel's `_xlpm.` parameters no longer appear as sources in reports.
-- When a formula builds a range from local names that `serve` cannot resolve,
-  the graph still shows the known sources and the calculation explains
-  which reference it could not follow.
-- After upgrading, `linexcel serve` asks you to reimport each existing project
-  once to rebuild its dependencies. The original workbook is kept.
-- `linexcel analyze` links referenced array results to the formula that owns
-  them. Targeted reports retain the owner and individual result cells keep
-  their row and column labels. Saved results of legacy arrays and dynamic
-  spills are identified as formula caches. For a single cell, the report
-  compares saved and recalculated values when both are available. For a
-  range, it shows one value per sampled cell.
-- One circular reference made `linexcel analyze` run out of memory on a
-  workbook of about 45,000 formulas or more: finding the cells the cycle
-  reaches asked the engine for a trace from every formula at once, and its
-  memory grew with the formulas times the cells reached. One walk over each
-  cell's direct dependents replaces it there, and for external links and for
-  formulas the engine cannot compute. One cycle among 100,000 formulas
-  stopped on the 2 GiB worker cap; it now completes with a peak of 158 MiB,
-  and among 300,000 formulas with 349 MiB. The graphs are unchanged.
-- `linexcel analyze --json` no longer builds the whole JSON text in memory
-  before writing it; the text is unchanged. A graph of 100,000 distinct
-  formulas ended with a bare `MemoryError` there. If the process that writes the
-  reports still runs out of memory, it says which limit it met, that
-  `--memory-mb` does not raise it, and what to leave out (`--no-html`,
-  `--target`), and exits with 2. A JSON file is written whole or not at all.
-
 ### Added
 
 - `linexcel inspect`, `index`, `sheets` and `cell`: four commands for scripts
@@ -72,6 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI job and `scripts/check.py` gate `memory`: one circular reference among
   40,000 formulas must be analysed under a 512 MiB worker cap, on Linux and
   Windows.
+- Workspace node search supports bounded cursor pagination on
+  `GET /api/projects/<id>/nodes` (`pagination.cursor`, `pagination.partial`
+  when a broad label or table expansion reaches its cap, HTTP 400 on malformed,
+  oversized, mismatched or `cursor`+`offset` requests, and HTTP 409 when the
+  on-disk index changes after a cursor is issued).
+- Library Search result cards and the selected lineage header offer **Open in
+  workspace** / **Ouvrir dans l’espace de travail** (aligned side-by-side with
+  the direction selector on desktop) to close Library Search, open the workbook
+  and jump straight to the matching cell (desktop and 390 px mobile, EN and FR).
 
 ### Changed
 
@@ -87,9 +63,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   corner radii of the application: framed tables, monospaced formulas and cell
   names, links to the selected cells as a row of buttons, and detailed evidence
   that scrolls inside its frame. Its content is unchanged.
+- Workspace search (`graph_page` and the in-memory fallback) indexes
+  `nearbyLabels` (row labels, column headers, merged headings, table headers
+  and single-cell defined names) and formatted or rounded numeric values,
+  expanding exact-text labels ahead of substring caps, ranking exact typed
+  references first, formula cells above non-text inputs and defined names, and
+  literal text labels last. Search rows display the matching label in `--ink-2`
+  beside each cell coordinate (and the saved value beside formulas on numeric
+  queries), and disclose capped counts (`at least N` / `au moins N` · may be
+  incomplete) in both the Nodes list and Graph search popover whenever a label
+  or table cap is reached.
 
 ### Fixed
 
+- `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
+  and recalculating a formula. A local `Rate` can shadow a workbook name
+  without adding a false dependency or returning `#VALUE!`. Both `serve` and
+  `analyze` keep real workbook reads in initializers and outside the local
+  scope. Excel's `_xlpm.` parameters no longer appear as sources in reports.
+- When a formula builds a range from local names that `serve` cannot resolve,
+  the graph still shows the known sources and the calculation explains
+  which reference it could not follow.
+- After upgrading, `linexcel serve` asks you to reimport each existing project
+  once to rebuild its dependencies. The original workbook is kept.
+- `linexcel analyze` links referenced array results to the formula that owns
+  them. Targeted reports retain the owner and individual result cells keep
+  their row and column labels. Saved results of legacy arrays and dynamic
+  spills are identified as formula caches. For a single cell, the report
+  compares saved and recalculated values when both are available. For a
+  range, it shows one value per sampled cell.
+- One circular reference made `linexcel analyze` run out of memory on a
+  workbook of about 45,000 formulas or more: finding the cells the cycle
+  reaches asked the engine for a trace from every formula at once, and its
+  memory grew with the formulas times the cells reached. One walk over each
+  cell's direct dependents replaces it there, and for external links and for
+  formulas the engine cannot compute. One cycle among 100,000 formulas
+  stopped on the 2 GiB worker cap; it now completes with a peak of 158 MiB,
+  and among 300,000 formulas with 349 MiB. The graphs are unchanged.
+- `linexcel analyze --json` no longer builds the whole JSON text in memory
+  before writing it; the text is unchanged. A graph of 100,000 distinct
+  formulas ended with a bare `MemoryError` there. If the process that writes the
+  reports still runs out of memory, it says which limit it met, that
+  `--memory-mb` does not raise it, and what to leave out (`--no-html`,
+  `--target`), and exits with 2. A JSON file is written whole or not at all.
 - Searching a cell from the workbook graph overview (or selecting a cell outside
   the currently displayed overview group) exits overview mode into that cell's
   lineage neighborhood with depth controls enabled, clearing the pending
@@ -103,6 +119,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   icon squares on a single row leaving at least 120 px for search, the MiniMap
   is omitted on phones and small graphs (< 15 nodes), and breadcrumb separators
   use `--muted` contrast (>= 4.5:1).
+- Workspace search in the Nodes and Graph views now disables stale result rows,
+  guards clicks by request sequence, and flushes the active query on IME-safe
+  Enter so rapid typing followed by Enter or a click never selects an earlier
+  list entry. Enter in an empty box opens nothing. Text typed while the first
+  import runs is searched when it ends. On a failed `/nodes` request (e.g. HTTP
+  503), both views show the failure with a Retry action, which gives the focus
+  back to the search box, and nothing of it outlives the next result; on HTTP 409 for a stale pagination cursor, it automatically
+  reloads page 1 and reports that results were reloaded from page one.
+- A search or a page of nodes no longer holds up the other requests of
+  `linexcel serve`: it reads the index without the lock of the server. An import
+  or a deletion that needs the index stops the search first, and the search then
+  answers from the new index. The page sends one search at a time, and only the
+  last text typed while one runs.
+- A workspace search checks the labels of at most 10,000 cells, reads each
+  neighbouring cell about once, and skips the blank rows of a table declared
+  down to the last row of its sheet. On a ledger of 20,000 rows, a page at offset
+  40,000 takes about a second.
+- A number typed the French way in the Nodes and Graph search (`23 053 536,99`,
+  `23.053.536,99`, `57,6 %`) shows the saved value it found, as its English
+  spelling does.
+- Removed a duplicate `refreshStatus` race during scoped Library Search file
+  attachment and replaced fixed wall-clock waits in the Library Search browser
+  tests with state-based checks, fixing the throttled-CPU flake in
+  `test_scoped_attachment_waits_for_catalog_before_loading_links`.
 
 ## [1.22.1] — 2026-12-11
 
