@@ -10,7 +10,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from graph_test_helpers import french_words, open_workspace_menu
+from graph_test_helpers import (
+    NO_HIGHLIGHTS,
+    french_words,
+    open_cell_list,
+    open_graph,
+    open_project,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -124,6 +130,8 @@ def _mount_indexed_workbook(page, xlsx_path: Path, index_path: Path, project_nam
         elif path.startswith("tasks/"):
             task_id = path.split("/")[1]
             body = {"task": next(t for t in tasks if t["id"] == task_id)}
+        elif path.endswith("/highlights"):
+            body = NO_HIGHLIGHTS
         else:
             raise AssertionError(f"Unexpected request: {path}")
         route.fulfill(json=body)
@@ -193,15 +201,19 @@ def test_mobile_inspector_keeps_formula_values_verdict_and_chips_visible(
     )
     try:
         page.goto(f"http://localhost/mounted/?lang={language}")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
+        open_project(page, "p1")
+        open_cell_list(page)
         page.locator("[data-node='Exec_Summary!B9']").click()
 
         # 1. Nodes tab unified inspector at 390px.
-        detail = page.locator("#node-detail")
-        playwright.expect(detail.locator("h2")).to_contain_text("Ending Cash Balance")
-        playwright.expect(detail.locator("h2")).to_contain_text("Exec_Summary · B9")
-        detail_formula = detail.locator(".inspector-summary .formula")
+        detail = page.locator("#graph-preview")
+        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
+            "Ending Cash Balance"
+        )
+        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
+            "Exec_Summary · B9"
+        )
+        detail_formula = detail.locator(".graph-reader-heading .formula")
         playwright.expect(detail_formula).to_be_visible()
         playwright.expect(detail_formula).to_have_text("=Cashflow!F7")
         _assert_unclipped_value_strip(
@@ -214,7 +226,7 @@ def test_mobile_inspector_keeps_formula_values_verdict_and_chips_visible(
         assert detail_chip.bounding_box()["height"] >= 44
 
         # 2. Graph tab unified inspector at 390px.
-        page.locator("#tab-graph").click()
+        open_graph(page)
         preview = page.locator("#graph-preview")
         playwright.expect(preview).to_be_visible()
         playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
@@ -286,18 +298,20 @@ def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
     }
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
+        open_project(page, "p1")
+        open_cell_list(page)
         page.locator("#search").fill("Summary!C10")
         page.locator("[data-node='Summary!C10']").click()
 
         # Check Nodes tab inspector.
-        detail = page.locator("#node-detail")
-        detail.locator("#calculation-steps .step-card").first.wait_for()
-        playwright.expect(detail.locator("h2")).to_contain_text(
+        detail = page.locator("#graph-preview")
+        detail.locator("#graph-calculation-steps .step-card").first.wait_for()
+        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
             "Net Commercial Contribution"
         )
-        playwright.expect(detail.locator("h2")).to_contain_text("Summary · C10")
+        playwright.expect(detail.locator(".graph-reader-heading h3")).to_contain_text(
+            "Summary · C10"
+        )
         for target_id in direct_sources:
             playwright.expect(
                 detail.locator(
@@ -306,7 +320,7 @@ def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
             ).to_be_visible()
 
         detail_step_ids = detail.locator(
-            "#calculation-steps .step-card > summary strong"
+            "#graph-calculation-steps .step-card > summary strong"
         ).all_inner_texts()
         assert detail_step_ids[0] == "Summary!C10"
         assert set(detail_step_ids[1:5]) == direct_sources, detail_step_ids[:10]
@@ -315,7 +329,7 @@ def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
         assert french_words(detail.inner_text()) == []
 
         # Check Graph tab unified inspector has identical hop-1 order, label, chips.
-        page.locator("#tab-graph").click()
+        open_graph(page)
         preview = page.locator("#graph-preview")
         preview.locator("#graph-calculation-steps .step-card").first.wait_for()
         playwright.expect(preview.locator(".graph-reader-heading h3")).to_contain_text(
@@ -406,14 +420,14 @@ def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_cavea
     input_origin = "Workbook input" if language == "en" else "Entrée du classeur"
     try:
         page.goto(f"http://localhost/mounted/?lang={language}")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
+        open_project(page, "p1")
+        open_cell_list(page)
 
         # 1. Recalculated formula cell: date + caveat in Nodes and Graph inspectors.
         page.locator("#search").fill("Summary!C10")
         page.locator("[data-node='Summary!C10']").click()
-        detail = page.locator("#node-detail")
-        detail.locator("#calculation-steps .step-card").first.wait_for()
+        detail = page.locator("#graph-preview")
+        detail.locator("#graph-calculation-steps .step-card").first.wait_for()
         detail.locator(".inspector-evidence > summary").click()
         detail_ev = detail.locator(".inspector-evidence")
         playwright.expect(detail_ev).to_contain_text(caveat, use_inner_text=True)
@@ -421,18 +435,18 @@ def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_cavea
         if language == "en":
             assert french_words(detail_ev.inner_text()) == []
 
-        page.locator("#tab-graph").click()
+        open_graph(page)
         preview = page.locator("#graph-preview")
         preview.locator("#graph-calculation-steps .step-card").first.wait_for()
-        preview.locator(".formula-proof > summary").click()
-        graph_ev = preview.locator(".formula-proof")
+        # The same record, still open beside the graph.
+        graph_ev = preview.locator(".inspector-evidence")
         playwright.expect(graph_ev).to_contain_text(caveat, use_inner_text=True)
         playwright.expect(graph_ev).to_contain_text("2025", use_inner_text=True)
         if language == "en":
             assert french_words(graph_ev.inner_text()) == []
 
         # 2. Source input cell: Workbook input origin + caveat in both inspectors.
-        page.locator("#tab-nodes").click()
+        open_cell_list(page)
         page.locator("#search").fill("Assumptions!D8")
         page.locator("[data-node='Assumptions!D8']").click()
         detail.locator(".inspector-evidence > summary").click()
@@ -441,8 +455,7 @@ def test_unified_inspector_shows_recalculation_date_value_origin_and_cache_cavea
         if language == "en":
             assert french_words(detail_ev.inner_text()) == []
 
-        page.locator("#tab-graph").click()
-        preview.locator(".formula-proof > summary").click()
+        open_graph(page)
         playwright.expect(graph_ev).to_contain_text(input_origin, use_inner_text=True)
         playwright.expect(graph_ev).to_contain_text(caveat, use_inner_text=True)
         if language == "en":
@@ -475,14 +488,14 @@ def test_formula_chips_use_design_radius_and_group_role(browser, tmp_path):
 
     try:
         page.goto("http://localhost/mounted/?lang=en")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
+        open_project(page, "p1")
+        open_cell_list(page)
         page.locator("#search").fill("Summary!C10")
         page.locator("[data-node='Summary!C10']").click()
-        page.locator("#calculation-steps .step-card").first.wait_for()
+        page.locator("#graph-calculation-steps .step-card").first.wait_for()
 
         for tab_id, root_selector in [
-            (None, "#node-detail"),
+            (None, "#graph-preview"),
             ("#tab-graph", "#graph-preview"),
         ]:
             if tab_id:
@@ -534,13 +547,13 @@ def test_defined_name_shows_no_recalculation_in_unified_inspector(
     forbidden = "On selection" if language == "en" else "À la sélection"
     try:
         page.goto(f"http://localhost/mounted/?lang={language}")
-        open_workspace_menu(page)
-        page.locator("[data-project='p1']").click()
+        open_project(page, "p1")
+        open_cell_list(page)
         page.locator("#search").fill("RebateRate")
         page.locator("[data-node='name:*:RebateRate']").click()
 
         for tab_id, root_selector, recalc_id in [
-            (None, "#node-detail", "#recalculate"),
+            (None, "#graph-preview", "#graph-recalculate"),
             ("#tab-graph", "#graph-preview", "#graph-recalculate"),
         ]:
             if tab_id:

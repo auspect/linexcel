@@ -77,16 +77,16 @@ SOURCES = (
 SHOTS = {
     "app_graph.png": "Interactive dependency graph with deterministic calculation and saved-value comparison",
     "app_graph_documented.png": "Wide graph reader with a separate English AI documentation tab",
-    "app_node_documented.png": "English node documentation in the full detail panel, with separate input and output token counts",
+    "app_node_documented.png": "English node documentation beside the list of cells, with separate input and output token counts",
     "app_captures.png": "Sheet capture gallery and the selected full-resolution image",
-    "app_import.png": "Accessible main-workbook and reference-file selection",
+    "app_import.png": "Workbook dialog with main-workbook and reference-file selection",
 }
 DETERMINISTIC_SHOTS = {
     **SHOTS,
     # Keep published image URLs stable; their contents and captions describe
     # the selected mode, not the historical filename.
     "app_graph_documented.png": "Wide graph reader with deterministic dependency values; AI documentation skipped",
-    "app_node_documented.png": "Full cell detail with source formula, saved value and targeted calculation; AI documentation skipped",
+    "app_node_documented.png": "List of cells and the record of one: source formula, saved value and targeted calculation; AI documentation skipped",
 }
 
 
@@ -370,25 +370,27 @@ def require_english(page, *, documentation: bool = False) -> None:
         )
 
 
-def open_workspace_menu(page) -> None:
-    menu = page.locator("#workspace-menu")
-    if menu.is_visible() and menu.get_attribute("aria-expanded") != "true":
-        menu.click()
-
-
-def close_workspace_menu(page) -> None:
-    close = page.locator("#workspace-close")
-    if close.is_visible():
-        close.click()
+def open_import(page) -> None:
+    """The import form, in the workbook dialog."""
+    if not page.locator("#workbooks").is_visible():
+        page.locator("#workbook-switch").click()
+    if not page.locator("#import-form").is_visible():
+        page.locator("#import-panel > summary").click()
 
 
 def set_document_language(page) -> None:
-    open_workspace_menu(page)
-    setting = page.locator("#ai-language")
-    if not setting.is_visible():
-        page.get_by_text("On-demand AI documentation", exact=True).click()
-    setting.select_option("en")
-    close_workspace_menu(page)
+    page.locator("#settings-open").click()
+    page.locator("#settings [data-settings='ai']").click()
+    page.locator("#ai-language").select_option("en")
+    page.locator("#settings-done").click()
+
+
+def open_cell(page) -> None:
+    """The screenshot cell with its neighbours, from the search of the graph."""
+    page.locator("#tab-graph").click()
+    page.locator("#graph-neighborhood").click()
+    page.locator("#graph-search").fill(NODE)
+    page.locator(f'#graph-results [data-related="{NODE}"]').click()
 
 
 def document_evidence(document: dict | None, args) -> dict:
@@ -516,12 +518,12 @@ def capture(args) -> int:
             page.goto(base + "?lang=en")
             expect(page.locator("#connection")).to_have_text("Server connected")
             projects = api(page, base, "projects").get("projects", [])
-            open_workspace_menu(page)
             if args.reuse_project:
                 if any(p["id"] != args.reuse_project for p in projects):
                     raise ValueError(
                         "Use a dedicated browser context containing only the synthetic screenshot project."
                     )
+                page.locator("#workbook-switch").click()
                 page.locator(f'[data-project="{args.reuse_project}"]').click()
                 project = args.reuse_project
             else:
@@ -529,6 +531,7 @@ def capture(args) -> int:
                     raise ValueError(
                         "Use a fresh context or explicitly reuse the single synthetic project."
                     )
+                open_import(page)
                 page.locator("#workbook").set_input_files(workbook)
                 page.locator("#project-name").fill(PROJECT_NAME)
                 page.locator("#import-button").click()
@@ -545,15 +548,10 @@ def capture(args) -> int:
                 )
             page.reload()
             expect(page.locator("#project-title")).to_have_text(PROJECT_NAME)
-            close_workspace_menu(page)
             if not args.no_ai:
                 set_document_language(page)
             require_english(page)
-            page.locator("#tab-graph").click()
-            page.locator("#graph-search").fill(NODE)
-            page.locator(f'#graph-results [data-related="{NODE}"]').click()
-            if page.locator("#graph-neighborhood").is_visible():
-                page.locator("#graph-neighborhood").click()
+            open_cell(page)
             page.wait_for_function(
                 "() => !document.querySelector('#graph-recalculate').disabled && document.querySelector('#graph-calculation-steps .step-card')",
                 timeout=args.timeout * 1000,
@@ -587,7 +585,8 @@ def capture(args) -> int:
                 key=task_time,
             )
             if not captures:
-                page.locator("#tab-captures").click()
+                page.locator("#tab-data").click()
+                page.locator("#pane-captures").click()
                 with page.expect_response(
                     lambda response: (
                         response.request.method == "POST"
@@ -647,14 +646,9 @@ def capture(args) -> int:
                 return 0
             page.reload()
             expect(page.locator("#project-title")).to_have_text(PROJECT_NAME)
-            close_workspace_menu(page)
             if document:
                 set_document_language(page)
-            page.locator("#tab-graph").click()
-            page.locator("#graph-search").fill(NODE)
-            page.locator(f'#graph-results [data-related="{NODE}"]').click()
-            if page.locator("#graph-neighborhood").is_visible():
-                page.locator("#graph-neighborhood").click()
+            open_cell(page)
             page.wait_for_function(
                 "id=>!!document.querySelector('#graph-canvas')._flow?.getNode(id)",
                 arg=NODE,
@@ -709,29 +703,31 @@ def capture(args) -> int:
                 )
             fit_graph(page)
             shot("app_graph_documented.png", ".graph-investigation", 70)
-            # Opening the same cell's full reader can reuse the active result.
-            # Verify the visible state instead of requiring an extra operation.
-            page.locator("#graph-full-detail").click()
-            # Lazy neighborhood/result requests can remount the cell details.
-            # Wait before framing; otherwise scroll anchoring moves the shot.
-            page.wait_for_function(
-                "() => document.querySelector('#recalculate')"
-                " && !document.querySelector('#recalculate').disabled"
+            page.locator("#graph-reader-width").evaluate(
+                "input => { input.value = 38; input.oninput(); }"
+            )
+            page.locator("#graph-list-mode").click()
+            page.locator("#sheet-filter").select_option(NODE.split("!")[0])
+            row = page.locator(f'#node-list [data-node="{NODE}"]:not([disabled])')
+            row.click()
+            expect(page.locator("#graph-recalculate")).to_be_enabled()
+            expect(page.locator("#graph-preview .inspector-values")).to_contain_text(
+                "816668.1"
             )
             if document:
-                page.locator("#node-ai .token-usage").wait_for()
-                shot("app_node_documented.png", "#node-ai", 80)
-                usage = page.locator("#node-ai .token-usage").bounding_box()
+                page.locator("#graph-tab-ai").click()
+                page.locator("#graph-ai .token-usage").wait_for()
+                usage = page.locator("#graph-ai .token-usage").bounding_box()
                 if not usage or usage["y"] < 0 or usage["y"] + usage["height"] > HEIGHT:
                     raise ValueError(
                         "Input/output token counts are not visible in the documentation screenshot."
                     )
             else:
-                expect(page.locator("#node-detail .inspector-values")).to_contain_text(
-                    "816668.1"
-                )
-                shot("app_node_documented.png", "#node-detail", 40)
-            page.locator("#tab-captures").click()
+                page.locator("#graph-tab-calculation").click()
+                page.locator("#graph-panel-calculation").evaluate("e => e.scrollTop = 0")
+            shot("app_node_documented.png", "#workspace-content")
+            page.locator("#tab-data").click()
+            page.locator("#pane-captures").click()
             page.wait_for_function(
                 "() => document.querySelector('#capture-selected figure img')"
                 "?.naturalWidth > 0"
@@ -763,7 +759,7 @@ def capture(args) -> int:
             import_page.on("pageerror", lambda error: errors.append(str(error)))
             import_page.goto(base + "?lang=en")
             expect(import_page.locator("#welcome")).to_be_visible()
-            open_workspace_menu(import_page)
+            open_import(import_page)
             import_page.locator("#workbook").set_input_files(workbook)
             import_page.locator("#project-name").fill(PROJECT_NAME)
             import_page.locator("#project-name").blur()

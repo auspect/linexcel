@@ -1548,6 +1548,35 @@ class WorkbookIndex(Mapping):
             f"WHERE {_array_edge_filter(self, schema=schema)}"
         )
 
+    def formula_cells(self, *, sheet=None, limit):
+        """``(id, sheet, row, column, saved value, cells of its pattern)``.
+
+        Formulas are always nodes, never grid cells. Those of one sheet come row
+        by row, all of them in index order; the saved value is text, or None.
+        """
+        where, args = (" AND n.sheet=?", (sheet,)) if sheet is not None else ("", ())
+        return self.db.execute(
+            "SELECT n.id,n.sheet,n.row,n.col,n.search_value,coalesce(p.member_count,1) "
+            "FROM nodes n LEFT JOIN patterns p ON p.id=n.pattern_id "
+            "WHERE n.kind IN ('cell','array_result')"
+            + where
+            + (" ORDER BY n.row,n.col" if where else "")
+            + " LIMIT ?",
+            (*args, limit),
+        )
+
+    def formulas_with_unresolved_source(self, limit):
+        """Ids of the formulas that read a reference the import left unresolved."""
+        return {
+            row[0]
+            for row in self.db.execute(
+                "SELECT DISTINCT t.id FROM nodes s JOIN edges e ON e.source=s.id "
+                "JOIN nodes t ON t.id=e.target AND t.kind IN ('cell','array_result') "
+                "WHERE s.kind='unresolved' LIMIT ?",
+                (limit,),
+            )
+        }
+
     def bracketed_formula_nodes(self):
         """``(id, node)`` of nodes whose formula holds a ``[``, in table order.
 

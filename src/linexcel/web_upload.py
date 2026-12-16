@@ -265,15 +265,17 @@ class UploadStore:
                         while remaining:
                             if session.get("cancelRequested"):
                                 raise APIError(409, "Transfert annulé")
+                            # 408, not 400: these bytes are not refused, the
+                            # page keeps the upload and resumes it.
                             try:
                                 chunk = stream.read(min(COPY_BYTES, remaining))
                             except OSError:
                                 raise APIError(
-                                    400, "Connexion interrompue ; reprenez le transfert"
+                                    408, "Connexion interrompue ; reprenez le transfert"
                                 ) from None
                             if not chunk:
                                 raise APIError(
-                                    400, "Transfert interrompu ; fragment incomplet"
+                                    408, "Transfert interrompu ; fragment incomplet"
                                 )
                             if len(chunk) > remaining:
                                 raise APIError(400, "Fragment invalide")
@@ -336,6 +338,7 @@ class UploadStore:
                 lock.release()
 
     def complete(self, owner: str, upload_id: str) -> dict:
+        from linexcel._files import once_released
         from linexcel.web import APIError, _write
 
         with self.store.lock:
@@ -392,7 +395,7 @@ class UploadStore:
                     project_id, file_sha256(path / "workbook.xlsx")
                 )
                 _write(path / "project.json", project)
-                path.rename(destination)
+                once_released(lambda: path.rename(destination))
                 try:
                     task = self.store.submit(
                         owner, project_id, "import", None, session["budget"]

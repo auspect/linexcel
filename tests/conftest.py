@@ -84,3 +84,54 @@ def slow_browser():
     finally:
         for owner, new_page in originals.items():
             owner.new_page = new_page
+
+
+def build_rail_workbook():
+    """Data -> Model -> Summary, with saved results written into the file.
+
+    Summary!B3 keeps a stale saved value, Model!B4 a saved error and Summary!B5
+    no saved value at all; no other sheet reads Summary.
+    """
+    import re
+    import zipfile
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    data = book.active
+    data.title = "Data"
+    for row in [("Month", "Revenue"), ("January", 100), ("February", 250)]:
+        data.append(row)
+    model = book.create_sheet("Model")
+    model["A2"], model["B2"] = "Total revenue", "=SUM(Data!B2:B3)"
+    model["A3"], model["B3"] = "Costs", "=B2*0.4"
+    model["A4"], model["B4"] = "Growth on last year", "=B2/0"
+    summary = book.create_sheet("Summary")
+    summary["A2"], summary["B2"] = "Net revenue", "=Model!B2"
+    summary["A3"], summary["B3"] = "EBITDA", "=Model!B2-Model!B3"
+    summary["A5"], summary["B5"] = "Forecast", "=Model!B2*2"
+    raw = io.BytesIO()
+    book.save(raw)
+    saved = {
+        "xl/worksheets/sheet2.xml": {"B2": "350", "B3": "140", "B4": "#DIV/0!"},
+        "xl/worksheets/sheet3.xml": {"B2": "350", "B3": "999"},
+    }
+    output = io.BytesIO()
+    with (
+        zipfile.ZipFile(raw) as source,
+        zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target,
+    ):
+        for name in source.namelist():
+            text = source.read(name).decode() if name in saved else source.read(name)
+            for cell, value in saved.get(name, {}).items():
+                kind = ' t="e"' if value.startswith("#") else ""
+                text, count = re.subn(
+                    rf'<c r="{cell}"([^>]*)>(<f>.*?</f>)<v ?/>',
+                    lambda m, c=cell, k=kind, v=value: (
+                        f'<c r="{c}"{k}{m[1]}>{m[2]}<v>{v}</v>'
+                    ),
+                    text,
+                )
+                assert count == 1, (name, cell)
+            target.writestr(name, text)
+    return output.getvalue()

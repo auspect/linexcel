@@ -8,10 +8,10 @@ from urllib.parse import urlsplit
 import pytest
 from graph_test_helpers import (
     close_settings,
-    close_workspace_menu,
     french_words,
+    open_captures,
+    open_project,
     open_settings,
-    open_workspace_menu,
 )
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -115,8 +115,7 @@ def _route_app(page, projects, tasks_by_project, task_result, config=None):
 
     page.route("**/*", handle)
     page.goto("http://localhost/mounted/")
-    open_workspace_menu(page)
-    page.locator(f"[data-project='{projects[0]['id']}']").click()
+    open_project(page, projects[0]["id"])
     page.locator("#project-title").get_by_text(
         projects[0]["name"], exact=True
     ).wait_for()
@@ -142,11 +141,11 @@ def test_capture_tab_renders_while_loading_and_finds_older_nonempty_result(
             page, [{"id": "p", "name": "Workbook"}], {"p": tasks}, result
         )
         page.locator("#tab-graph").click()
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-load-status").wait_for()
-        assert page.locator("#view-captures").is_visible()
+        assert page.locator("#sheet-captures").is_visible()
         assert page.locator("#view-graph").is_hidden()
-        assert page.locator("#tab-captures").get_attribute("aria-selected") == "true"
+        assert page.locator("#pane-captures").get_attribute("aria-pressed") == "true"
         assert len(pending) == 1
         pending[0].fulfill(json={"task": {**tasks[1], "result": {"screenshots": []}}})
         page.locator("#capture-selected h3").get_by_text("Older", exact=True).wait_for()
@@ -192,7 +191,7 @@ def test_malformed_saved_capture_result_falls_back_without_breaking_tabs(
         _, errors = _route_app(
             page, [{"id": "p", "name": "Workbook"}], {"p": tasks}, result
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-selected h3").get_by_text("Older", exact=True).wait_for()
         assert "illisible" in page.locator("#capture-load-error").inner_text()
         assert page.locator("#capture-retry").is_visible()
@@ -224,7 +223,7 @@ def test_capture_result_failure_is_local_and_retryable_after_navigation(
         _, errors = _route_app(
             page, [{"id": "p", "name": "Workbook"}], {"p": [task]}, result
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-load-status").wait_for()
         if navigate:
             page.locator("#tab-graph").click()
@@ -236,9 +235,9 @@ def test_capture_result_failure_is_local_and_retryable_after_navigation(
         if navigate:
             assert page.locator("#view-graph").is_visible()
             assert page.locator("#capture-load-error").is_hidden()
-            page.locator("#tab-captures").click()
+            open_captures(page)
         else:
-            assert page.locator("#view-captures").is_visible()
+            assert page.locator("#sheet-captures").is_visible()
             assert page.locator("#capture-load-error").is_visible()
             page.locator("#capture-retry").click()
         page.locator("#capture-selected h3").get_by_text(
@@ -268,10 +267,9 @@ def test_pending_capture_from_another_project_cannot_replace_current_gallery(bro
             {"p": [old], "p2": [new]},
             result,
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-load-status").wait_for()
-        open_workspace_menu(page)
-        page.locator("[data-project='p2']").click()
+        open_project(page, "p2")
         page.locator("#capture-selected h3").get_by_text(
             "Current", exact=True
         ).wait_for()
@@ -305,7 +303,7 @@ def test_invalid_image_entries_and_base64_do_not_interrupt_application(browser):
         _, errors = _route_app(
             page, [{"id": "p", "name": "Workbook"}], {"p": [task]}, result
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         assert "Image indisponible" in page.locator("#capture-selected").inner_text()
         page.locator("#capture-next").click()
         assert "Capture 2 / 2" in page.locator("#capture-selected").inner_text()
@@ -328,7 +326,7 @@ def test_missing_capture_image_has_visible_error_and_keeps_navigation(browser):
         _, errors = _route_app(
             page, [{"id": "p", "name": "Workbook"}], {"p": [task]}, result
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-image-error").wait_for()
         assert "Image indisponible" in page.locator("#capture-image-error").inner_text()
         assert page.locator("#capture-selected figure img").is_hidden()
@@ -361,7 +359,7 @@ def test_capture_search_reads_only_one_cache_sized_batch_then_can_continue(brows
         requests, errors = _route_app(
             page, [{"id": "p", "name": "Workbook"}], {"p": tasks}, result
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-older").wait_for()
         assert len([r for r in requests if r.startswith("tasks/")]) == 12
         page.locator("#capture-older").click()
@@ -370,7 +368,7 @@ def test_capture_search_reads_only_one_cache_sized_batch_then_can_continue(brows
         ).wait_for()
         assert len([r for r in requests if r.startswith("tasks/")]) == 13
         page.locator("#tab-graph").click()
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-selected h3").get_by_text(
             "Oldest", exact=True
         ).wait_for()
@@ -395,7 +393,7 @@ def test_new_completed_capture_is_loaded_after_cached_gallery_reentry(browser):
         _, errors = _route_app(
             page, [{"id": "p", "name": "Workbook"}], {"p": [old]}, result
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-selected h3").get_by_text(
             "Old gallery", exact=True
         ).wait_for()
@@ -419,7 +417,7 @@ def test_new_completed_capture_is_loaded_after_cached_gallery_reentry(browser):
         playwright.expect(page.locator("#capture")).to_be_enabled()
         assert reads == ["GET"]  # Completion metadata contains no image result.
         page.locator("#tab-graph").click()
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture-selected h3").get_by_text(
             "New gallery", exact=True
         ).wait_for()
@@ -473,7 +471,6 @@ def test_capture_uses_user_memory_without_raising_it_after_server_default(
         open_settings(page, "limits")
         memory.fill(f"{user_memory / 1024:g}")
         close_settings(page)
-        close_workspace_menu(page)
 
         def capture(route):
             submitted.append(route.request.post_data_json)
@@ -489,7 +486,7 @@ def test_capture_uses_user_memory_without_raising_it_after_server_default(
             )
 
         page.route("**/mounted/api/projects/p/tasks", capture)
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture").click()
         playwright.expect(page.locator("#capture-results")).to_contain_text(
             "aucune image"
@@ -540,13 +537,13 @@ def test_limit_inputs_show_server_defaults_and_capture_runs_long(browser):
             )
 
         page.route("**/mounted/api/projects/p/tasks", capture)
-        page.locator("#tab-captures").click()
+        open_captures(page)
         page.locator("#capture").click()
         playwright.expect(page.locator("#capture-results")).to_contain_text(
             "aucune image"
         )
         assert submitted[0]["budget"] == {"seconds": 3600, "memoryMb": 8192}
-        page.locator("#tab-diagnostics").click()
+        page.locator("#tab-health").click()
         playwright.expect(page.locator("#runtime-limits")).to_contain_text(
             "161 / 150000 Mio"
         )
@@ -605,7 +602,7 @@ def test_limit_failures_read_in_english(browser):
             config=_limits(16384, 8192),
         )
         page.locator("#ui-language").select_option("en")
-        page.locator("#tab-tasks").click()
+        page.locator("#tab-health").click()
         notices = page.locator("#task-list .notice.error")
         playwright.expect(notices).to_have_count(len(failures))
         text = "\n".join(notices.all_inner_texts())
@@ -631,11 +628,11 @@ def test_limit_failures_read_in_english(browser):
         assert french_words(text) == [], text
         # The Captures tab joins the last failure to its date in one line: the
         # sentence must be translated before it is joined.
-        page.locator("#tab-captures").click()
-        playwright.expect(page.locator("#view-captures .notice")).to_contain_text(
+        open_captures(page)
+        playwright.expect(page.locator("#sheet-captures .notice")).to_contain_text(
             "Delete workbooks or restart the server"
         )
-        shown = page.locator("#view-captures").inner_text()
+        shown = page.locator("#sheet-captures").inner_text()
         assert french_words(shown) == [], shown
         assert errors == []
     finally:
@@ -663,7 +660,7 @@ def test_the_last_capture_reads_as_an_error_only_when_it_failed(browser, status)
         _, errors = _route_app(
             page, [{"id": "p", "name": "Captures"}], {"p": [task]}, unexpected_result
         )
-        page.locator("#tab-captures").click()
+        open_captures(page)
         notice = page.locator("#capture-results > .notice").first
         playwright.expect(notice).to_contain_text(
             "Budget mémoire" if status == "failed" else "Terminée"

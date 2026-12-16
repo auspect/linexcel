@@ -20,8 +20,8 @@ the workbook.
 - Run `linexcel session-link --data-dir DIR` to open the running application
   in another browser.
 - On the welcome screen, choose `Choose an Excel workbook`. It opens the
-  `Import a workbook` form of the sidebar.
-- In the sidebar (the `Menu` button on a narrow screen), open
+  `Import a workbook` form of the `Workbooks` dialog.
+- Choose the name of the open workbook in the header, open
   `Import a workbook`, choose `+ Choose workbook`, then `Import`.
 - In the same form, set `Workbook source` to `File on the server` and type an
   absolute path.
@@ -38,17 +38,18 @@ Preconditions:
   steps below. The helper obtains the link from `linexcel session-link`, the
   same link `serve` prints. Step `expect-text #connection :: Server connected`.
 - **Landing proof.** Steps `aria landing` and `shot landing`. On a new data
-  directory the sidebar reads `No workbook imported.`
-- **Choose the workbook.** Steps `upload #workbook :: {sales}` and
+  directory the page has one filled button, `Choose an Excel workbook`.
+- **Choose the workbook.** Steps `click #workbook-switch`,
+  `upload #workbook :: {sales}` and
   `fill #project-name :: Verify sales`.
 - **Import.** Step `click #import-button`. The heading becomes the workspace
   name: step `expect-text #project-title :: Verify sales`.
 - **Index.** Wait for the index, then read it. Steps `wait-tasks`,
   `expect-text #stats :: 531 nodes`, `expect-text #stats :: 225 relationships`
   and `expect-text #stats :: 0 active operation(s)`.
-- **Second view.** The Operations tab lists what ran. Steps `click #tab-tasks`,
+- **Second view.** The Health view lists what ran. Steps `click #tab-health`,
   `expect-text #task-list :: Structural import`, `text tasks :: #task-list`.
-  Then `click #tab-diagnostics`, `expect-text #view-diagnostics :: Import complete`,
+  Then `expect-text #diagnostics :: Import complete`,
   `aria imported :: main`, `shot imported`.
 - **Returning browser.** Run a second session without `--fresh`:
   `ctl browser --run <run> --open app --name import-return --step "expect-text #project-title :: Verify sales" --step "expect-text #stats :: 531 nodes" --step "shot returned"`.
@@ -56,12 +57,13 @@ Preconditions:
 - **Server path.** Import the second fixture from disk. Run
   `ctl browser --run <run> --open app --name import-server-path` with steps
   `expect-text #project-title :: Verify sales` (the reopened workspace),
-  `click #import-panel > summary`, `select #import-source :: local`,
+  `click #workbook-switch`, `select #import-source :: local`,
   `fill #local-path :: {stress}`, `fill #project-name :: Verify stress`,
   `click #import-button`, `expect-text #project-title :: Verify stress`,
   `wait-tasks`, `expect-text #stats :: 1943 nodes`, `expect-text #stats :: 1012 relationships`,
   `expect-text #stats :: 0 active operation(s)`,
-  `text stats :: #stats`, `shot stress`. The sidebar lists both workspaces.
+  `text stats :: #stats`, `click #workbook-switch`,
+  `shot stress`. The dialog lists both workspaces.
 
 ## Gotchas
 
@@ -75,15 +77,12 @@ Preconditions:
   operation(s)`. Assert the final counts with `expect-text`, which waits; a
   `text` dump taken immediately records the transient state.
 - `Choose an Excel workbook` exists only on the welcome screen, while no
-  workspace is open. Once one is open, use `#import-panel > summary`.
-- The import form collapses when the last workspace finishes loading, so a
-  click on `Import a workbook` in the first second is undone. Wait for the
-  reopened workspace with `expect-text #project-title :: …` before opening it.
-- On `mobile` the sidebar is closed. Add `click #workspace-menu` before any
-  step that touches the import form.
-- Each import adds a workspace to the sidebar, newest first. A recipe that
+  workspace is open. Once one is open, use `#workbook-switch`.
+- On `mobile` the import form of the dialog is folded when workspaces exist.
+  Add `click #import-panel > summary` before any step that touches it.
+- Each import adds a workspace to the dialog, newest first. A recipe that
   expects `Verify sales` to be open must run before one that imports another
-  workbook, or reopen it with `click #projects [data-project] >> text=Verify sales`.
+  workbook, or reopen it with `click #workbook-switch` and `click #projects [data-project] >> text=Verify sales`.
 - The stress fixture indexes to 1943 nodes and 1012 relationships. The earlier
   count of 1945 nodes and 1014 relationships included the local `LET` variables
   `total` and `n` in `Lookups!B10` as unresolved dependencies.
