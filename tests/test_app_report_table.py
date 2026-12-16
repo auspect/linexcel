@@ -20,7 +20,7 @@ playwright = pytest.importorskip("playwright.sync_api")
 browser = shell.browser
 expect = playwright.expect
 
-SIZES = [shell.DESKTOP, (824, 768), shell.PHONE]
+SIZES = [shell.DESKTOP, (824, 768)]
 BOARD = [f"Board!B{row}" for row in range(3, 14)]
 VERDICTS = {
     "en": {
@@ -203,18 +203,18 @@ def test_the_trace_opens_source_by_source_without_javascript(report, read):
     expect(margin.get_by_text("$12,345,678 → $18,574,926")).to_be_visible()
 
 
-@pytest.mark.parametrize("size", [shell.DESKTOP, shell.PHONE])
-def test_the_table_is_sorted_without_javascript(report, read, size):
-    page = read(report(BOARD), size)
+def test_the_table_is_sorted_without_javascript(report, read):
+    page = read(report(BOARD))
     default = order(page)
     assert default[0] == "Board!B4"
     assert set(default[:4]) == {"Board!B4", "Board!B7", "Board!B11", "Board!B12"}
     page.get_by_text("Workbook order", exact=True).click()
     assert order(page) == BOARD
     page.get_by_text("Amount of the difference", exact=True).click()
+    # Days and points are no amounts: they come after them, dates first.
     assert order(page)[:3] == ["Board!B4", "Board!B11", "Board!B7"]
     page.get_by_text("Difference in %", exact=True).click()
-    assert order(page)[:3] == ["Board!B7", "Board!B4", "Board!B11"]
+    assert order(page)[:3] == ["Board!B4", "Board!B11", "Board!B7"]
 
 
 def test_a_difference_the_format_hides_shows_its_digits(report, read):
@@ -239,14 +239,14 @@ def test_the_controls_of_the_report_can_be_hit(report, read, viewport, language)
     )
     page.locator("#discrepancies .why summary").first.click()
     page.locator("#discrepancies .trace summary").first.click()
-    found = page.evaluate(layout.PROBE, ["body", viewport == "phone"])
+    found = page.evaluate(layout.PROBE, "body")
     assert found["checked"] > 20
-    # The radio of a label is small: the whole label is what a finger meets.
+    # The radio of a label is small: the whole label can be clicked.
     small = [p for p in found["problems"] if not p[0].startswith("input#sort-")]
     # A report is a document: its page scrolls.
     assert [p for p in small if p[0] != "document" or "sideways" in p[1]] == []
     for label in page.locator(".sort label").all():
-        assert label.bounding_box()["height"] >= (44 if viewport == "phone" else 24)
+        assert label.bounding_box()["height"] >= 24
 
 
 def test_green_marks_an_action_never_a_word(report, read):

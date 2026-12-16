@@ -22,6 +22,7 @@ from linexcel.lazy_store import (
 from linexcel.report_table import (
     calculated_text,
     discrepancy_table,
+    refusals,
     saved_text,
     verdict_pill,
 )
@@ -226,15 +227,11 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
             record["node"]["id"]: (record["calculation"] or {}).get("result")
             for record in records
         }
-        recorded = []
-        for node_id in store._mismatches(owner, project_id):
-            if node_id not in chosen and len(recorded) < MAX_FOUND:
-                if known := latest("evaluate", node_id):
-                    recorded.append((node_id, known["result"]))
         rows, rows_omitted = discrepancy_rows(
             index,
             list(chosen.items()),
-            recorded,
+            store._mismatches(owner, project_id),
+            lambda node_id: (latest("evaluate", node_id) or {}).get("result"),
             language=options["language"],
             limit=MAX_FOUND,
         )
@@ -427,7 +424,6 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
             node = record["node"]
             row = rows[node["id"]]
             calculation = record["calculation"]
-            result = calculation["result"] if calculation else {}
             formula = node.get("sourceFormula")
             if not formula:
                 formula = node.get("canonicalFormula") or node.get("formula")
@@ -488,8 +484,8 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                     + _when(calculation["createdAt"])
                     + "</p>"
                 )
-                for diagnostic in result.get("diagnostics", []):
-                    emit("<p>" + _escape(diagnostic) + "</p>")
+                for note in refusals(row, tr):
+                    emit("<p>" + note + "</p>")
             else:
                 emit(
                     "<p>"

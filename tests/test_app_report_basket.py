@@ -82,7 +82,15 @@ def test_a_cell_of_the_sheet_grid_is_added_too(board):
     expect(page.get_by_role("dialog")).to_have_count(0)
     expect(view.get_by_role("button", name="Remove from report")).to_be_visible()
     page.locator("#excel-window td[data-cell='B6']").click()
-    expect(view.get_by_role("button", name="Add to report")).to_be_visible()
+    add = view.get_by_role("button", name="Add to report")
+    expect(add).to_be_enabled()
+    # There is nothing to report on a blank cell.
+    page.locator("#excel-window td[data-cell='A2']").click()
+    expect(add).to_be_disabled()
+    pill(page, 1).click()
+    shell.reads(
+        page.get_by_role("dialog", name="Investigation report"), "Free cash flow"
+    )
 
 
 @pytest.mark.parametrize("size", shell.VIEWPORTS)
@@ -181,6 +189,90 @@ def test_the_dialog_keeps_the_focus_while_the_page_refreshes(board):
         timeout=30000
     )
     expect(remove).to_be_focused()
+
+
+@pytest.mark.parametrize(
+    "typed", ["Cost Centre!$B$2", "cost centre!b2", "'Cost Centre'!b2"]
+)
+def test_a_reference_is_read_as_the_search_reads_it(browser, live, typed):
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    _, url, upload = live
+    book = Workbook()
+    book.active.title = "Cost Centre"
+    book.active.append(["Centre", "Cost"])
+    book.active.append(["Paris", "=2*3"])
+    raw = BytesIO()
+    book.save(raw)
+    project = upload("costs.xlsx", raw.getvalue())
+    page = shell.open_page(browser, url, query=f"lang=en&project={project['id']}")
+    try:
+        page.locator("#project-title").get_by_text("costs").wait_for()
+        pill(page, 0).click()
+        page.get_by_label("Add a cell").fill(typed)
+        page.keyboard.press("Enter")
+        dialog = page.get_by_role("dialog", name="Investigation report")
+        shell.reads(dialog, "'Cost Centre'!B2")
+        expect(pill(page, 1)).to_be_attached()
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("answer", ["accepted", "refused"])
+def test_another_workbook_can_export_while_the_first_one_waits(
+    browser, live, board, answer
+):
+    _, _, upload = live
+    other = upload("other.xlsx", shell.model_bytes())
+    page = board()
+    for project, cell in ((page.project, "Board!B4"), (other["id"], "Summary!B2")):
+        page.evaluate(
+            "([key, value]) => localStorage.setItem(key, value)",
+            [f"linexcel-report:{project}", json.dumps([{"id": cell, "label": ""}])],
+        )
+    page.reload()
+    held = []
+
+    def hold(route):
+        if (route.request.post_data_json or {}).get("operation") == "export_html":
+            held.append(route)
+        else:
+            route.fallback()
+
+    page.route(f"**/api/projects/{page.project}/tasks", hold)
+    dialog = page.get_by_role("dialog", name="Investigation report")
+    generate = dialog.get_by_role("button", name="Generate HTML report")
+    pill(page, 1).click()
+    generate.click()
+    expect(generate).to_be_disabled()
+    page.keyboard.press("Escape")
+    open_project(page, other["id"])
+    page.locator("#project-title").get_by_text("other").wait_for()
+    pill(page, 1).click()
+    expect(generate).to_be_enabled()  # The other workbook waits for nothing.
+    if answer == "accepted":
+        held[0].continue_()
+    else:
+        held[0].fulfill(status=503, json={"error": {"message": "Serveur occupé"}})
+    generate.click()
+    expect(dialog.get_by_role("link", name="Download HTML report")).to_be_visible(
+        timeout=30000
+    )
+    assert "Serveur occupé" not in dialog.inner_text()
+    page.keyboard.press("Escape")
+    open_project(page, page.project)
+    page.locator("#project-title").get_by_text("board").wait_for()
+    pill(page, 1).click()
+    expect(generate).to_be_enabled(timeout=30000)
+
+
+def test_the_dialog_warns_that_the_table_adds_cells(board):
+    page = board()
+    pill(page, 0).click()
+    dialog = page.get_by_role("dialog", name="Investigation report")
+    shell.reads(dialog, "even in cells you did not choose")
 
 
 def test_an_empty_report_says_how_to_fill_it(board):

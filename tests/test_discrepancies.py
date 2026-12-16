@@ -29,7 +29,8 @@ def table(tmp_path):
             rows, omitted = discrepancy_rows(
                 store,
                 [(cell, results.get(cell)) for cell in chosen],
-                [(cell, results[cell]) for cell in recorded],
+                list(recorded),
+                results.get,
                 language=language,
                 limit=limit,
             )

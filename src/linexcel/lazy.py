@@ -12,7 +12,7 @@ import hashlib
 import math
 import re
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -540,6 +540,7 @@ _MAX_DIFFERENCES = 20
 
 def _differences(
     node_id: str,
+    cells: Iterable[str],
     observed: dict[str, str],
     consumers_first: list[str],
     dependencies: dict[str, list[str]],
@@ -548,30 +549,62 @@ def _differences(
 ) -> dict[str, Any]:
     """The cells a calculation read that differ from their saved result.
 
-    A difference *starts* at a cell when nothing that cell reads, through
-    ranges and names, differs. Read from the sources up, so each dependency is
-    looked at once. A cell of a cycle has no such order: it starts nothing.
+    A difference *starts* at a cell when none of the cells it reads can bring
+    one: it goes through ranges, names and cells with nothing to compare, and
+    stops at a cell that gives its saved result. A cell of a cycle has no order
+    to be read in: it starts nothing. The ``origin`` of a cell says whether the
+    difference starts there, where else it can come from, and how many cells
+    without a comparison stand on the way.
     """
-    differ = {nid for nid, found in observed.items() if found == "different"}
-    # Ranges and names that lead to a differing cell, or may: those of a cycle.
-    through = dependencies.keys() - set(consumers_first) - observed.keys()
+    state = dict.fromkeys(cells, "unknown") | observed
+    differ = {nid for nid, found in state.items() if found == "different"}
+    carries = {
+        nid
+        for nid in dependencies.keys() - set(consumers_first)
+        if state.get(nid) != "equal"
+    }
     starts: set[str] = set()
-    for nid in reversed(consumers_first) if differ else ():
-        reads = any(dep in differ or dep in through for dep in dependencies[nid])
-        if nid in differ:
-            if not reads:
-                starts.add(nid)
-        elif reads and nid not in observed:
-            through.add(nid)
+    for nid in reversed(consumers_first) if differ else ():  # From the sources up.
+        if state.get(nid) == "equal":
+            continue
+        if any(dep in differ or dep in carries for dep in dependencies[nid]):
+            carries.add(nid)
+        elif nid in differ:
+            starts.add(nid)
+
+    def first(found: set[str]) -> list[str]:
+        return [nid for nid in order if nid in found][:_MAX_DIFFERENCES]
+
+    def origin(nid: str) -> dict[str, Any]:
+        uncompared, reached = 0, set()
+        seen, pending = {nid}, [nid]
+        while pending:
+            for dep in dependencies.get(pending.pop(), ()):
+                if dep in seen or state.get(dep) == "equal":
+                    continue
+                seen.add(dep)
+                uncompared += state.get(dep) == "unknown"
+                if dep in starts:
+                    reached.add(dep)
+                else:
+                    pending.append(dep)
+        return {
+            "startsHere": nid in starts,
+            "starts": first(reached),
+            "startTotal": len(reached),
+            "uncompared": uncompared,
+        }
+
     others = [nid for nid in order if nid in differ and nid != node_id]
     return {
         "total": len(others),
-        "cells": [differing_step(nid) for nid in others[:_MAX_DIFFERENCES]],
+        "cells": [
+            differing_step(nid) | {"origin": origin(nid)}
+            for nid in others[:_MAX_DIFFERENCES]
+        ],
         "startTotal": len(starts),
-        "starts": [nid for nid in order if nid in starts][:_MAX_DIFFERENCES],
-        "uncompared": sum(
-            found == "unknown" and nid != node_id for nid, found in observed.items()
-        ),
+        "starts": first(starts),
+        "origin": origin(node_id),
     }
 
 
@@ -1332,6 +1365,7 @@ def _evaluate_index(
     if compared is None and not result["volatile"]:
         result["differences"] = _differences(
             node_id,
+            [*formula_ids, *array_result_ids],
             observed,
             topological,
             reachable_deps,

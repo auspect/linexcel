@@ -82,9 +82,9 @@ def test_cells_without_a_saved_result_are_counted_not_called_equal(calculate):
     book.active["A1"], book.active["B1"], book.active["C1"] = 1, "=A1+1", "=B1+1"
     result = calculate(with_saved_results(book, {"S": {"C1": "9"}}), "S!C1")
     assert result["differences"]["starts"] == ["S!C1"]
-    assert result["differences"]["uncompared"] == 1
+    assert result["differences"]["origin"]["uncompared"] == 1
     # A cell with no saved result of its own is not counted among what it reads.
-    assert calculate(b"", "S!B1")["differences"]["uncompared"] == 0
+    assert calculate(b"", "S!B1")["differences"]["origin"]["uncompared"] == 0
 
 
 def test_a_volatile_or_refused_calculation_compares_nothing(calculate):

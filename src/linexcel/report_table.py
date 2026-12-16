@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from linexcel.discrepancies import VERDICTS
+from linexcel.refusals import in_french
 
 Translate = Callable[[str, str], str]
 
@@ -63,6 +64,13 @@ def _names(names: list[str], total: int, tr: Translate) -> str:
     return text
 
 
+def refusals(row: dict, tr: Translate) -> list[str]:
+    """What stopped the calculation of a cell, in the language of the report."""
+    return [
+        escape(tr(in_french(note), note)) for note in row["reason"].get("refusals", [])
+    ]
+
+
 def reason(row: dict, tr: Translate) -> str:
     """One sentence a person can act on. It never claims which side is right."""
     why, code = row["reason"], row["verdict"]
@@ -100,9 +108,10 @@ def reason(row: dict, tr: Translate) -> str:
                 "It reads another cell that differs.",
             )
     elif code == "refused":
-        text = escape(why["refusal"]) or tr("Aucun détail.", "No detail.")
-        if why["refusals"] > 1:
-            rest = why["refusals"] - 1
+        notes = refusals(row, tr)
+        text = notes[0] if notes else tr("Aucun détail.", "No detail.")
+        if why["refusalTotal"] > 1:
+            rest = why["refusalTotal"] - 1
             text += tr(
                 f" (et {count(rest, 'autre cause', 'autres causes')})",
                 f" (and {count(rest, 'more cause', 'more causes')})",
@@ -210,13 +219,17 @@ def trace_body(item: dict, tr: Translate) -> str:
 
 def _ranks(rows: list[dict]) -> dict[str, list[int]]:
     """The rank of each row in every order the reader can choose."""
+    # Amounts, then dates in days, then rates in points: sizes of different units
+    # do not compare. A row without a difference in numbers comes after.
+    units = (None, "days", "points")
 
     def largest(key: str) -> Callable[[dict], tuple]:
         def order(row: dict) -> tuple:
-            size = row.get(key)
-            if size is None:  # No saved number to be a share of, or not a number.
-                size = math.inf if key == "share" and row.get("amount") else -1.0
-            return (-size, VERDICTS.index(row["verdict"]), row["position"])
+            size = row.get("amount")
+            unit = len(units) if size is None else units.index(row.get("unit"))
+            if key == "share" and unit == 0:  # Any change is a great one from zero.
+                size = row.get("share", math.inf)
+            return (unit, -(size or 0), VERDICTS.index(row["verdict"]), row["position"])
 
         return order
 

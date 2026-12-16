@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   status 3 and keeps its formula and saved value.
 - The header of `linexcel serve` has a **Report (N)** button, which counts the
   cells chosen for the investigation report. **Add to report** puts a cell in
-  it without leaving the cell, on a phone as well, and becomes **Remove from
+  it without leaving the cell, and becomes **Remove from
   report**. The button opens the list, where a cell is removed or added by its
   reference; a reference that is not in the workbook is refused at once. The
   list is kept in the browser, for each workbook. It replaces a text box to
@@ -147,7 +147,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the cell, source by source. The report left these discrepancies out. It
   also lists those that a calculation met in cells nobody chose, and says how
   many it leaves out. The table sorts by verdict, amount, percentage or place,
-  still without JavaScript, and each row becomes a list of facts on a phone.
+  still without JavaScript.
   The report uses the colours, type sizes and corner radii of the application.
 - A targeted calculation records which of the cells it read differ from their
   saved result and where the differences start, in the `differences` field of

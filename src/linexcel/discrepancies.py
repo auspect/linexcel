@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
+from collections.abc import Callable
 from decimal import Decimal
 from itertools import islice
 from typing import Any
@@ -36,6 +37,8 @@ VERDICTS = (
 MAX_TRACE, MAX_TRACE_DEPTH, MAX_TRACE_CHILDREN = 40, 6, 12
 #: Cells named in the reason of a row.
 MAX_STARTS = 3
+#: Remarks kept of a refused calculation.
+MAX_REFUSALS = 20
 
 
 def verdict(node: dict, result: dict | None) -> str:
@@ -102,22 +105,24 @@ def compare(node: dict, result: dict, epoch1904: bool, language: str) -> dict:
     if is_date_format(number_format or "General"):
         days = "jour" if language == "fr" else "day"
         size = f"{size} {days}{'' if abs(delta) == 1 else 's'}"
+        found["unit"] = "days"
     elif "%" in (number_format or ""):
         # The change of a rate is read in points; a share of a share misleads.
         size = f"{plain_text(float(f'{abs(delta) * 100:.3g}'))} pt"
+        found["unit"] = "points"
     else:
         formatted = shown(float(abs(delta)), None, number_format, epoch1904)
         if formatted != shown(0.0, None, number_format, epoch1904):
-            size = formatted
+            size = formatted.lstrip("+")  # A format may write the sign itself.
         if before:
             share = delta / abs(Decimal(str(before))) * 100
-            digits = f"{share:+,.0f}" if abs(share) >= 100 else f"{share:+.3g}"
+            digits = f"{share:+,.0f}" if abs(share) >= 100 else f"{float(share):+.3g}"
             if abs(share) < Decimal("0.01"):
                 digits = "< 0.01"
             found["relative"] = digits + (" %" if language == "fr" else "%")
+            found["share"] = float(abs(share))
     found["difference"] = sign + size
     found["amount"] = float(abs(delta))
-    found["share"] = float(abs(delta) / abs(Decimal(str(before)))) if before else None
     return found
 
 
@@ -218,38 +223,31 @@ def trace(
     return root
 
 
-def _differing(tree: dict) -> set[str]:
-    found = {tree["id"]} if tree.get("differs") else set()
-    return found.union(*(_differing(child) for child in tree.get("children", ())))
+def _refusal(index: WorkbookIndex, note: str) -> str:
+    """A remark of the evaluator, with its cell spelt as Excel does."""
+    nid, colon, rest = note.partition(": ")
+    node = index.get(nid) if colon else None
+    return f"{node_name(nid, node)}: {rest}" if node else note
 
 
 def _reason(
-    index: WorkbookIndex, node_id: str, result: dict | None, starts: list[str] | None
+    index: WorkbookIndex, code: str, result: dict | None, origin: dict | None
 ) -> dict:
     """Where the difference starts, or what stopped the calculation."""
     if not result:
         return {}
-    if result.get("status") != "completed":
+    if code == "refused":
         notes = result.get("diagnostics") or []
-        first = notes[0] if notes else ""
-        for step in result.get("steps") or ():  # A note starts with its cell's id.
-            if first.startswith(f"{step['nodeId']}: "):
-                nid = step["nodeId"]
-                first = node_name(nid, index.get(nid)) + first[len(nid) :]
-                break
-        return {"refusal": first, "refusals": len(notes)}
-    differences = result.get("differences")
-    if starts is None and differences is not None:
-        starts = differences["starts"]
-    if starts is None:
+        return {
+            "refusals": [_refusal(index, note) for note in notes[:MAX_REFUSALS]],
+            "refusalTotal": len(notes),
+        }
+    if not origin:
         return {}
-    others = [nid for nid in starts if nid != node_id]
-    total = max(len(starts), (differences or {}).get("startTotal", 0))
-    return {
-        "startsHere": node_id in starts,
-        "starts": others[:MAX_STARTS],
-        "startTotal": total - (node_id in starts),
-        "uncompared": (differences or {}).get("uncompared", 0),
+    return origin | {
+        "starts": [
+            node_name(nid, index.get(nid)) for nid in origin["starts"][:MAX_STARTS]
+        ]
     }
 
 
@@ -265,13 +263,19 @@ def discrepancy_row(
     cell, with its own cell, when the cell was not calculated for itself."""
     epoch1904 = index.meta.get("dateSystem") == "1904"
     node = index[node_id]
-    starts = None
     if within:
-        parent = within[1]
-        calculated = readings(parent)
+        calculated = readings(within[1])
+        origin = calculated[node_id].get("origin")
         result = _step_result(calculated[node_id])
     else:
         calculated = readings(result)
+        differences = (result or {}).get("differences") or {}
+        origin = differences.get("origin")
+        if origin and (result or {}).get("comparison") != "different":
+            # Nothing to explain here: say all the same what it rests on.
+            origin = origin | {
+                key: differences[key] for key in ("starts", "startTotal")
+            }
     tree = trace(
         index,
         node_id,
@@ -279,11 +283,6 @@ def discrepancy_row(
         epoch1904,
         volatile=bool(result and result.get("volatile")),
     )
-    if within:
-        # The calculation knows where its own differences start: of those, the
-        # ones this cell reads. None shown means further up than the trace.
-        known = set(within[1]["differences"]["starts"])
-        starts = [nid for nid in sorted(_differing(tree)) if nid in known]
     code = verdict(node, result)
     row = {
         "id": node_id,
@@ -299,12 +298,12 @@ def discrepancy_row(
         "label": tree.get("label", ""),
         "verdict": code,
         "trace": tree,
-        "reason": _reason(index, node_id, result, starts),
+        "reason": _reason(index, code, result, origin),
     }
     if saved_value(node)["status"] == "unreadable":
         row["unreadable"] = True
     if within:
-        row["foundIn"] = within[0]
+        row["foundIn"] = node_name(within[0], index.get(within[0]))
     if code == "group":
         return row
     found = compare(node, result or {}, epoch1904, language)
@@ -316,40 +315,62 @@ def discrepancy_row(
 def discrepancy_rows(
     index: WorkbookIndex,
     chosen: list[tuple[str, dict | None]],
-    recorded: list[tuple[str, dict]],
+    recorded: list[str],
+    load: Callable[[str], dict | None],
     *,
     language: str,
     limit: int,
 ) -> tuple[list[dict], int]:
     """The chosen cells, then every other known discrepancy up to ``limit``.
 
-    ``recorded`` are the other cells whose last calculation differs. With them
-    come the cells that a calculation read and found different, so that a
-    result that matches cannot hide a stale one behind it. Also returns how many
-    known discrepancies were left out, at least.
+    What the chosen cells read and found different comes first, so that a result
+    that matches cannot hide a stale one behind it. ``recorded`` are the other
+    cells whose last calculation differs, which ``load`` reads, and what those
+    read. Also returns how many known discrepancies were left out, at least.
     """
     rows = [
         discrepancy_row(index, node_id, result, language=language)
         for node_id, result in chosen
     ]
     listed = {node_id for node_id, _ in chosen}
-    found: dict[str, tuple[dict | None, tuple[str, dict] | None]] = {}
+    # By cell, the calculation that came across it, for want of one of its own.
+    found: dict[str, tuple[str, dict] | None] = {}
     least = 0
-    for node_id, result in recorded:
-        if node_id not in listed:
-            found[node_id] = (result, None)
-    for node_id, result in [*chosen, *recorded]:
+
+    def add_read_by(node_id: str, result: dict | None) -> None:
+        nonlocal least
         differences = (result or {}).get("differences")
         if not result or not differences:
-            continue
+            return
         least = max(least, differences["total"])
         for step in differences["cells"]:
             if step["nodeId"] not in listed:
-                found.setdefault(step["nodeId"], (None, (node_id, result)))
-    rows += [
-        discrepancy_row(index, node_id, result, language=language, within=within)
-        for node_id, (result, within) in islice(found.items(), limit)
-        if node_id in index
-    ]
-    shown_differing = sum(row["verdict"] == "different" for row in rows)
-    return rows, max(len(found) - limit, least - shown_differing, 0)
+                found.setdefault(step["nodeId"], (node_id, result))
+
+    for node_id, result in chosen:
+        add_read_by(node_id, result)
+    own = {node_id for node_id in recorded if node_id not in listed}
+    for node_id in recorded:
+        if node_id in own:
+            found.setdefault(node_id, None)
+    results = {}
+    for node_id in islice(list(found), limit):
+        if node_id in own and (result := load(node_id)):
+            results[node_id] = result
+    for node_id, result in results.items():
+        add_read_by(node_id, result)
+    for node_id, within in islice(found.items(), limit):
+        result = results.get(node_id)
+        if node_id in index and (result or within):
+            rows.append(
+                discrepancy_row(
+                    index,
+                    node_id,
+                    result,
+                    language=language,
+                    within=None if result else within,
+                )
+            )
+    added = len(rows) - len(chosen)
+    differing = sum(row["verdict"] == "different" for row in rows)
+    return rows, max(len(found) - added, least - differing, 0)
