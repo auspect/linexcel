@@ -109,6 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `linexcel trace` no longer calls its answer complete when a formula reads all
+  between two references and a function gives one of them, as
+  `INDEX(A:A,1):INDEX(C:C,9)` reads column B. For `A1:INDEX(C:C,9)` it now lists `A1`.
 - On Python 3.11 and 3.12, an operation of `linexcel serve` or a question of
   the CLI no longer fails with `FileNotFoundError` when another one deletes its
   temporary files at that moment.

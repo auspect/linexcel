@@ -3153,6 +3153,19 @@ def _index_local_tokens(tokens, node):
         return set()
 
 
+def _computed_range_end(token) -> str | None:
+    """What is written before the ``:`` of a range whose end is a function.
+
+    The tokenizer keeps ``A1:INDEX(`` as the opening of one function, and the
+    second one of ``INDEX(…):INDEX(…)`` as ``:INDEX(``.
+    """
+    if token.type != "FUNC" or token.subtype != "OPEN":
+        return None
+    sheet, mark, written = token.value.rpartition("!")
+    end, colon, _ = written.rpartition(":")
+    return f"{sheet}{mark}{end}" if colon else None
+
+
 def _reads_unknown(node) -> bool:
     """Whether a formula reads something its index cannot name.
 
@@ -3508,11 +3521,31 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                         "Dynamic/workbook-sensitive dependency: "
                                         f"{function}"
                                     )
-                            if token.type == "OPERAND" and token.subtype == "RANGE":
+                            end = _computed_range_end(token)
+                            if end is not None:
+                                # ``INDEX(A:A,1):INDEX(C:C,9)`` reads column B,
+                                # which neither end names.
+                                function = token.value.rpartition(":")[2]
+                                written = f"{end or '…'}:{function}…)"
+                                message = (
+                                    "Reads all between two references, one of which "
+                                    f"is computed: {written}"
+                                )
+                                node["diagnostics"].append(message)
+                                node.setdefault("capabilityDiagnostics", []).append(
+                                    {
+                                        "code": "reference_unresolved",
+                                        "feature": "computed_ranges",
+                                        "reference": written,
+                                        "message": message,
+                                    }
+                                )
+                            reference = end or token.value
+                            if end or (
+                                token.type == "OPERAND" and token.subtype == "RANGE"
+                            ):
                                 try:
-                                    dep = dependency(
-                                        token.value, node.get("sheet"), node
-                                    )
+                                    dep = dependency(reference, node.get("sheet"), node)
                                 except Exception as exc:
                                     # Each reference is extracted on its own: a
                                     # failure names that reference and keeps the
@@ -3527,24 +3560,24 @@ def _index_dependencies(store, metadata, names, links, refs_dir, budget=None):
                                         message = str(exc)
                                     else:
                                         code = "reference_unresolved"
-                                        feature = _reference_feature(token.value)
+                                        feature = _reference_feature(reference)
                                         message = (
-                                            f"Reference {token.value} could not be "
+                                            f"Reference {reference} could not be "
                                             f"resolved: {exc}"
                                         )
                                     node.setdefault("capabilityDiagnostics", []).append(
                                         {
                                             "code": code,
                                             "feature": feature,
-                                            "reference": token.value,
+                                            "reference": reference,
                                             "message": message,
                                         }
                                     )
                                     node["diagnostics"].append(message)
                                     continue
-                                node.setdefault("reference_bindings", {})[
-                                    token.value
-                                ] = dep
+                                node.setdefault("reference_bindings", {})[reference] = (
+                                    dep
+                                )
                                 if dep not in node["dependencies"]:
                                     node["dependencies"].append(dep)
                                 db.execute(
