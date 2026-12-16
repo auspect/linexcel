@@ -4,7 +4,8 @@
 ``QueryError`` (``linexcel.contract``). It prints nothing and knows no
 transport: the command line calls it, and an MCP server can.
 
-Every question here but ``calc`` reads facts saved in the file. No macro runs
+Every question here but ``calc``, and ``risks`` when it is asked for stale
+results, reads facts saved in the file. No macro runs
 and no recorded path to another workbook is followed.
 """
 
@@ -13,14 +14,15 @@ from __future__ import annotations
 import heapq
 import sqlite3
 import time
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import groupby, islice
 from typing import Any
 
 from openpyxl.utils.cell import coordinate_to_tuple
 
+from linexcel import file_diff, file_risks
 from linexcel.catalog_lineage import Traversal
 from linexcel.contract import (
     DIRECTIONS,
@@ -29,6 +31,7 @@ from linexcel.contract import (
     MAX_NODES,
     OPTIONS,
     Advice,
+    Clock,
     Code,
     Coverage,
     Cursors,
@@ -38,6 +41,14 @@ from linexcel.contract import (
     Request,
     Row,
     encode,
+)
+from linexcel.facts import (
+    MAX_NOTES,
+    calculated_value,
+    cell_facts,
+    short,
+    typed_value,
+    with_notes,
 )
 from linexcel.file_index import FileIndexes, Index, Limits
 from linexcel.file_lineage import (
@@ -58,8 +69,6 @@ from linexcel.web_limits import (
 )
 
 MIN_MEMORY_MB = 128
-#: Notes are the import's remarks on an item: the first ones, shortened.
-MAX_NOTES, MAX_NOTE_CHARS = 3, 300
 MAX_LISTED_BOOKS = 20
 #: Nodes an item names as its readers or its sources; their number follows.
 MAX_NEIGHBORS = 10
@@ -79,6 +88,10 @@ class Operation:
     one_ref: bool = False
     #: Runs the calculation engine: the others read saved facts only.
     calculates: bool = False
+    #: What ``kind`` can ask for, with what each is.
+    kinds: Mapping[str, str] = field(default_factory=dict)
+    #: Those it leaves out unless they are named.
+    on_request: tuple[str, ...] = ()
 
     @property
     def inputs(self) -> tuple[str, ...]:
@@ -102,16 +115,7 @@ def answer(request: Request) -> Reply:
     try:
         return OPERATIONS[request.op].run(request)
     except sqlite3.DatabaseError as exc:
-        # Opening an index checks its first page only.
-        rebuild = request.rebuilding()
-        useless = request.workbook.startswith("@") or rebuild == request
-        raise QueryError(
-            request.op,
-            Code.INTERNAL,
-            f"The index is damaged: {exc}. Build it again.",
-            "index",
-            retry=None if useless else rebuild,
-        ) from None
+        raise FileIndexes(request).damaged(exc) from None
 
 
 # The questions --------------------------------------------------------------
@@ -206,7 +210,7 @@ def _sheets(request: Request) -> Reply:
             if sheet["status"] == "not_imported":
                 # Zero would say the sheet is empty; nothing was read.
                 item.update(formulas=None, inputs=None)
-            items.append(_with_notes(item, sheet["diagnostics"]))
+            items.append(with_notes(item, sheet["diagnostics"]))
         cursors = Cursors(request, (request.fields,), index.revision)
         return _draft(cursors, index, "workbook").page(
             _after(cursors.position(), items, request)
@@ -324,7 +328,7 @@ def _calc(request: Request) -> Reply:
         node_id = cell.to_a1()
         stored = index.store.get(node_id)
         node = stored or index.store.implicit_array_member(node_id) or {}
-        item = _cell_item(node_id, {} if is_blank(node) else node)
+        item = cell_facts(node_id, {} if is_blank(node) else node)
         complete, reasons = True, []
         # A remark on a cell without a formula is a reason not to trust its value.
         if not any(node.get(k) for k in ("formula", "arrayAnchor", "diagnostics")):
@@ -345,7 +349,7 @@ def _calc(request: Request) -> Reply:
                 if index.stopped and only_import_incomplete(result["diagnostics"]):
                     raise files.incomplete(index)
                 raise _uncalculated(request, index, item, result["diagnostics"])
-            item["calculated"] = _calculated(result)
+            item["calculated"] = calculated_value(result)
             item["comparison"] = result["comparison"]
             if result.get("volatile"):
                 item["volatile"] = True
@@ -358,6 +362,184 @@ def _calc(request: Request) -> Reply:
         coverage = Coverage(complete, "target_closure", tuple(reasons))
         rows = _after(cursors.position(), [item], request)
         return replace(draft, coverage=coverage).page(rows)
+
+
+def _risks(request: Request) -> Reply:
+    """What deserves a second look, by sheet, row and column."""
+    kinds = _kinds(request)
+    files = FileIndexes(request)
+    with files.open() as index:
+        cursors = Cursors(request, (kinds, request.fields), index.revision)
+        draft = _draft(cursors, index, ",".join(kinds))
+        sheets = index.store.meta["sheetDetails"]
+        if "unread" in kinds and any(s["status"] != "complete" for s in sheets):
+            # Any formula that was not read can be the one that reads an input.
+            kinds = tuple(kind for kind in kinds if kind != "unread")
+            reason = "unread was not looked for: it needs every formula."
+            reasons = (*draft.coverage.reasons, reason)
+            draft = replace(draft, coverage=replace(draft.coverage, reasons=reasons))
+        elif "unread" in kinds and (unknown := _unknown_reads(index)):
+            reason = (
+                "An input called unread may be read by a reference that could not be "
+                f"resolved: {unknown}."
+            )
+            draft = replace(
+                draft, coverage=Coverage(False, draft.coverage.scope, (reason,))
+            )
+        after, compared, open_before = cursors.position(), None, False
+        if "stale" in kinds:
+            if after:
+                *place, open_before = after
+                after = tuple(place)
+            # First: while it waits for its turn, the index can be replaced.
+            # The other kinds keep a part of the time.
+            share = 1 if kinds == ("stale",) else 0.75
+            start = after[:3] if after and after[0] else (1, 1, 0)
+            # Two more than a page: the one it stopped at, and the one after.
+            compared = files.compare_results(index, start, request.limit + 2, share)
+            if count := compared["unchecked"]["cells"]:
+                first, why = (compared["unchecked"][k] for k in ("first", "why"))
+                why = why.removeprefix(f"{first}: ")
+                reason = (
+                    f"{count} saved result{'s' if count > 1 else ''} could not be "
+                    f"checked by a calculation, the first in {first}: "
+                    + short(_relabelled(index, why))
+                )
+            elif open_before:
+                reason = (
+                    "Saved results met on an earlier page could not be checked by a "
+                    "calculation."
+                )
+            if count or open_before:
+                reasons = (*draft.coverage.reasons, reason)
+                coverage = Coverage(False, draft.coverage.scope, reasons)
+                draft = replace(draft, coverage=coverage)
+        clock = Clock(files.deadline, request.check_cancelled)
+        rows = file_risks.rows(index.store, kinds, after, clock)
+        if compared:
+            rows = file_risks.with_results(index.store, rows, compared, after)
+            # Whether something is left open goes with the cursor: the last page
+            # would otherwise pass for a complete answer.
+            left = int(open_before or bool(compared["unchecked"]["cells"]))
+            rows = (((*key, left), item) for key, item in rows)
+        return draft.page(_chosen(rows, request))
+
+
+def _kinds(request: Request) -> tuple[str, ...]:
+    operation = OPERATIONS[request.op]
+    return request.kind or tuple(
+        kind for kind in operation.kinds if kind not in operation.on_request
+    )
+
+
+def _chosen(rows: Iterator[Row], request: Request) -> Iterator[Row]:
+    fields = _shown(request)
+    for key, item in rows:
+        yield key, item and _projected(item, fields)
+
+
+def _diff(request: Request) -> Reply:
+    """What changed from one workbook to another, in the order of the new one."""
+    if not request.new_workbook:
+        raise _usage(request, "Name the two workbooks: the old one, then the new one.")
+    asked = _kinds(request)
+    first = FileIndexes(request)
+    with (
+        first.open() as old,
+        first.beside(old, request.new_workbook) as (second, new),
+    ):
+        renamed = _renamed(request, old, new)
+        query = (asked, sorted(renamed.items()), request.fields)
+        cursors = Cursors(request, query, f"{old.revision} {new.revision}")
+        after = cursors.position()
+        comparison = file_diff.Comparison(
+            file_diff.Side(old.store, first.damaged),
+            file_diff.Side(new.store, second.damaged),
+            asked,
+            renamed,
+            Clock(second.deadline, request.check_cancelled),
+            lambda: second.out_of_time("matching the rows", new.snapshot),
+        )
+        if old.snapshot == new.snapshot:
+            rows = iter(())
+        else:
+            second.kept(new, (old.revision, *query[1:2]), comparison.align)
+            rows = comparison.rows(after)
+        scope = ",".join(asked)
+        drafts = [_draft(cursors, index, scope) for index in (old, new)]
+        names = request.workbook, request.new_workbook
+        reasons, warnings = (
+            [
+                _about(name, sentence)
+                for name, sentences in zip(names, said, strict=True)
+                for sentence in sentences
+            ]
+            for said in (
+                [draft.coverage.reasons for draft in drafts],
+                [draft.warnings for draft in drafts],
+            )
+        )
+        if comparison.removed and comparison.added:
+            warnings.append(_ONE_SIDED)
+        # Room is kept for what only the search can tell.
+        maybe = (_COLUMNS,) if "result" in asked else (_COLUMNS, _RESULTS)
+        reply = Draft(
+            cursors,
+            old.snapshot,
+            Coverage(not reasons, scope, tuple(reasons)),
+            (*warnings, *maybe),
+            new.snapshot,
+        ).page(_chosen(rows, request))
+        seen = {_COLUMNS: comparison.columns_moved, _RESULTS: comparison.unasked}
+        kept = tuple(text for text in reply.warnings if seen.get(text, True))
+        return replace(reply, warnings=kept)
+
+
+_ONE_SIDED = Advice(
+    "The cells of a sheet found in one version only are not listed. If a sheet was "
+    "renamed, pair its two names, as in --renamed Old=New."
+)
+_COLUMNS = (
+    "In a sheet, most of the changed cells hold what another cell of their row held: "
+    "a column was probably inserted or deleted. The cells after it are compared at "
+    "their address, not with the ones they come from."
+)
+_RESULTS = Advice(
+    "Saved results changed too, where the formula did not: list them with "
+    "--kind result."
+)
+
+
+def _about(workbook: str, sentence: str) -> str:
+    """A sentence about one of two workbooks."""
+    if isinstance(sentence, Advice):
+        return Advice("{}: " + sentence.text, workbook, *sentence.values)
+    return f"{workbook}: {sentence}"
+
+
+def _renamed(request: Request, old: Index, new: Index) -> dict[str, str]:
+    """``{old name: new name}``, the first in lower case, of the paired sheets."""
+    before, after = (
+        {s["name"].casefold(): s["name"] for s in index.store.meta["sheetDetails"]}
+        for index in (old, new)
+    )
+    pairs: dict[str, str] = {}
+    for text in request.renamed:
+        # The name of a sheet can hold an equals sign.
+        names = [
+            (text[:at].strip().casefold(), text[at + 1 :].strip().casefold())
+            for at, character in enumerate(text)
+            if character == "="
+        ]
+        found = [(a, b) for a, b in names if a in before and b in after]
+        if not found:
+            raise _usage(
+                request,
+                f"{text!r} does not pair a sheet of each workbook, as in Old=New.",
+                replace(request, renamed=(), cursor=None),
+            )
+        pairs[found[0][0]] = after[found[0][1]]
+    return pairs
 
 
 OPERATIONS = {
@@ -440,6 +622,34 @@ OPERATIONS = {
         one_ref=True,
         calculates=True,
     ),
+    "risks": Operation(
+        _risks,
+        "List what deserves a second look: typed constants, breaks, errors, links.",
+        (
+            "formula",
+            "saved",
+            "cells",
+            "last",
+            "numbers",
+            "expected",
+            "functions",
+            "workbooks",
+            "calculated",
+            "notes",
+        ),
+        ("array", "numberFormat"),
+        parameters=("kind", "limit", "cursor"),
+        kinds=file_risks.KINDS,
+        on_request=file_risks.ON_REQUEST,
+    ),
+    "diff": Operation(
+        _diff,
+        "List what changed between two versions of a workbook.",
+        ("old", "new", "was", "formula", "cells", "formulas", "inputs"),
+        parameters=("new_workbook", "renamed", "kind", "limit", "cursor"),
+        kinds=file_diff.KINDS,
+        on_request=file_diff.ON_REQUEST,
+    ),
 }
 
 
@@ -466,7 +676,7 @@ def _cell_rows(
                 node = None
             if node is None and not any(named for *_, named in group):
                 continue
-            item = _cell_item(node_id, node or {})
+            item = cell_facts(node_id, node or {})
             if "labels" in fields:
                 item["labels"] = _labels(store, rect.sheet, row, column)
             yield (number, row, column), _projected(item, fields)
@@ -498,49 +708,6 @@ def _labels(
         {"cell": label["cell"], "text": label["text"]}
         for label in store.cell_labels(sheet, row, column)
     ]
-
-
-def _cell_item(node_id: str, node: dict[str, Any]) -> dict[str, Any]:
-    item = {
-        "kind": "cell",
-        "id": node_id,
-        "formula": node.get("formula"),
-        "saved": _saved(node),
-        "numberFormat": node.get("numberFormat"),
-    }
-    if anchor := node.get("arrayAnchor"):
-        item["array"] = {"anchor": anchor}
-    elif bounds := node.get("arrayBounds"):
-        r1, c1, r2, c2 = bounds
-        item["array"] = {"anchor": node_id, "range": Rect(None, r1, c1, r2, c2).to_a1()}
-    return _with_notes(item, node.get("diagnostics", []))
-
-
-def _saved(node: dict[str, Any]) -> dict[str, Any]:
-    """The value stored in the file, told apart from none and from unreadable."""
-    origin = node.get("sourceValueProvenance", {})
-    value = node.get("value")
-    if value is None:
-        unreadable = origin.get("status") == "unreadable"
-        return {"status": "unreadable" if unreadable else "absent"}
-    storage = origin.get("storageType")
-    saved = {"status": "present", "type": "text", "value": value}
-    if storage == "b":
-        saved["type"] = "boolean"
-    elif storage == "e":
-        saved["type"] = "error"
-    elif storage in {"n", "d"}:
-        if isinstance(value, str):
-            # A date as ISO 8601; a time or a duration as hours:minutes:seconds.
-            saved["type"] = "date" if value[4:5] == "-" else "time"
-            serial = node.get("cached_comparison_value")
-            if isinstance(serial, (int, float)):
-                saved["serial"] = serial
-        else:
-            saved["type"] = "number"
-    formula = node.get("provenance") in {"saved_cache", "external_formula_cache"}
-    saved["source"] = "formula_cache" if formula else "input"
-    return saved
 
 
 # Traces ---------------------------------------------------------------------
@@ -594,7 +761,7 @@ def _node_item(
             item["formula"] = node.get("formula")
         elif kind == "range":
             item["cells"] = store.count_file_cells(node["sheet"], node["bounds"])
-        _with_notes(item, node.get("diagnostics", []))
+        with_notes(item, node.get("diagnostics", []))
     elif kind == "unresolved":
         item = {"kind": "unresolved", "id": label}
         if node.get("external") and ":" in label.rpartition("!")[2]:
@@ -603,19 +770,19 @@ def _node_item(
             item.update(kind="cell", saved={"status": "absent"})
             kept = link_cache(store, node_id)
             if kept and kept["value"] is not None:
-                typed = _typed(kept["value"])
+                typed = typed_value(kept["value"])
                 if kept.get("error"):
                     typed["type"] = "error"
                 item["saved"] = {"status": "present", **typed, "source": "link_cache"}
     else:
-        item = _cell_item(label, {} if is_blank(node) else node)
+        item = cell_facts(label, {} if is_blank(node) else node)
         if "labels" in fields and not node.get("external"):
             place = node["sheet"], node["row"], node["column"]
             item["labels"] = _labels(store, *place)
         if dynamic := node.get("dynamicReferences"):
             item["resolved"] = [
                 {
-                    "expression": _short(found["sourceExpression"]),
+                    "expression": short(found["sourceExpression"]),
                     "reference": found["resolvedReference"],
                 }
                 for found in dynamic[:MAX_NEIGHBORS]
@@ -764,21 +931,10 @@ def _readers(request: Request, index: Index, after: int) -> Iterator[Reader]:
 # Calculations ---------------------------------------------------------------
 
 
-def _typed(value: Any) -> dict[str, Any]:
-    if isinstance(value, bool):
-        return {"type": "boolean", "value": value}
-    if isinstance(value, (int, float)):
-        # 12.0 is 12 in Excel, and in the saved values beside it.
-        whole = isinstance(value, float) and value.is_integer() and abs(value) < 2**53
-        return {"type": "number", "value": int(value) if whole else value}
-    return {"type": "blank" if value is None else "text", "value": value}
-
-
-def _calculated(result: dict[str, Any]) -> dict[str, Any]:
-    typed = _typed(result["value"])
-    if result["valueKind"] != "scalar":
-        typed["type"] = result["valueKind"]
-    return {"status": "completed", **typed}
+def _relabelled(index: Index, note: str) -> str:
+    """``external:…: why``, where the evaluator names a node of the index."""
+    node = next((n for n in _prefixes(note) if n in index.store), None)
+    return _label(index, node) + note[len(node) :] if node else note
 
 
 def _prefixes(note: str) -> Iterator[str]:
@@ -798,11 +954,7 @@ def _uncalculated(
     """
     unique = []
     for note in dict.fromkeys(notes):
-        # ``external:…: why``: the evaluator names the nodes of the index.
-        node = next((n for n in _prefixes(note) if n in index.store), None)
-        if node:
-            note = _label(index, node) + note[len(node) :]
-        unique.append(_short(note))
+        unique.append(short(_relabelled(index, note)))
     error = QueryError(
         request.op,
         Code.UNSUPPORTED,
@@ -855,8 +1007,20 @@ def _checked(request: Request) -> Request:
             unit=unit,
             retry=replace(request, **{name: bound}) if bound else None,
         )
+    operation = OPERATIONS[request.op]
+    if request.kind is not None:
+        unknown = [name for name in request.kind if name not in operation.kinds]
+        if unknown or not request.kind:
+            raise _usage(
+                request,
+                f"Unknown kind {', '.join(unknown)!r}. "
+                f"{request.op} has: {', '.join(operation.kinds)}.",
+                replace(request, kind=None, cursor=None),
+            )
+        request = replace(
+            request, kind=tuple(n for n in operation.kinds if n in request.kind)
+        )
     if request.fields is not None:
-        operation = OPERATIONS[request.op]
         known = operation.shown + operation.others
         unknown = [name for name in request.fields if name not in known]
         if unknown or not request.fields:
@@ -956,9 +1120,12 @@ def _shown(request: Request) -> frozenset[str]:
     return frozenset(chosen)
 
 
+_IDENTITY = frozenset({"kind", "id", "risk", "change", "type"})
+
+
 def _projected(item: dict[str, Any], fields: Iterable[str]) -> dict[str, Any]:
     """What was asked for, and always what the item is."""
-    return {k: v for k, v in item.items() if k in {"kind", "id"} or k in fields}
+    return {k: v for k, v in item.items() if k in _IDENTITY or k in fields}
 
 
 def _after(
@@ -968,18 +1135,6 @@ def _after(
     first = after[0] + 1 if after else 0
     for number, item in enumerate(items[first:], first):
         yield (number,), _projected(item, fields)
-
-
-def _short(text: str) -> str:
-    return text if len(text) <= MAX_NOTE_CHARS else text[: MAX_NOTE_CHARS - 1] + "…"
-
-
-def _with_notes(item: dict[str, Any], notes: list[str]) -> dict[str, Any]:
-    if notes:
-        item["notes"] = [_short(note) for note in notes[:MAX_NOTES]]
-        if len(notes) > MAX_NOTES:
-            item["notes"].append(f"{len(notes) - MAX_NOTES} more")
-    return item
 
 
 def _draft(
@@ -999,7 +1154,7 @@ def _draft(
         more = f" and {len(partial) - MAX_NOTES} more" if partial[MAX_NOTES:] else ""
         reasons.append(f"Not read completely: {names}{more}.")
     elif whole and meta["diagnostics"]:
-        first = _short(str(meta["diagnostics"][0].get("message", "")))
+        first = short(str(meta["diagnostics"][0].get("message", "")))
         reasons.append(f"{len(meta['diagnostics'])} remarks of the import: {first}")
     warnings = ()
     if index.stopped:

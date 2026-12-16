@@ -81,6 +81,8 @@ tool_timeout_sec = 120
 | `trace` | What one cell or range reads, nearest first, or what reads it with `direction` set to `dependents`. `depth` and `nodes` set how far it goes. |
 | `links` | The other workbooks the file refers to and the sheets that read each other. With `source`, the formulas that read that workbook or sheet. |
 | `calc` | One cell calculated now, beside its saved value. |
+| `risks` | What deserves a second look: typed constants, unread inputs, breaks in copied formulas, errors, links. `kind` is a list that keeps [some of them](cli.md#what-deserves-a-second-look), and `["stale"]` calculates the workbook. |
+| `diff` | [What changed](cli.md#what-changed-between-two-versions) from `workbook` to a newer version, `new_workbook`. `renamed` pairs sheets, each as `"Old=New"`. |
 | `index` | Builds the index now, rather than at the first question. |
 
 Each is the [command of the same name](cli.md#ask-one-question-at-a-time) and
@@ -108,8 +110,8 @@ workbook path because clients start in different directories.
 ```
 
 `inspect` never builds an index. The other tools build it when there is none.
-All of them leave the workbook untouched, and all but `calc` read saved
-values without calculating anything.
+All of them leave the workbook untouched. All but `calc`, and `risks` when
+`kind` names `stale`, read saved values without calculating anything.
 
 - A page defaults to 25 items and 16 KiB of compact UTF-8 JSON. Adjust
   `limit` and `max_bytes` up to 200 items and 1 MiB. The budget applies to
@@ -117,9 +119,10 @@ values without calculating anything.
 - While `page.more` is true, repeat the call with `page.cursor` as the
   `cursor` argument. Only `limit` and `max_bytes` may change: keep the
   workbook, the references and the fields, the `direction`, `depth` and
-  `nodes` of a trace, and the `source` of `links`. Check `coverage.complete`
-  separately. Reading every page can still leave gaps if the import stopped
-  early.
+  `nodes` of a trace, the `source` of `links`, the `kind` of `risks` and
+  `diff`, and the `new_workbook` and `renamed` of `diff`. Check
+  `coverage.complete` separately. Reading every page can still leave gaps if
+  the import stopped early.
 - `coverage.reasons` says what an answer leaves out and which argument
   changes it, such as `depth`, `nodes` or `refs_dir` for a trace.
 - The default time is 50 seconds, most of it to build an index. Use

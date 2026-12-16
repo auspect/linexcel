@@ -201,6 +201,9 @@ def test_every_input_of_a_question_survives_the_command_that_asks_it(monkeypatch
         "depth": 3,
         "nodes": 4,
         "source": "rates.xlsx",
+        "new_workbook": "my new book.xlsx",
+        "renamed": ("Old, 1=New, 1", "A=B"),
+        "kind": ("a", "b"),
         "fields": ("a", "b"),
         "limit": 5,
         "max_bytes": 6,
@@ -542,7 +545,9 @@ def test_a_memory_limit_is_named_and_its_retry_works(agent):
     assert agent.retry(error)["ok"]
 
 
-@pytest.mark.parametrize("op", ["index", "sheets", "cell", "trace", "links", "calc"])
+@pytest.mark.parametrize(
+    "op", ["index", "sheets", "cell", "trace", "links", "calc", "risks", "diff"]
+)
 @pytest.mark.parametrize(
     "stop, capacity, partial, solved",
     [
@@ -573,6 +578,7 @@ def test_a_retry_is_never_a_command_that_just_failed(
     (agent.folder / "data").mkdir()
     (agent.folder / "data" / "kept").write_bytes(b"0" * 2**20)
     refs = ["S16!B1"] if op in {"cell", "trace", "calc"} else []
+    refs += ["book.xlsx"] if op == "diff" else []
     argv = [op, "wide.xlsx", *refs, *map(str, stop), *agent.data]
     failed = []
     while not (reply := small_disk(capacity, *argv))["ok"]:
@@ -583,7 +589,7 @@ def test_a_retry_is_never_a_command_that_just_failed(
             break
         program, *argv = reply["error"]["retry"]
         assert program == "linexcel" and sorted(argv) not in failed
-    answered = op in {"sheets", "links"} and partial
+    answered = op in {"sheets", "links", "risks", "diff"} and partial
     assert failed or answered
     assert reply["ok"] is (solved or answered)
     assert reply["ok"] or "--rebuild" in reply["error"]["message"]
@@ -853,12 +859,8 @@ def test_a_stopped_rebuild_keeps_the_complete_index(agent):
     assert agent.run("sheets", "book.xlsx")["coverage"]["complete"] is True
 
 
-def test_a_damaged_index_is_built_again(agent):
-    agent.run("index", "book.xlsx")
-    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
-    index.write_bytes(b"0" * 5_000)
-    assert agent.run("cell", "book.xlsx", "Data!B2")["items"][0]["formula"] == "=A2*2"
-    # Damage in the cells alone shows when the question is answered.
+def damage(index):
+    """Damage the cells alone: it shows when a question is answered."""
     with closing(sqlite3.connect(index)) as db:
         (size,) = db.execute("PRAGMA page_size").fetchone()
         (page,) = db.execute(
@@ -867,6 +869,14 @@ def test_a_damaged_index_is_built_again(agent):
     with index.open("r+b") as stream:
         stream.seek((page - 1) * size)
         stream.write(b"0" * size)
+
+
+def test_a_damaged_index_is_built_again(agent):
+    agent.run("index", "book.xlsx")
+    (index,) = (agent.folder / "data").rglob("index-*.sqlite")
+    index.write_bytes(b"0" * 5_000)
+    assert agent.run("cell", "book.xlsx", "Data!B2")["items"][0]["formula"] == "=A2*2"
+    damage(index)
     error = agent.error("cell", "book.xlsx", "Data!B2", code=1)
     assert error["code"] == "internal"
     assert agent.retry(error)["ok"]

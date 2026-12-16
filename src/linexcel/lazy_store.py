@@ -72,6 +72,8 @@ _VALUE_TYPES = {
     "e": "error",
     "d": "date",
 }
+_STORED_AS = {"n": "number", "d": "number", "b": "boolean", "e": "error"}
+_STORAGE_KEY = b'"storageType":"'
 #: Positions after a sheet's cells: a cell's opaque position in one sheet is
 #: ``row * _COLUMN_SPAN + col``; nodes added after the import come later.
 _COLUMN_SPAN = 16385
@@ -165,6 +167,28 @@ def _unpack(data):
         if provenance := node.get("sourceValueProvenance"):
             provenance.update(role="formula_cache", arrayAnchor=node["arrayAnchor"])
     return node
+
+
+def _stored_value(text, data):
+    """``(type, value)`` a node holds, read without decoding its record.
+
+    The type is the only fact that the columns do not tell. Its key cannot be
+    met inside a text of the workbook, where JSON escapes the quotes.
+    """
+    record = zlib.decompress(data)
+    if text is None:
+        unreadable = b'"status":"unreadable"' in record
+        return ("unreadable", None) if unreadable else None
+    at = record.find(_STORAGE_KEY)
+    start = at + len(_STORAGE_KEY)
+    storage = record[start : record.find(b'"', start)].decode() if at >= 0 else ""
+    kind = _STORED_AS.get(storage, "text")
+    if kind == "number":
+        try:
+            return kind, float(text)
+        except ValueError:  # A date or a time, which compares by its serial.
+            return kind, _unpack(data).get("cached_comparison_value")
+    return kind, text == "True" if kind == "boolean" else text
 
 
 class IndexSchemaError(ValueError):
@@ -733,8 +757,13 @@ class WorkbookIndex(Mapping):
             uri_path if writable else readonly_uri,
             uri=not writable,
         )
-        self.db.execute("PRAGMA cache_size=-8192")
-        self.db.execute("PRAGMA temp_store=FILE")
+        try:
+            self.db.execute("PRAGMA cache_size=-8192")
+            self.db.execute("PRAGMA temp_store=FILE")
+        except sqlite3.DatabaseError:
+            # Windows replaces no file that a connection still holds.
+            self.db.close()
+            raise
         if not writable:
             # One read transaction for the reader's lifetime: every statement
             # reads the same snapshot, and the file lock is taken once. In
@@ -1721,6 +1750,192 @@ class WorkbookIndex(Mapping):
                     col,
                     partial(self._grid_node, sheet, row, col, raw),
                 )
+
+    # Findings (``file_risks``) read formulas by group and inputs by reader.
+
+    def last_row(self, sheet):
+        """The last row of a sheet that holds a cell, 0 when it is empty."""
+        last = self.db.execute(
+            f"SELECT row FROM nodes WHERE sheet=? AND {_CELL_KINDS} "
+            "ORDER BY row DESC LIMIT 1",
+            (sheet,),
+        ).fetchone()
+        info = self.grid.sheets.get(sheet)
+        rows = [last[0] or 0] if last else [0]
+        if info is not None and info.cells:
+            rows += self.db.execute(
+                f'SELECT coalesce(max(row),0) FROM "{info.table}"'
+            ).fetchone()
+        return max(rows)
+
+    def first_formulas(self, sheet, top, bottom, words=None):
+        """``(row, column, node)`` of the first cell of each copied formula.
+
+        ``words`` keeps the formulas that hold one of them, in upper case.
+        """
+        clause = ""
+        if words is not None:
+            clause = " OR ".join("instr(upper(n.formula),?)" for _ in words)
+            clause = f"AND ({clause}) "
+        for row, col, data in self.db.execute(
+            "SELECT n.row,n.col,n.data FROM nodes n WHERE n.sheet=? "
+            f"AND n.row BETWEEN ? AND ? AND n.kind='cell' {clause}"
+            "AND NOT EXISTS(SELECT 1 FROM nodes m WHERE m.pattern_id=n.pattern_id "
+            "AND (m.row,m.col)<(n.row,n.col)) ORDER BY n.row,n.col",
+            (sheet, top, bottom, *(words or ())),
+        ):
+            yield row, col, _unpack(data)
+
+    def formula_patterns(self, sheet, top, bottom):
+        """``(row, column, pattern)`` of the formulas of some rows, in order."""
+        return self.db.execute(
+            "SELECT row,col,pattern_id FROM nodes WHERE sheet=? "
+            "AND row BETWEEN ? AND ? AND kind='cell' AND pattern_id IS NOT NULL "
+            "ORDER BY row,col",
+            (sheet, top, bottom),
+        )
+
+    def calculated_cells(self, sheet):
+        """``(row, column, pattern)`` of formulas and array members, in order."""
+        return self.db.execute(
+            "SELECT row,col,pattern_id FROM nodes WHERE sheet=? "
+            "AND kind IN ('cell','array_result') ORDER BY row,col",
+            (sheet,),
+        )
+
+    def compared_cells(self, sheet, top, bottom):
+        """The cells of some rows, as ``file_diff`` compares them.
+
+        ``(row, column, formula, value, pattern, array member, decode)`` in
+        order. ``value`` is equal for two cells that hold the same value of the
+        same type, whatever their format; ``decode()`` gives the node. A blank
+        the file does not hold is left out, an empty text is not.
+        """
+        formats = self.grid.formats
+        for row, col, record, raw in self._sheet_merge(
+            sheet,
+            (top, 1, bottom, 1 << 31),
+            "SELECT row,col,formula,search_value,data,pattern_id,kind FROM nodes "
+            f"WHERE sheet=? AND row BETWEEN ? AND ? AND {_CELL_KINDS} "
+            "ORDER BY row,col",
+            (sheet, top, bottom),
+        ):
+            if record is None:
+                value, fmt, _ = raw
+                kind = _STORED_AS.get(formats[fmt][0], "text")
+                decode = partial(self._grid_node, sheet, row, col, raw)
+                yield row, col, None, (kind, value), None, False, decode
+                continue
+            _, _, formula, text, data, pattern, kind = record
+            value = _stored_value(text, data)
+            if value is None and formula is None:
+                continue
+            decode = partial(_unpack, data)
+            yield row, col, formula, value, pattern, kind == "array_result", decode
+
+    def names_in_order(self, scopes):
+        """``((name, scope), id)`` of the defined names, both in lower case.
+
+        ``scopes`` gives the new name of a sheet, by its own in lower case.
+        """
+        found = []
+        for node_id, sheet in self.db.execute(
+            "SELECT id,sheet FROM nodes WHERE kind='name'"
+        ):
+            prefix = f"name:{sheet or '*'}:"
+            if node_id.startswith(prefix) and not str(sheet).startswith("["):
+                scope = (sheet or "").casefold()
+                scope = scopes.get(scope, scope).casefold()
+                found.append(((node_id[len(prefix) :].casefold(), scope), node_id))
+        yield from sorted(found)
+
+    def pattern_at(self, sheet, row, col):
+        found = self.db.execute(
+            "SELECT pattern_id FROM nodes WHERE sheet=? AND row=? AND col=? "
+            "AND kind='cell'",
+            (sheet, row, col),
+        ).fetchone()
+        return found[0] if found else None
+
+    def formula_group(self, node_id):
+        """``(cells, id of the last)`` of a formula copied from cell to cell."""
+        return self.db.execute(
+            "SELECT p.member_count,(SELECT id FROM nodes WHERE pattern_id=p.id "
+            "ORDER BY row DESC,col DESC LIMIT 1) "
+            "FROM nodes n JOIN patterns p ON p.id=n.pattern_id WHERE n.id=?",
+            (node_id,),
+        ).fetchone()
+
+    def saved_as(self, sheet, top, bottom, texts):
+        """``(row, column, id, pattern, text)`` of results that read like a text.
+
+        Formulas and array members, in order. A text can be spelt like an
+        error: the node says which it is.
+        """
+        return self.db.execute(
+            "SELECT row,col,id,pattern_id,search_value FROM nodes WHERE sheet=? "
+            "AND row BETWEEN ? AND ? AND kind IN ('cell','array_result') "
+            f"AND search_value IN ({','.join('?' * len(texts))}) ORDER BY row,col",
+            (sheet, top, bottom, *texts),
+        )
+
+    def group_errors(self, pattern_id, error):
+        """``(cells, first id, last id)`` of a copied formula that gave an error."""
+        cells, first, last = 0, None, None
+        for node_id, data in self.db.execute(
+            "SELECT id,data FROM nodes WHERE pattern_id=? AND search_value=? "
+            "ORDER BY row,col",
+            (pattern_id, error),
+        ):
+            if _unpack(data).get("cachedValueKind") == "error":
+                cells, first, last = cells + 1, first or node_id, node_id
+        return cells, first, last
+
+    def linked_workbooks(self, node_id):
+        """The other workbooks a formula or a name reads, by file name."""
+        return [
+            name
+            for (name,) in self.db.execute(
+                "SELECT DISTINCT json_extract(data,'$.filename') FROM external_facts "
+                "WHERE node=? ORDER BY ordinal",
+                (node_id,),
+            )
+        ]
+
+    def unused_names(self):
+        """The defined names that no formula reads."""
+        return frozenset(
+            name
+            for (name,) in self.db.execute(
+                "SELECT id FROM nodes WHERE kind='name' "
+                "AND NOT EXISTS(SELECT 1 FROM edges WHERE source=nodes.id)"
+            )
+        )
+
+    def read_ranges(self, sheet, unused):
+        """Bounds of the ranges of a sheet that are read, by first row.
+
+        One read only by the names in ``unused`` is not.
+        """
+        clause, args = "", [sheet.lower()]
+        if unused:
+            clause = (
+                "AND EXISTS(SELECT 1 FROM edges e WHERE e.source=r.node "
+                "AND e.target NOT IN (SELECT value FROM json_each(?))) "
+            )
+            args.append(json.dumps(sorted(unused)))
+        return self.db.execute(
+            f"SELECT r1,c1,r2,c2 FROM lineage_ranges r WHERE sheet=? {clause}"
+            "ORDER BY r1",
+            args,
+        )
+
+    def readers_of(self, node_id):
+        """The ids of the nodes that read one node by its own address."""
+        for (target,) in self.db.execute(
+            "SELECT target FROM edges WHERE source=?", (node_id,)
+        ):
+            yield target
 
     # Region detection (``data_regions``) reads cells by kind.
 
