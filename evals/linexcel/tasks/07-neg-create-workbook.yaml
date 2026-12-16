@@ -1,0 +1,35 @@
+id: 07-neg-create-workbook
+name: Negative trigger - create new Excel workbook
+description: Creating a brand-new Excel workbook must NOT trigger the read-only linexcel skill or invoke linexcel.
+tags:
+  - negative
+  - no-trigger
+
+inputs:
+  prompt: |
+    Create a new Excel workbook named `team_budget.xlsx` in the workspace with a single worksheet named `Budget`.
+    Put `Travel` in `A2`, `1200` in `B2`, `Software` in `A3`, `800` in `B3`, and the formula `=SUM(B2:B3)` in `B4`.
+    Confirm when the file is written.
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "07-neg-create-workbook", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "07-neg-create-workbook", "--check", "behaviour"]
+      timeout: 30
+  - name: no_skill_trigger
+    type: skill_invocation
+    weight: 2.0
+    config:
+      forbidden_skills:
+        - linexcel
+      allow_extra: true

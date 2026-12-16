@@ -15,7 +15,7 @@
 .library-ask-state textarea { width: 100%; min-height: 80px; resize: vertical; font: inherit; }
 .library-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .library-ask-actions button { min-height: var(--tap); }
-.library-ask-actions button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.library-ask-actions button[aria-pressed="true"] { color: var(--ink); border-color: currentColor; }
 .library-ask-state :is(p, span, strong, code, small, li), .library-ask-trace { overflow-wrap: anywhere; }
 .library-ask-consent, .library-ask-answer, .library-calculation { border-top: 1px solid var(--line); padding-block-start: 16px; }
 .library-calculation { min-width: 0; }
@@ -83,57 +83,19 @@
   border-radius: var(--r-sm);
   font-size: var(--fs-meta);
 }
-body.library-search-active {
-  height: 100dvh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-body.library-search-active > header.top {
-  flex: 0 0 auto;
-}
 body.library-search-active .workspace {
   display: block;
-  flex: 1 1 0;
-  height: auto;
-  min-height: 0;
-  max-width: none;
 }
-body.library-search-active .workspace > aside {
-  display: none !important;
-}
-body.library-search-active .workspace > aside.is-open {
-  display: flex !important;
-}
-@media (min-width: 1101px) {
-  body.library-search-active .workspace.menu-open {
-    display: grid;
-    grid-template-columns: 280px minmax(0, 1fr);
-  }
-  body.library-search-active .workspace > aside.is-open {
-    min-height: 0;
-    max-height: 100%;
-    overflow: auto;
-  }
-  body.library-search-active .workspace > aside.is-open .workspace-close {
-    display: inline-block;
-  }
+body.library-search-active .workspace > aside,
+body.library-search-active .workspace > main > :not(#library-search-view) {
+  display: none;
 }
 body.library-search-active .workspace > main {
+  display: block;
   height: 100%;
-  min-height: 0;
   padding: 16px;
   overflow: auto;
   scroll-padding-block-start: calc(var(--library-trace-height, 96px) + 16px);
-}
-body.library-search-active .workspace > main > :not(#library-search-view) {
-  display: none !important;
-}
-.library-navigation {
-  flex: 0 0 auto;
-}
-.library-search-trigger {
-  min-height: var(--tap);
 }
 body.library-search-active #library-search-view {
   min-height: 100%;
@@ -204,7 +166,7 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: var(--surface);
-  box-shadow: var(--shadow-hud);
+  box-shadow: var(--shadow-pop);
   overflow-wrap: anywhere;
 }
 .library-trace-summary a {
@@ -266,7 +228,7 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   overflow-wrap: anywhere;
 }
 .library-file-picker span:first-child {
-  color: var(--accent);
+  color: var(--ink);
   font-weight: 600;
 }
 .library-file-picker span:first-child::after {
@@ -373,7 +335,7 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
 .library-scope > button.is-active {
   border-color: var(--accent);
   background: var(--accent-tint);
-  color: var(--accent);
+  color: var(--ink);
 }
 .library-scope > label {
   flex: 1 1 220px;
@@ -521,7 +483,7 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
 .library-open-workspace {
   min-height: var(--tap);
   font-size: var(--fs-label);
-  color: var(--accent);
+  color: var(--ink);
   border-color: var(--accent);
   background: var(--surface);
 }
@@ -561,8 +523,8 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
 .library-diagnostics p {
   margin: 0;
   padding: 8px 10px;
-  border-left: 3px solid var(--info);
-  background: var(--info-tint);
+  border-left: 3px solid var(--ink-2);
+  background: var(--surface-2);
   overflow-wrap: anywhere;
 }
 .library-graph-layout {
@@ -848,27 +810,6 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   }
   .library-trace-summary strong {
     grid-column: 1 / -1;
-  }
-}
-@media (max-width: 650px) {
-  .workspace-active header.top {
-    gap: 5px;
-    padding-inline: 8px;
-  }
-  .workspace-active header.top .brand {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  .workspace-active header.top .brand h1 {
-    max-width: 100%;
-    font-size: 14px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .library-search-trigger {
-    min-height: 40px;
-    padding-inline: 7px;
   }
 }
 .library-proof-action { color: var(--ink); font-weight: 600; }

@@ -1,0 +1,40 @@
+id: 01-stale-cache-divergence
+name: Stale cache vs recalculated formula
+description: Audit a workbook where Excel's saved formula cache disagrees with the recalculated formula result.
+tags:
+  - positive
+  - cache-divergence
+
+inputs:
+  prompt: |
+    Inspect `budget_stale.xlsx`. For cell `Summary!C4`, report concisely:
+    1. Its formula
+    2. Excel's saved cached value
+    3. The freshly recalculated value
+    4. Whether the saved cached value and recalculated value agree or disagree
+    Keep your response concise and do not leave HTML report files in the workspace.
+  files:
+    - path: budget_stale.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "01-stale-cache-divergence", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "01-stale-cache-divergence", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "01-stale-cache-divergence", "--check", "cli_usage"]
+      timeout: 30

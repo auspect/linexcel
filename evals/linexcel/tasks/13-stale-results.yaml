@@ -1,0 +1,39 @@
+id: 13-stale-results
+name: Every saved result that is out of date
+description: List the formulas whose saved result a recalculation does not give, among 192 that all differ.
+tags:
+  - positive
+  - stale
+
+inputs:
+  prompt: |
+    An input of `stale_model.xlsx` was edited without recalculating the workbook.
+    List every formula cell, on every sheet, whose saved result differs from the result recalculated from the current inputs. Ignore relative differences under 0.000001.
+    Report the recalculated value of `Summary!B3` too.
+    End your answer with one fenced JSON block of this form, with null for a value you could not establish:
+    {"outdated": ["Sheet!A1"], "summary_b3": 0.0}
+  files:
+    - path: stale_model.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "13-stale-results", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "13-stale-results", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "13-stale-results", "--check", "cli_usage"]
+      timeout: 30

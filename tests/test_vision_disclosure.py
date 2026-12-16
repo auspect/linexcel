@@ -7,7 +7,11 @@ from pathlib import Path
 
 import pytest
 import test_app_viewer_regressions as navigation_tests
-from graph_test_helpers import open_workspace_menu
+from graph_test_helpers import (
+    open_ai,
+    open_cell_list,
+    open_project,
+)
 from vision_helpers import image_bytes
 
 from linexcel.viewer import render_html
@@ -99,17 +103,17 @@ def install_serve_document(page, markdown):
         ),
     )
     page.reload()
-    page.locator("#node-list [data-node='First!A1']").wait_for()
-    open_workspace_menu(page)
-    page.locator("[data-project='p']").click()
+    open_project(page, "p")
+    open_cell_list(page)
     page.locator("#node-list [data-node='First!A1']").click()
-    page.locator("#node-ai .ai-result").wait_for()
+    open_ai(page)
+    page.locator("#graph-ai .ai-result").wait_for()
 
 
 def test_serve_disclosure_is_collapsed_and_quotes_are_literal(app):
     page, _, errors, _, _ = app
     install_serve_document(page, native_markdown())
-    root = page.locator("#node-ai .ai-result")
+    root = page.locator("#graph-ai .ai-result")
     width = page.viewport_size["width"]
     capture(page, f"serve-native-collapsed-{width}.png")
     assert_disclosure(page, root)
@@ -162,10 +166,10 @@ def test_serve_recognizes_only_balanced_attribute_free_disclosures(app):
         # App-owned source-proof disclosures are legitimate. The untrusted
         # model content must not create disclosure/HTML elements of its own.
         assert (
-            page.locator("#node-ai .ai-result").locator("details,script,img").count()
+            page.locator("#graph-ai .ai-result").locator("details,script,img").count()
             == 0
         )
-        assert page.locator("#node-detail script,#node-detail img").count() == 0
+        assert page.locator("#graph-preview script,#graph-preview img").count() == 0
         assert page.evaluate("window.nativeEvidenceInjected || false") is False
     assert not errors
 

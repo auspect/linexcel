@@ -131,7 +131,7 @@ def main():
             metrics = page.evaluate(
                 """()=>({overflow:document.documentElement.scrollWidth>innerWidth,width:innerWidth,canvas:(()=>{const e=document.querySelector('#graph-canvas');const b=e.getBoundingClientRect();return {width:b.width,height:b.height}})(), notices:[...document.querySelectorAll('.notice')].filter(e=>e.checkVisibility()&&e.textContent.trim()).map(e=>({id:e.id,text:e.textContent.slice(0,120)}))})"""
             )
-            metrics["tabBar"] = page.locator("nav.tabs").bounding_box()
+            metrics["tabBar"] = page.locator("#view-tabs").bounding_box()
             if (
                 name.startswith("graph")
                 or name.startswith("neighborhood")
@@ -156,9 +156,9 @@ def main():
                     )
             if name == "auto-decomposition":
                 metrics["firstStep"] = page.locator(
-                    "#calculation-steps .step-card"
+                    "#graph-calculation-steps .step-card"
                 ).first.bounding_box()
-                metrics["inspector"] = page.locator("#node-detail").bounding_box()
+                metrics["inspector"] = page.locator("#graph-preview").bounding_box()
             if name == "graph":
                 metrics["frames"] = page.evaluate("""() => new Promise(resolve=>{
                   const intervals=[];let previous=performance.now();
@@ -182,16 +182,16 @@ def main():
                 "() => {document.querySelector('#limit-targeted-seconds').value=1800;document.querySelector('#limit-memory-gb').value=2}"
             )
             page.wait_for_timeout(300)
-            for tab in [
-                "nodes",
-                "sheets",
-                "data",
-                "captures",
-                "tasks",
-                "diagnostics",
-                "graph",
-            ]:
-                page.locator("#tab-" + tab).click()
+            # A capture name, and the controls that lead there.
+            for tab, path in {
+                "list": ["#tab-graph", "#graph-list-mode"],
+                "data": ["#tab-data", "#pane-grid"],
+                "captures": ["#tab-data", "#pane-captures"],
+                "health": ["#tab-health"],
+                "graph": ["#tab-graph", "#graph-build"],
+            }.items():
+                for control in path:
+                    page.locator(control).click()
                 if tab == "graph":
                     page.wait_for_function(
                         "() => document.querySelectorAll('#graph-breadcrumbs button').length>0",
@@ -241,13 +241,11 @@ def main():
                 )
                 page.wait_for_timeout(300)
             capture("graph-cells", width, height)
-            page.locator("#tab-nodes").click()
-            if page.locator("#search").is_hidden():
-                page.locator(".node-return").click()
+            page.locator("#graph-list-mode").click()
             page.locator("#search").fill(target)
             page.locator(f'[data-node="{target}"]').first.click()
             page.wait_for_function(
-                "() => !document.querySelector('#recalculate').disabled && document.querySelector('.step-card')",
+                "() => !document.querySelector('#graph-recalculate').disabled && document.querySelector('.step-card')",
                 timeout=1_830_000,
             )
             capture("auto-decomposition", width, height)
@@ -307,6 +305,8 @@ def main():
                 capture("neighborhood-group-cells", width, height)
                 page.locator("#graph-neighborhood").click()
                 page.wait_for_timeout(350)
+            if page.locator("#graph-fullscreen").is_hidden():
+                page.locator("#graph-options>summary").click()
             page.locator("#graph-fullscreen").click()
             capture("focus", width, height)
             page.keyboard.press("Escape")

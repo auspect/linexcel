@@ -8,7 +8,7 @@ by a limit names the setting that changes it.
 
 ## Sub-features
 
-- `settings-open` opens the settings from the sidebar's `Settings` entry, and
+- `settings-open` opens the settings from `Settings` in the header, and
   from `Change` on the limits line of the import form, on the limits section.
 - `settings-limits` sets the duration of long operations in minutes, the
   targeted recalculation in seconds and the memory per operation in GB; the
@@ -24,16 +24,15 @@ by a limit names the setting that changes it.
 
 ## How to get to it (user POV)
 
-- The `Settings` entry pinned at the foot of the sidebar (`Menu` first on a
-  narrow screen). It opens on the section shown last, `Operation limits` at
+- `Settings` in the header, an icon on a narrow screen. It opens on the section shown last, `Operation limits` at
   first.
 - In the open `Import a workbook` form, the line `Limits: 60 min · 120 s · …`
   above `Import`, then `Change`.
 - In the dialog, the sections `Operation limits`, `AI documentation`,
   `Backup and recovery` and `Feature availability`: a side list on a desktop,
   a row of pills on a phone. `Done`, the close button and Escape close it.
-- `Local storage` under the workspace list.
-- A stopped operation: the `Operations` tab of its workspace.
+- `Local storage` under the workspace list of the `Workbooks` dialog.
+- A stopped operation: `Operations` in the `Health` view of its workspace.
 
 ## Driving it with ctl
 
@@ -49,12 +48,13 @@ Run `ctl browser --run <run> --open app --name settings-desktop` with these
 steps in order.
 
 - **Storage line.** Steps `expect-text #project-title :: Verify sales`,
+  `click #workbook-switch`,
   `expect-text #storage :: Local storage`, `expect-text #storage-value :: GB of`
   and `aria storage :: #storage`. The meter's value text repeats the line.
-- **Open from the sidebar.** Steps `click #settings-open`,
+- **Open from the header.** Steps `click #workbooks-close`, `click #settings-open`,
   `expect-text #settings-limits :: Operation limits`, `aria settings :: #settings`
   and `shot settings-limits`. Then `press Escape` and `expect-hidden #settings`.
-- **Open from the limits line.** Steps `click #import-panel > summary`,
+- **Open from the limits line.** Steps `click #workbook-switch`,
   `expect-text .limits-line :: Limits: 60 min`,
   `expect-text .limits-line :: 120 s`, `shot import-limits`,
   `click #limits-edit` and
@@ -70,9 +70,9 @@ steps in order.
 - **Change a limit.** Steps `fill #limit-targeted-seconds :: 1`,
   `click #settings-done` and `expect-text .limits-line :: 60 min`, then
   `expect-text .limits-line :: 1 s`.
-- **Read a limit failure.** Steps `click #tab-nodes`,
+- **Read a limit failure.** Steps `click #workbooks-close`, `click #graph-list-mode`,
   `fill #search :: Summary!C6`, `expect-count #node-list [data-node] :: 1`,
-  `click #node-list [data-node='Summary!C6']`, `wait-tasks`, `click #tab-tasks`,
+  `click #node-list [data-node='Summary!C6']`, `wait-tasks`, `click #tab-health`,
   `expect-text #task-list :: Time limit of 1 s reached. Raise`,
   `expect-text #task-list :: in Settings`,
   `expect-text #task-list :: Operation limits (up to 3600 s), then run it again`,
@@ -84,9 +84,9 @@ steps in order.
   The storage check lists the same usage and quota in MiB.
 - **Mobile.** Run `ctl browser --run <run> --open app --name settings-mobile --viewport mobile`
   with steps `expect-text #project-title :: Verify sales`,
-  `click #workspace-menu`, `expect-text #storage :: Local storage`,
-  `click #settings-open`, `expect-text #settings .settings-nav :: Features`,
-  `shot settings-mobile`, `click #settings-done` and `shot sidebar-mobile`.
+  `click #workbook-switch`, `expect-text #storage :: Local storage`,
+  `click #workbooks-close`, `click #settings-open`, `expect-text #settings .settings-nav :: Features`,
+  `shot settings-mobile` and `click #settings-done`.
   The dialog fills the screen and `Done` spans its width.
 
 ## Gotchas
