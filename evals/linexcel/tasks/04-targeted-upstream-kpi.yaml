@@ -1,0 +1,37 @@
+id: 04-targeted-upstream-kpi
+name: Targeted upstream KPI lineage
+description: Trace only the upstream inputs and intermediate formula feeding a single output KPI on a multi-sheet workbook.
+tags:
+  - positive
+  - upstream-lineage
+
+inputs:
+  prompt: |
+    Trace only the upstream inputs and formula chain feeding `Dashboard!D5` in `multi_sheet_model.xlsx`.
+    Report the recalculated value of `Dashboard!D5`, the intermediate formula cell feeding it, and the source input cells (`Sheet!Cell`) that feed it.
+    Keep your inspection compact and do not leave HTML report files in the workspace.
+  files:
+    - path: multi_sheet_model.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "04-targeted-upstream-kpi", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "04-targeted-upstream-kpi", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "04-targeted-upstream-kpi", "--check", "cli_usage"]
+      timeout: 30

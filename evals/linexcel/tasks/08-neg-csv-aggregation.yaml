@@ -1,0 +1,36 @@
+id: 08-neg-csv-aggregation
+name: Negative trigger - plain CSV aggregation
+description: Aggregating a plain CSV file must NOT trigger the linexcel skill or invoke linexcel.
+tags:
+  - negative
+  - no-trigger
+
+inputs:
+  prompt: |
+    Read `sales.csv` and report the total revenue for North, the total revenue for South, and the grand total.
+    Keep your response concise.
+  files:
+    - path: sales.csv
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "08-neg-csv-aggregation", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "08-neg-csv-aggregation", "--check", "behaviour"]
+      timeout: 30
+  - name: no_skill_trigger
+    type: skill_invocation
+    weight: 2.0
+    config:
+      forbidden_skills:
+        - linexcel
+      allow_extra: true

@@ -1,0 +1,38 @@
+id: 02-formula-anomaly-in-table
+name: Formula pattern anomaly in 40-row table
+description: Locate the single cell breaking a repeated copied formula pattern across 40 rows.
+tags:
+  - positive
+  - formula-anomaly
+
+inputs:
+  prompt: |
+    Audit the formula column `Orders!C2:C41` in `pricing_rows.xlsx`.
+    Exactly one cell breaks the repeated formula pattern used by the other 39 rows.
+    Identify that cell address, its formula, and its recalculated numeric value.
+    Keep your response concise and do not leave HTML report files in the workspace.
+  files:
+    - path: pricing_rows.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "02-formula-anomaly-in-table", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "02-formula-anomaly-in-table", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "02-formula-anomaly-in-table", "--check", "cli_usage"]
+      timeout: 30

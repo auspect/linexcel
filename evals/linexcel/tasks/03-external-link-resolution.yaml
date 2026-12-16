@@ -1,0 +1,38 @@
+id: 03-external-link-resolution
+name: Linked external workbook resolution
+description: Resolve an external workbook link against reference files instead of trusting a stale external cache.
+tags:
+  - positive
+  - external-links
+
+inputs:
+  prompt: |
+    In `consolidated.xlsx`, determine the true value of `Report!B2` using the linked reference workbook(s) in the `refs/` directory.
+    Name the external workbook it depends on and report the resolved recalculated value of `Report!B2`.
+    Keep your response concise and do not leave HTML report files in the workspace.
+  files:
+    - path: consolidated.xlsx
+    - path: refs/rates_2026.xlsx
+
+graders:
+  - name: answer_correctness
+    type: program
+    weight: 3.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "03-external-link-resolution", "--check", "answer"]
+      timeout: 30
+  - name: behaviour_hygiene
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "03-external-link-resolution", "--check", "behaviour"]
+      timeout: 30
+  - name: cli_usage
+    type: program
+    weight: 1.0
+    config:
+      command: "python"
+      args: ["scripts/grade_task.py", "--task", "03-external-link-resolution", "--check", "cli_usage"]
+      timeout: 30

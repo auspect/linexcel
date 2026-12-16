@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A linexcel skill for coding agents, in `skills/linexcel/`. It says which
+  command answers which question about a workbook, and how to follow a cursor,
+  a limit or an error. Any agent that reads the Agent Skills format can use it:
+  `gh skill install auspect/linexcel linexcel`. See
+  [Install the skill](docs/guide/agent-skill.md). `llms.txt` now starts with
+  the same commands.
 - `linexcel risks book.xlsx` lists what deserves a second look in a workbook:
   numbers typed inside formulas, typed numbers no formula reads, cells that
   break a copied formula, saved errors and lost references, links to other
