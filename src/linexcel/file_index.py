@@ -72,8 +72,9 @@ _LIMIT_OPTIONS = {
 #: Raised when the questions need more of an index than its schema says. An
 #: index built with another one is built again, and never read.
 _CONTENT = 5
-#: The part of the time of a report that building its index may take.
-_INDEX_SHARE = 0.7
+#: The part of the time of a report that building its index may take. For a
+#: million formulas the index takes three times as long as the report.
+_INDEX_SHARE = 0.8
 _BUILD_NOTE = "fileBuild"
 #: The phase of a command that a build or a calculation keeps waiting.
 _WAITING = "waiting"

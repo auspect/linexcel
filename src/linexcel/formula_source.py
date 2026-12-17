@@ -10,16 +10,34 @@ the displayed cells and samples, with a second streamed pass for their masters.
 from __future__ import annotations
 
 import posixpath
+import re
 import zipfile
 from typing import Any
 from xml.etree import ElementTree as ET
+
+_XSTRING_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+
+
+def decode_xstring(value: str) -> str:
+    """Decode OOXML ST_Xstring once, preserving escaped literal spellings.
+
+    For example ``_x005F_x0041_`` means the literal ``_x0041_``, not ``A``.
+    UTF-16 surrogate pairs encode one Unicode character; an unpaired surrogate
+    is invalid source data, not a replacement character or a readable value.
+    """
+    if "_x" not in value:
+        return value
+    decoded = _XSTRING_ESCAPE.sub(lambda match: chr(int(match[1], 16)), value)
+    if any(0xD800 <= ord(character) <= 0xDFFF for character in decoded):
+        decoded = decoded.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+    return decoded
 
 
 def cell_source_fields(
     element: ET.Element,
     *,
     workbook_sha256: str,
-    worksheet_part: str,
+    worksheet_part: str | None,
     sheet: str,
     cell: str,
     canonical_formula: str | None,

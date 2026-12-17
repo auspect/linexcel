@@ -17,6 +17,7 @@ import pytest
 from openpyxl import Workbook
 
 from linexcel import lazy_store
+from linexcel.cell_reader import SourceCells
 from linexcel.lazy_store import (
     IndexSchemaError,
     WorkbookIndex,
@@ -27,7 +28,12 @@ from linexcel.lazy_store import (
 
 
 def _recording(monkeypatch):
-    """The literal input nodes the reader hands to the index, as produced."""
+    """The literal input nodes the reader describes in full, as produced.
+
+    Most cells go to their grid without a description: here none does, so that
+    the grid can be compared with it.
+    """
+    monkeypatch.setattr(SourceCells, "take", lambda *_: None)
     produced = {}
     original = WorkbookIndex.put
 
@@ -90,7 +96,10 @@ def test_every_literal_kind_reads_back_as_the_reader_produced_it(tmp_path, monke
     hidden["A1"] = 1
     path = tmp_path / "kinds.xlsx"
     book.save(path)
-    produced = _recording(monkeypatch)
+    with monkeypatch.context() as described:
+        produced = _recording(described)
+        build_index(path, tmp_path / "described.sqlite")
+    assert _grid_ids(tmp_path / "described.sqlite") == set(produced)
     build_index(path, tmp_path / "index.sqlite")
     in_grid = _grid_ids(tmp_path / "index.sqlite")
     # Every literal of the workbook is a grid cell, the wide one included.

@@ -53,11 +53,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A command that a limit stops names the limit, prints the command that allows more,
   writes what it has and exits with status 3. When it has nothing, it writes no
   report. `--analysis-seconds` is still accepted for `--seconds`.
-- The first analysis of a very large workbook builds its index and takes longer than
-  before: a million copied formulas no longer fit in 120 seconds. The message says how
-  much time to allow. The next commands about the same workbook reuse the index.
-- A second `linexcel analyze` of the same workbook reuses its index, as do the
-  questions that follow.
+- The first `linexcel analyze` of a workbook builds its index, in four fifths of the
+  time allowed at most; when that is not enough, the message says how much to allow. A
+  second one reuses the index, as do the questions that follow.
+- Building the index of a workbook is two to ten times faster, in `linexcel index`,
+  `linexcel analyze`, the other commands and `linexcel serve`, and its content is the
+  same. One formula copied a million times is indexed in 48 seconds instead of
+  8 minutes, and its first `linexcel analyze` takes 67 seconds, within the default 120.
+  A workbook of a million cells, 400,000 of them formulas, takes 24 seconds instead
+  of 3 minutes. A formula copied down or across is analyzed once and its copies are
+  written from it, so a workbook whose formulas all differ, or read another
+  workbook, gains about twice. The memory of a build no longer grows with the
+  formulas: 55 MiB instead of 151 for that million. Nor does it hold the styles of
+  the workbook.
+- An import keeps less time in reserve, since the analysis is faster.
 - `linexcel calc` and `linexcel serve` calculate a formula that reads a workbook that
   was not supplied from the values Excel kept of it, as `linexcel analyze` does, and
   say so: `linkCache` names the workbooks, the coverage of `calc` is not complete,
@@ -88,6 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An import that runs out of disk or memory while it resolves the references of a
+  formula fails, and leaves the previous index. It could take the error for a reference
+  it could not resolve, and publish as complete an index that lacked cells.
 - A reference that Excel lost is an error and nothing else. `#REF!A1`, left by a
   deleted sheet, is no longer taken for the cell `A1` of the sheet that holds the
   formula, in `trace`, `cell`, `serve` and the report. A formula with `Data!#REF!`,

@@ -32,6 +32,8 @@ def formula_tokens(formula: str):
     A reference that Excel lost is one ``ERROR`` operand, however it is written:
     the ``A1`` of ``#REF!A1`` is no cell of this sheet. See ``native_error``.
     """
+    if "[" not in formula and "#" not in formula:
+        return Tokenizer(formula).items
     marker = "_linexcel_literal_bracket_"
     while marker in formula:
         marker += "_"
