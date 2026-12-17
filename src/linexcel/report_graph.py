@@ -90,8 +90,6 @@ class Limits:
 
     nodes: int = DEFAULT_NODES
     nodes_per_sheet: int = MAX_NODES_PER_SHEET
-    #: ``False`` shows saved values only.
-    calculate: bool = True
     #: Asked between two calculations: results first, then their parts.
     out_of_time: Callable[[], bool] = lambda: False
     steps_out_of_time: Callable[[], bool] = lambda: False
@@ -130,7 +128,6 @@ def run(
         Limits(
             DEFAULT_NODES if asked[0] is None else asked[0],
             MAX_NODES_PER_SHEET if asked[1] is None else asked[1],
-            True,
             out_of_time,
             steps_over,
         ),
@@ -842,9 +839,7 @@ class _Report:
         for node in self.nodes.values():
             if node["kind"] == "array_result" and (rect := parse_ref(node["label"])):
                 ids += [Rect(rect.sheet, *c, *c).to_a1() for c in _corner(rect)]
-        finished = not self.limits.calculate or self._results.settle(
-            name for name in ids if name in self.store
-        )
+        finished = self._results.settle(name for name in ids if name in self.store)
         for group in self.kept:
             self._describe_group(group, shown[group.id])
         for node in self.nodes.values():
@@ -854,12 +849,6 @@ class _Report:
                 rect = parse_ref(node["targets"][0])
                 if rect is not None and node["value"] is None:
                     self._describe_name(node, rect)
-        if not self.limits.calculate:
-            said = "Nothing was calculated: the values are those saved in the file"
-            self.warnings.append(said)
-            self.omissions.append(
-                {"phase": "results", "reason": "memory_limit", "omittedCells": len(ids)}
-            )
         if not finished:
             known = self._results.readings.keys() | self._results.refused.keys()
             left = sum(1 for name in ids if name not in known)

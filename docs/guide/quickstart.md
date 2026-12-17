@@ -94,8 +94,9 @@ the source file is read. Time and memory have [limits of their own](execution.md
 
 ## Names that linexcel 2.0 removed
 
-linexcel 1.x warned about these and promised to remove them in 2.0. The changelog
-of 2.0.0 lists the other changes that 2.0 makes to the Python API and to the graph.
+linexcel 2.0 removed these, without an earlier warning in a published release. The
+changelog of 2.0.0 lists the other changes that 2.0 makes to the Python API and to the
+graph.
 
 | Removed | Use instead |
 | --- | --- |
@@ -104,7 +105,7 @@ of 2.0.0 lists the other changes that 2.0 makes to the Python API and to the gra
 | `max_cells_per_sheet` | `max_nodes_per_sheet` |
 | `max_chain_depth` | `ExecutionPolicy(seconds=...)`: sources are followed however far they go |
 | `max_dense_cells` | `ExecutionPolicy(memory_mb=...)`: one reader takes workbooks of any size |
-| `linexcel.analyzer.inspect_workbook(data)` | `linexcel inspect` |
+| `linexcel.analyzer.inspect_workbook(data)`, `linexcel.structure.inspect_workbook(data)` | `linexcel inspect` |
 | `linexcel.i18n.ui_payload()` | `linexcel.i18n.Translator(language).ui(key)` |
 
 ## JSON export

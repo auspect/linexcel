@@ -45,9 +45,18 @@ def test_the_deprecated_names_are_gone():
     assert not hasattr(analyzer, "inspect_workbook")
 
 
-def test_a_result_has_no_engine_argument():
+def test_a_result_takes_its_options_by_name():
     graph = {"nodes": [], "edges": [], "meta": {}}
-    assert linexcel.LineageResult(graph, "an-id").analysis_id == "an-id"
+    assert linexcel.LineageResult(graph, analysis_id="an-id").analysis_id == "an-id"
+
+
+def test_the_positional_call_of_1_x_is_refused():
+    """``LineageResult(graph, engine, analysis_id)`` must not take the id for data."""
+    graph = {"nodes": [], "edges": [], "meta": {}}
+    with pytest.raises(TypeError):
+        linexcel.LineageResult(graph, None, "my-id")
+    with pytest.raises(TypeError):
+        linexcel.LineageResult(graph, "my-id")
 
 
 def test_the_command_refuses_memory_retries(capsys):

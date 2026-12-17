@@ -180,6 +180,7 @@ class LineageResult:
     def __init__(
         self,
         graph: dict[str, Any],
+        *,
         analysis_id: str | None = None,
         source_data: bytes | None = None,
         filename: str | None = None,

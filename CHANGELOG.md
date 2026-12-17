@@ -17,24 +17,43 @@ commands use. What a 1.x user must know first:
   Organic layout. The file keeps its name and its command, `book_lineage.html`, but
   it is a new page: a script that read its markup, or the scripts it embedded, finds
   something else.
-- The names that 1.x deprecated, and promised to remove in 2.0, are removed:
-  `LineageResult.engine`, `ExecutionPolicy(memory_retries=...)`,
-  `max_cells_per_sheet`, `max_chain_depth` and `max_dense_cells` of
-  `linexcel.analyze()`, `linexcel.analyzer.inspect_workbook()` and
-  `linexcel.i18n.ui_payload()`. The second argument of `LineageResult(...)`,
-  `engine`, is gone too.
+- Seven Python names are removed, as the others are, without an earlier warning
+  in a published release: `LineageResult.engine`,
+  `ExecutionPolicy(memory_retries=...)`, `max_cells_per_sheet`,
+  `max_chain_depth` and `max_dense_cells` of `linexcel.analyze()`,
+  `linexcel.analyzer.inspect_workbook()` (and `linexcel.structure.inspect_workbook()`)
+  and `linexcel.i18n.ui_payload()`. The second argument of `LineageResult(...)`,
+  `engine`, is gone too, and the other arguments after `graph` are keyword-only: the
+  call `LineageResult(graph, None, "my-id")` of 1.x raises `TypeError`.
 - The old analysis is gone with them, with no deprecation: the Python modules
   `linexcel.loader`, `graph`, `resolver`, `sweep`, `tables`, `recovery`, `progress`
   and `excel_compat`, and the public names of 14 other modules.
-- The option `--memory-retries` of `linexcel analyze` is refused.
+- The option `--memory-retries` of `linexcel analyze` is refused. When the analysis
+  runs out of memory, 1.23 retried and wrote a partial report with the saved values;
+  2.0 writes no file and exits with status 3. Allow more with `--memory-mb` (the
+  error prints the command to run), or ask for less with `--target`.
+- Some results are not calculated any more. In a file without saved results,
+  `=SUM(A1:INDEX(A:A,5))` and `=SUM(OFFSET(A1,0,0,COUNTA(A:A),1))` gave 15 in 1.23.
+  They now have no value, and `notCalculated` says why: the range is computed, as
+  `linexcel calc` refuses it. With a saved result, the node keeps that value.
+- `linexcel analyze` now keeps an index of the workbook, as the other commands do, in
+  `cli/` of its data directory, `~/.linexcel` unless `--data-dir` says otherwise (the
+  Python `linexcel.analyze()` keeps nothing). It is reused until the workbook
+  changes. To remove it, delete `~/.linexcel/cli/`, or pass `--data-dir` of a folder
+  that you delete afterwards.
 - The graph JSON loses fields: twelve of `meta.execution`, three of
   `meta.analysisLimits`, `rawXmlValue` in the provenance of typed values, and
   several fields of the report of a `.xlam` add-in. Each has its replacement, or
   none, under Removed.
 
-The commands of 1.23, `linexcel analyze` and its other options, `linexcel.analyze()`,
-`save_html()`, `to_html()` and `linexcel.viewer.render_html()` are otherwise as they
-were. The index schema is still 6: a project that 1.23 imported is not reimported.
+The commands of 1.23, the other options of `linexcel analyze`, `save_html()`,
+`to_html()` and `linexcel.viewer.render_html()` are otherwise as they were.
+
+Indexes: the index schema is still 6, but the command line rebuilds each of its
+indexes once, on first use, since the index is tied to the version of linexcel. A
+`linexcel serve` project imported with 1.23 keeps its 1.23 index, with the false links
+that Fixed says are corrected (a lost reference such as `#REF!A1` read as a cell): import
+the workbook again to get the corrected links.
 
 ### Removed
 
@@ -42,8 +61,8 @@ were. The index schema is still 6: a project that 1.23 imported is not reimporte
   Organic layout. The report has the colours of the application, light only, and
   the layout of its graph. Callers of `save_html()`, `to_html()` and
   `linexcel.viewer.render_html()` have nothing to change: they get the new report.
-- The seven Python names that 1.x deprecated, with their tests and the module
-  `linexcel._deprecated` that held them:
+- Seven Python names, with their tests and the module `linexcel._deprecated` that
+  held their warnings. No published release warned about them:
   - `LineageResult.engine`, and the second argument of `LineageResult(...)`, which
     was its engine: read the values of `result.nodes`, or run `linexcel calc`.
     `ExecutionPolicy(isolated=False)` still analyzes in this process, and no longer
@@ -56,8 +75,10 @@ were. The index schema is still 6: a project that 1.23 imported is not reimporte
   - `max_chain_depth` and `max_dense_cells` of `linexcel.analyze()`: use the limits of
     `ExecutionPolicy`. They no longer bound anything, for the reader they bounded is
     gone.
-  - `linexcel.analyzer.inspect_workbook()`: run `linexcel inspect`.
+  - `linexcel.analyzer.inspect_workbook()` and `linexcel.structure.inspect_workbook()`:
+    run `linexcel inspect`.
   - `linexcel.i18n.ui_payload()`: use `linexcel.i18n.Translator(language).ui(key)`.
+  `linexcel.i18n.UI_STRINGS` keeps 93 of its 168 keys per language.
 - The option `--memory-retries` of `linexcel analyze`: the command now refuses it as an
   unknown option. The sample of cells it read after a memory failure is no longer
   needed, for `linexcel cell` reads any cell.
@@ -116,6 +137,10 @@ were. The index schema is still 6: a project that 1.23 imported is not reimporte
 
 ### Changed
 
+- `ExecutionPolicy()` has `seconds=None` and `memory_mb=None` where 1.23 had `120.0`
+  and `2048`: `None` takes the default of the command, 120 seconds for the analysis
+  and a quarter of the machine's memory, at least 1,024 MiB. `seconds=0` is refused with
+  a `ValueError`, where 1.23 accepted it.
 - **The report of `linexcel analyze` is the one of `linexcel serve`, for the whole
   workbook.** The command, its options and the name of the file are the same:
   `linexcel analyze book.xlsx` still writes `book_lineage.html`, one offline file.
