@@ -1072,7 +1072,9 @@ class Comparison:
         """
         local = local_tokens(tokens)
         for token in tokens:
-            if token.type == "OPERAND" and token.subtype == "RANGE":
+            # A lost reference, ``Data!#REF!``, still names its sheet.
+            lost = token.subtype == "ERROR" and not token.value.startswith("#")
+            if token.type == "OPERAND" and (token.subtype == "RANGE" or lost):
                 if token in local or "[" in token.value:
                     continue
                 prefix, body = split_sheet_prefix(token.value)
