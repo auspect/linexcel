@@ -302,6 +302,67 @@ def test_the_warning_about_memory_says_what_allows_more(
     assert ("again" in str(found.message)) is (retry is not False)
 
 
+@pytest.mark.parametrize(
+    "given, limit, retry, advised",
+    [
+        (
+            {"seconds": 90.5, "memory_mb": 4_096},
+            "--seconds",
+            {"seconds": 3_600},
+            {"seconds": 3_600, "memory_mb": 4_096},
+        ),
+        (
+            {"seconds": 600, "memory_mb": 2_048},
+            "--memory-mb",
+            {"memory_mb": 8_192},
+            {"seconds": 600, "memory_mb": 8_192},
+        ),
+        # The default allows more than what was asked for.
+        (
+            {"seconds": 600, "memory_mb": 128},
+            "--memory-mb",
+            {"memory_mb": None},
+            {"seconds": 600},
+        ),
+        (
+            {"memory_mb": 4_096, "memory_retries": 0},
+            "--seconds",
+            {"seconds": 3_600},
+            {"seconds": 3_600, "memory_mb": 4_096, "memory_retries": 0},
+        ),
+    ],
+)
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_the_policy_advised_keeps_what_the_caller_had_set(
+    monkeypatch, given, limit, retry, advised
+):
+    """It is pasted as it is: a value that it leaves out is lost."""
+    from dataclasses import replace
+
+    from linexcel.file_index import FileIndexes
+
+    def stopped(files, index, question):
+        raise QueryError(
+            "analyze",
+            Code.LIMIT,
+            "Stopped.",
+            "calculation",
+            limit=limit,
+            value=1,
+            unit="",
+            retry=replace(files.request, **retry),
+        )
+
+    monkeypatch.setattr(FileIndexes, "report", stopped)
+    with pytest.warns(RuntimeWarning) as record:
+        analyze(_one_sheet(), execution=ExecutionPolicy(**given))
+    (found,) = [w for w in record if w.category is RuntimeWarning]
+    advice = str(found.message).split("execution=")[1].removesuffix(".")
+    assert eval(advice, {"ExecutionPolicy": ExecutionPolicy}) == ExecutionPolicy(
+        **advised
+    )
+
+
 def test_a_limit_that_leaves_a_graph_does_not_warn(monkeypatch):
     """What is missing from it is in its own warnings, as before."""
     from linexcel.file_index import FileIndexes
