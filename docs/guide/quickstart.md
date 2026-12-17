@@ -16,7 +16,7 @@ result = analyze("workbook.xlsx")
 # Interactive graph in marimo / Jupyter
 result
 
-# Standalone HTML viewer
+# Standalone HTML report
 result.save_html("lineage.html")
 
 # Stats

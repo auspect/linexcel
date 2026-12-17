@@ -8,7 +8,7 @@ cell that was not calculated, or has no saved result, says so.
 from __future__ import annotations
 
 import json
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Callable
 from decimal import Decimal
 from itertools import islice
@@ -20,7 +20,7 @@ from linexcel.excel_presentation import format_display, plain_text
 from linexcel.facts import node_name, saved_value
 from linexcel.highlights import cell_label
 from linexcel.lazy_store import WorkbookIndex
-from linexcel.values import serial_to_date_text
+from linexcel.values import serial_to_moment_text
 
 #: The order of the table: what differs, what could not be checked, the rest.
 VERDICTS = (
@@ -39,6 +39,8 @@ MAX_TRACE, MAX_TRACE_DEPTH, MAX_TRACE_CHILDREN = 40, 6, 12
 MAX_STARTS = 3
 #: Remarks kept of a refused calculation.
 MAX_REFUSALS = 20
+#: Differing cells a result carries, and cells where a difference starts.
+MAX_DIFFERENCES = 20
 
 
 def verdict(node: dict, result: dict | None) -> str:
@@ -70,7 +72,7 @@ def shown(value: Any, serial: Any, number_format: str | None, epoch1904: bool) -
     serial = _number(serial)
     text, status = format_display(value, number_format, raw=serial, epoch1904=epoch1904)
     if status == "unsupported" and serial is not None and is_date_format(number_format):
-        text = serial_to_date_text(serial, epoch1904) or text
+        text = serial_to_moment_text(serial, epoch1904) or text
     return text or plain_text(value) or '""'
 
 
@@ -221,6 +223,68 @@ def trace(
         if more:
             item["more"] = more
     return root
+
+
+def difference_origins(
+    state: dict[str, str], dependencies: dict[str, list[str]], order: list[str]
+) -> tuple[set[str], Callable[[str], dict[str, Any]]]:
+    """Where differences start, and the ``origin`` of a cell.
+
+    ``state`` says ``different``, ``equal`` or ``unknown`` of each compared cell.
+    A difference *starts* at a cell when no other cell that differs can bring
+    it one: a difference goes through ranges, names and cells with nothing to
+    compare, and stops at a cell that gives its saved result. Cells that bring
+    it to each other, in a cycle, start nothing. The ``origin`` of a cell says
+    whether the difference starts there, where else it can come from, and how
+    many cells without a comparison stand on the way.
+    """
+    differ = {nid for nid, found in state.items() if found == "different"}
+    consumers: dict[str, list[str]] = defaultdict(list)
+    for nid, deps in dependencies.items() if differ else ():
+        for dep in deps:
+            consumers[dep].append(nid)
+    # Followed from the cells that differ, for a cycle has no order to be read in.
+    # Two of them by cell are enough to tell one that is not the cell itself, so
+    # that each link is followed three times at most.
+    brought: dict[str, list[str]] = {}
+    pending = [(nid, nid) for nid in differ]
+    while pending:
+        nid, source = pending.pop()
+        for consumer in consumers.get(nid, ()):
+            if state.get(consumer) == "equal":
+                continue
+            known = brought.setdefault(consumer, [])
+            if len(known) < 2 and source not in known:
+                known.append(source)
+                pending.append((consumer, source))
+    starts = {nid for nid in differ if brought.get(nid, [nid]) == [nid]}
+
+    def first(found: set[str]) -> list[str]:
+        if not found:  # As most are: the order is long.
+            return []
+        return [nid for nid in order if nid in found][:MAX_DIFFERENCES]
+
+    def origin(nid: str) -> dict[str, Any]:
+        uncompared, reached = 0, set()
+        seen, pending = {nid}, [nid]
+        while pending:
+            for dep in dependencies.get(pending.pop(), ()):
+                if dep in seen or state.get(dep) == "equal":
+                    continue
+                seen.add(dep)
+                uncompared += state.get(dep) == "unknown"
+                if dep in starts:
+                    reached.add(dep)
+                else:
+                    pending.append(dep)
+        return {
+            "startsHere": nid in starts,
+            "starts": first(reached),
+            "startTotal": len(reached),
+            "uncompared": uncompared,
+        }
+
+    return starts, origin
 
 
 def _refusal(index: WorkbookIndex, note: str) -> str:

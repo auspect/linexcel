@@ -19,13 +19,15 @@ Deterministic by default: nothing contacts a model unless you ask for it.
 
 ## Output
 
-Writing `<workbook>_lineage.html` next to the workbook is the default.
+Writing `<workbook>_lineage.html` next to the workbook is the default: one offline
+file that opens on the cells whose result differs from the saved one, followed by
+the lineage, the sheets and the coverage. See [HTML reports](html.md).
 
 | Option | |
 |---|---|
 | `-o`, `--output PATH` | Where the HTML goes. `-` writes to stdout. |
 | `--json PATH` | Also write the graph as JSON. `-` writes to stdout. |
-| `--no-html` | Skip the viewer. Use with `--json`. |
+| `--no-html` | Skip the HTML report. Use with `--json`. |
 | `--language {en,fr,es,de,it,pt,nl,ja,zh}` | Interface and AI prompt language (default `en`). See [Languages](languages.md). |
 
 Progress, statistics and warnings go to **stderr**, so `-` is safe to pipe:
@@ -399,8 +401,8 @@ It does not guarantee selective loading or a fixed reduction in memory use.
 Dynamic references and truncated traces can omit dependencies from the graph;
 check the report's warnings.
 
-To explore a complete report one worksheet at a time, use its
-[Graph sheet selector](html.md#focus-on-a-worksheet). That is a display filter,
+To explore a complete report one worksheet at a time, choose
+the sheet [above its graph](html.md#focus-on-a-worksheet). That is a display filter,
 not a CLI option for excluding worksheets from analysis.
 
 ## Watching it run

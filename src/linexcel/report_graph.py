@@ -26,6 +26,7 @@ from openpyxl.utils.cell import coordinate_to_tuple
 
 from linexcel.decompose import decompose, step_expressions, typed_ast_dict
 from linexcel.facts import MAX_NOTES, relabelled, short
+from linexcel.highlights import cell_label
 from linexcel.lazy import tiles
 from linexcel.lazy_batch import Reading, Results, unbound_references
 from linexcel.lazy_store import WorkbookIndex
@@ -953,6 +954,10 @@ class _Report:
             }
             for cell in cells
         ]
+        for sample, cell in zip(samples, cells, strict=True) if many else ():
+            if sample.get("cachedAgreement") == "differ" or "notCalculated" in sample:
+                # The report lists it on its own: say what a person reads there.
+                sample["label"] = cell_label(self.store, group.sheet, *cell)
         node = self.nodes[group.id]
         node.update(
             kind="group" if many else "cell",
@@ -964,7 +969,7 @@ class _Report:
             r1c1=group.r1c1,
             count=group.count,
             bbox=box.to_a1() if box.ncells > 1 else a1(box.r1, box.c1),
-            **{k: v for k, v in samples[0].items() if k != "addr"},
+            **{k: samples[0][k] for k in samples[0] if k not in {"addr", "label"}},
             samples=samples if many else None,
             steps=None,
             cellLabels=self.store.cell_labels(group.sheet, *group.first),
@@ -1016,6 +1021,12 @@ class _Report:
                 fields["cachedAgreement"] = verdict
         if date := self._date(node, reading):
             fields["valueDate"] = date
+        # What it takes to write both values as the workbook displays them.
+        if written := node.get("numberFormat"):
+            fields["numberFormat"] = written
+        serial = node.get("cached_comparison_value")
+        if isinstance(saved, str) and isinstance(serial, (int, float)):
+            fields["cachedSerial"] = serial
         return fields
 
     def _date(self, node: dict[str, Any], reading: Reading | None) -> str | None:
@@ -1034,7 +1045,7 @@ class _Report:
         if saved_time and (time := serial_to_time_text(serial)):
             return time  # The day is not the reader's when only a time was saved.
         if not epoch_1904:
-            # The viewer adds the rounded fraction to the day given here. Two
+            # A reader adds the rounded fraction to the day given here. Two
             # days without a label of their own round up to one that has it:
             # day zero, and the 29 February 1900 that Excel counts.
             rounds_up = round(serial % 1 * _MILLISECONDS) == _MILLISECONDS
@@ -1219,6 +1230,7 @@ class _Report:
             "meta": {
                 "filename": self.meta["filename"],
                 "sourceSha256": self.meta["sha256"],
+                "dateSystem": self.meta.get("dateSystem", "1900"),
                 "analyzedAt": datetime.datetime.now(datetime.UTC).isoformat(),
                 "engine": "oletools.olevba (static source)"
                 if macro_only

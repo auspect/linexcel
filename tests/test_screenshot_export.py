@@ -1,8 +1,6 @@
 """Preserve screenshot identities across rendering, vision and HTML embedding."""
 
 import io
-import json
-import re
 import struct
 import subprocess
 from pathlib import Path
@@ -10,6 +8,7 @@ from pathlib import Path
 import pytest
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, Reference
+from report_helpers import part
 
 from linexcel import analyze
 from linexcel.insights import WorkbookRenderError, render_workbook_screenshots
@@ -82,29 +81,28 @@ def test_sheet_names_read_only_metadata_without_workbook_or_shared_strings(
     assert _sheet_names(path.read_bytes()) == ["First", "Hidden"]
 
 
-def test_page_names_survive_embedding_with_partial_out_of_order_docs(tmp_path):
+def test_a_page_keeps_the_description_of_its_file(tmp_path):
     paths = [tmp_path / "finance-01.png", tmp_path / "finance-02.png"]
     for path in paths:
         path.write_bytes(b"image bytes")
     result = analyze(chart_workbook(), filename="chart.xlsx")
-    html = result.to_html(
-        screenshots=paths,
-        screenshot_docs={"finance-02": "Second page only."},
+    pages = part(
+        result.to_html(
+            screenshots=paths,
+            screenshot_docs={"finance-02": "Second page only."},
+        ),
+        "pages",
     )
-    start = re.search(r"var\s+GRAPH\s*=\s*", html).end()
-    graph = json.JSONDecoder().raw_decode(html, start)[0]
-    assert graph["meta"]["screenshotNames"] == ["finance-01", "finance-02"]
-    assert all(s.startswith("data:image/png;") for s in graph["meta"]["screenshots"])
-    assert graph["meta"]["screenshotDocs"] == {"finance-02": "Second page only."}
+    first, second = pages.split("Page 2")
+    assert "Page 1" in first and "Second page only." not in first
+    assert "Second page only." in second
 
 
-def test_embedded_images_do_not_become_giant_page_names():
+def test_an_embedded_image_does_not_become_a_giant_page_name():
     result = analyze(chart_workbook(), filename="chart.xlsx")
     image = "data:image/png;base64,aW1hZ2U="
-    html = result.to_html(screenshots=[image])
-    start = re.search(r"var\s+GRAPH\s*=\s*", html).end()
-    graph = json.JSONDecoder().raw_decode(html, start)[0]
-    assert graph["meta"]["screenshotNames"] == [None]
+    pages = part(result.to_html(screenshots=[image]), "pages")
+    assert "Page 1" in pages and "base64" not in pages
 
 
 @pytest.mark.parametrize("renderer", ["office", "poppler"])

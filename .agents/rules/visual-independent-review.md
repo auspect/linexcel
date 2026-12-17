@@ -7,7 +7,7 @@ Whenever modifications touch analysis, evaluation, documentation, screenshots, o
 1. **Mandatory visual inspection at desktop size:**
    - Never rely on unit tests, green exit codes, or headless pass statuses alone for UI/viewer changes.
    - Always launch Playwright/Chromium/Edge browser audits capturing the **desktop (1440×900)** viewport, in English and French. Phone sizes are not tested.
-   - Every available dashboard tab (**Graph, Overview, Sheets, Visual preview**) and every sheet in the sidebar must be traversed and captured.
+   - Every part of the report (**Discrepancies, Lineage, Overview, Sheets, Visual preview, External workbooks, Coverage**), every sheet and every view of the application must be traversed and captured.
 
 2. **Independent AI reviewer verification:**
    - Inspect rendered components for layout anomalies:

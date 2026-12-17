@@ -141,7 +141,7 @@ CASES = {
             "  and the FP&A comment on C5, none of which any formula reveals.",
             "'Sheets' — every sheet shows its own rendered image and its first",
             "  cells, alongside comments, frozen panes and merged ranges.",
-            "'Graph' — select a node, read its card against the decomposition.",
+            "'Lineage' — select a node, read its record against the decomposition.",
         ),
     ),
     "stress": Case(
@@ -153,14 +153,14 @@ CASES = {
         checks=(
             "'Errors' nodes — every Excel error value should render as #DIV/0!,",
             "  #N/A and so on, never as a raw engine object.",
-            "'Cross Refs' — external links and 3-D references become grey",
-            "  'external reference' nodes rather than silent wrong edges. The two",
+            "'Cross Refs' — external links become 'external · unresolved' nodes",
+            "  with a dashed border rather than silent wrong edges. The two",
             "  table references lead to cells of 'Sales Data': B5 to the Revenue",
             "  column (F2:F251), B6 to Units on its own row (D6).",
             "  The circular pair (B15/B16) must not hang or vanish.",
             "'Hostile Text' — no dialog may appear, and the payloads must read",
             "  back verbatim: </script>, __TITLE__, $&, the U+2028 line.",
-            "Sheet tabs — O'Brien's Café must be spelled with ONE apostrophe",
+            "Sheet names — O'Brien's Café must be spelled with ONE apostrophe",
             "  everywhere, and Hidden Config / Very Hidden Archive must appear.",
         ),
     ),
@@ -521,7 +521,7 @@ def render_screenshots(
             print(f"     📄 {name}")
     else:
         # The renderer did not give one page per sheet, so nothing ties a page
-        # to a sheet: they go to the viewer's own tab as a flat list.
+        # to a sheet: the report shows them apart, as a flat list.
         print(f"   ⚠️  {len(screenshots)} page(s), not one per sheet — shown flat")
     return screenshots
 

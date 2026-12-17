@@ -91,7 +91,7 @@ plugins:
           - guide/execution.md: Isolated execution budgets, memory/time limits, exit codes, and platform semantics.
           - guide/coverage.md: What goes into the lineage graph (formulas, ranges, names, VBA, Power Query, external links) and known limits.
           - guide/macros.md: Static VBA extraction for .xlsm, .xlam, and .xla files without executing macros.
-          - guide/html.md: Standalone offline HTML viewer and selected investigation exports.
+          - guide/html.md: The offline HTML reports of analyze (whole workbook) and serve (chosen cells).
           - guide/context.md: Workbook context extraction (previews, comments, hidden columns) and LibreOffice screenshots.
           - guide/engine-safety.md: Native engine crash protection, capability probes, and verification limitations.
           - guide/data-handling.md: Local-only defaults and exact disclosure of what leaves the machine when AI is opted in.

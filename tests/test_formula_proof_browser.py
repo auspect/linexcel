@@ -61,8 +61,7 @@ def test_export_model_code_wrappers_keep_three_readable_source_blocks(browser, s
     }
     try:
         page.set_content(render_html(graph), wait_until="load")
-        page.locator("#lin-tab-overview").click()
-        assert_proof(page, page.locator("#lin-overview .lin-doc"))
+        assert_proof(page, page.locator("#overview .ai"))
         capture(page, f"export-formula-wrappers-{size[0]}.png")
         assert not errors
     finally:

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import formualizer as fz
 import pytest
+from conftest import with_saved_results
 from openpyxl import Workbook, load_workbook
 from openpyxl.workbook.defined_name import DefinedName
 from test_agent_cli import (  # noqa: F401  (fixtures)
@@ -440,6 +441,42 @@ def test_sources_come_in_the_order_the_formula_reads_them():
     # What the other copies read is beside what the first one does.
     copied = [f"c:S!C{n}" for n in range(1, 12)]
     assert sources("g:S!G1#11") == [*copied, "i:S!A1:A11", "i:Other!A1:A11"]
+
+
+def test_the_graph_holds_what_it_takes_to_write_a_value_as_excel_does():
+    """The number behind a saved date, the format of a cell, and the calendar."""
+    book = Workbook()
+    sheet = book.active
+    sheet["A1"], sheet["B1"], sheet["C1"] = 46054.75, "=A1", "=A1*2"
+    sheet["B1"].number_format = "yyyy-mm-dd hh:mm"
+    data = with_saved_results(book, {"Sheet": {"B1": "46054.75", "C1": "3"}})
+    policy = ExecutionPolicy(isolated=False)
+    graph = analyze_workbook(data, execution=policy)["graph"]
+    nodes = {node.get("addr"): node for node in graph["nodes"]}
+    assert graph["meta"]["dateSystem"] == "1900"
+    assert nodes["B1"]["cachedValue"].startswith("2026-02-01")
+    assert nodes["B1"]["cachedSerial"] == 46054.75
+    assert nodes["B1"]["numberFormat"] == "yyyy-mm-dd hh:mm"
+    assert "cachedSerial" not in nodes["C1"]
+
+
+def test_a_copied_formula_names_the_cells_that_differ_the_first_one_too():
+    book = Workbook()
+    sheet = book.active
+    for row in range(1, 5):
+        sheet.append([f"Line {row}", row, f"=B{row}*2"])
+    saved = {"C1": "9", "C2": "4", "C3": "6", "C4": "9"}
+    data = with_saved_results(book, {"Sheet": saved})
+    policy = ExecutionPolicy(isolated=False)
+    graph = analyze_workbook(data, execution=policy)["graph"]
+    (group,) = [node for node in graph["nodes"] if node["kind"] == "group"]
+    assert group["label"] == "Sheet!C1 x4"
+    assert {s["addr"]: s.get("label") for s in group["samples"]} == {
+        "C1": "Line 1",
+        "C2": None,
+        "C3": None,
+        "C4": "Line 4",
+    }
 
 
 def test_the_overview_knows_the_size_and_the_formulas_of_each_sheet():

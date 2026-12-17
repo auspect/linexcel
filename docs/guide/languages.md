@@ -1,6 +1,6 @@
 # Languages
 
-`language=` drives both the AI system prompt and the viewer interface. Nine are
+`language=` drives both the AI system prompt and the words of the report. Nine are
 available:
 
 | Code | Language | Code | Language | Code | Language |
@@ -20,12 +20,12 @@ one language when documenting and another when exporting.
 ## A closed allowlist, not free text
 
 Any other value raises `ValueError`. This is a constraint rather than an
-oversight: `language` selects a stored system prompt *and* is interpolated into
-the generated JavaScript, so an arbitrary string would be both a
-prompt-injection and an interpolation risk.
+oversight: `language` selects a stored system prompt *and* is written into the
+markup of the report, so an arbitrary string would be both a prompt-injection and
+an interpolation risk.
 
-Reports embed only the requested language plus the English fallback, so the set
-can grow without every exported file growing with it.
+A report is written in the language asked and holds no other, so the set can grow
+without every exported file growing with it.
 
 ## Adding one
 
@@ -39,13 +39,15 @@ src/linexcel/assets/prompts/sv/
 └── vision.md      # describing a sheet screenshot
 ```
 
-Then extend `linexcel.i18n.UI_STRINGS` with the interface strings. The test
-suite asserts the four stay in sync, so a partial addition fails the build
-rather than surfacing as raw interface keys in a report.
+Then add its code to `linexcel.i18n.LANGUAGES`, its strings to
+`linexcel.i18n.UI_STRINGS`, and its sentences to `linexcel.report_strings`: one line
+in each block, in the order of `REPORT_LANGUAGES`. The test suite asserts that all of
+them stay in sync, so a partial addition fails the build rather than showing an
+untranslated report.
 
 The prompts are prose, one file per language, precisely so that translating
 them needs no Python: copy the `en/` directory, translate the three files,
-add the interface strings.
+add the strings of the report.
 
 !!! note "Translation provenance"
 
@@ -56,5 +58,6 @@ add the interface strings.
     This matters more for the prompts than for the interface: their wording
     steers how the model writes each card, so an awkward phrasing degrades
     output quality rather than just looking odd. Corrections are welcome.
-    Interface strings live in `linexcel.i18n`, and prompts live under
+    Interface strings live in `linexcel.i18n` and `linexcel.report_strings`, and
+    prompts live under
     `src/linexcel/assets/prompts/<language>/`.

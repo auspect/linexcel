@@ -7,6 +7,7 @@ from conftest import build_discrepancy_workbook, with_saved_results
 from openpyxl import Workbook
 
 from linexcel.discrepancies import MAX_TRACE, discrepancy_rows
+from linexcel.i18n import Translator
 from linexcel.lazy import evaluate_node
 from linexcel.lazy_store import WorkbookIndex, build_index
 from linexcel.report_table import discrepancy_table
@@ -40,7 +41,7 @@ def table(tmp_path):
 
 
 def html(rows, omitted=0, french=False):
-    return discrepancy_table(rows, omitted, {}, lambda fr, en: fr if french else en)
+    return discrepancy_table(rows, omitted, {}, Translator("fr" if french else "en"))
 
 
 def ledger(lines, saved, total):

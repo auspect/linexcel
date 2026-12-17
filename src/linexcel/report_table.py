@@ -1,4 +1,4 @@
-"""The table that opens the investigation report, as static HTML.
+"""The parts that both reports are made of, the table of discrepancies first.
 
 It is sorted by the style sheet alone: each row carries its rank in every order,
 and the chosen radio button says which one applies. No script is needed.
@@ -12,20 +12,16 @@ from collections.abc import Callable
 from typing import Any
 
 from linexcel.discrepancies import VERDICTS
+from linexcel.i18n import Translator
 from linexcel.refusals import in_french
-
-Translate = Callable[[str, str], str]
+from linexcel.structured_refs import formula_tokens
 
 
 def escape(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
-def count(number: int, one: str, many: str) -> str:
-    return f"{number} {one if number == 1 else many}"
-
-
-def verdict_pill(code: str, tr: Translate) -> str:
+def verdict_words(code: str, tr: Translator) -> str:
     words = {
         "different": ("Différent du cache", "Differs from the cache"),
         "refused": ("Calcul impossible", "Cannot be calculated"),
@@ -39,10 +35,15 @@ def verdict_pill(code: str, tr: Translate) -> str:
         "input": ("Valeur saisie", "Typed value"),
         "group": ("Plage ou nom", "Range or name"),
     }
-    return f'<span class="verdict" data-verdict="{code}">{tr(*words[code])}</span>'
+    return tr(*words[code])
 
 
-def saved_text(row: dict, tr: Translate) -> str:
+def verdict_pill(code: str, tr: Translator) -> str:
+    words = verdict_words(code, tr)
+    return f'<span class="verdict" data-verdict="{code}">{words}</span>'
+
+
+def saved_text(row: dict, tr: Translator) -> str:
     if row.get("saved"):
         return escape(row["saved"])
     if row.get("unreadable"):
@@ -50,28 +51,104 @@ def saved_text(row: dict, tr: Translate) -> str:
     return "—" if row["verdict"] == "group" else tr("Non enregistré", "Not saved")
 
 
-def calculated_text(row: dict, tr: Translate) -> str:
+def calculated_text(row: dict, tr: Translator) -> str:
     if row.get("calculated"):
         return escape(row["calculated"])
     return tr("Indisponible", "Unavailable") if row["verdict"] == "refused" else "—"
 
 
-def _names(names: list[str], total: int, tr: Translate) -> str:
+def formula_html(formula: str) -> str:
+    """A formula with its functions, references and texts told apart."""
+    try:
+        tokens = formula_tokens(formula)
+    except Exception:
+        tokens = []
+    if "=" + "".join(token.value for token in tokens) != formula:
+        return escape(formula)  # Not one that the tokenizer gives back whole.
+    out = ["="]
+    for token in tokens:
+        text = escape(token.value)
+        kind = "fn" if token.type == "FUNC" and token.subtype == "OPEN" else ""
+        if token.type == "OPERAND":
+            kind = {"RANGE": "ref", "TEXT": "str"}.get(token.subtype, "")
+        if kind == "fn":
+            out.append(f'<b class="tok-fn">{text[:-1]}</b>(')
+        else:
+            out.append(f'<span class="tok-{kind}">{text}</span>' if kind else text)
+    return "".join(out)
+
+
+def formula_block(node: dict, tr: Translator) -> str:
+    """The formula as the file holds it, and the canonical one when it differs."""
+    source = node.get("sourceFormula")
+    derived = node.get("canonicalFormula") or node.get("formula")
+    out = []
+    if source:
+        out.append(
+            f"<h3>{tr.ui('source_formula')}</h3><pre>{formula_html(source)}</pre>"
+        )
+    elif "sourceFormula" in node:
+        out.append(f"<p>{tr.ui('source_formula_missing')}</p>")
+    if derived and derived != source:
+        out.append(
+            f"<h3>{tr.ui('canonical_formula')}</h3><pre>{formula_html(derived)}</pre>"
+        )
+    return "".join(out)
+
+
+def image(src: str, title: str, tr: Translator) -> str:
+    """An image fitted to the page, with a box that shows it at its own size."""
+    return (
+        '<div class="shot"><label><input type="checkbox"> '
+        + tr("Taille réelle", "Actual size")
+        + f'</label><div class="frame" tabindex="0"><img loading="lazy" '
+        f'alt="{escape(title)}" src="{escape(src)}"></div></div>'
+    )
+
+
+def value_tiles(
+    saved: tuple[str, str], calculated: tuple[str, str], row: dict, tr: Translator
+) -> str:
+    """Both results side by side, and what separates them."""
+    tiles = "".join(
+        f'<div class="value"><h3>{title}</h3><div class="number">{text}</div></div>'
+        for title, text in (saved, calculated)
+    )
+    difference = ""
+    if row.get("difference"):
+        share = (
+            f" <small>{escape(row['relative'])}</small>" if row.get("relative") else ""
+        )
+        difference = (
+            f'<p class="difference">{tr("Écart", "Difference")} '
+            f"<strong>{escape(row['difference'])}</strong>{share}</p>"
+        )
+    return f'<div class="values">{tiles}</div>{difference}'
+
+
+def _names(names: list[str], total: int, tr: Translator) -> str:
     text = ", ".join(escape(name) for name in names)
     if total > len(names):
-        rest = total - len(names)
-        text += tr(f" et {count(rest, 'autre', 'autres')}", f" and {rest} more")
+        text = tr(
+            "{names} et {n} de plus",
+            "{names} and {n} more",
+            names=text,
+            n=total - len(names),
+        )
     return text
 
 
-def refusals(row: dict, tr: Translate) -> list[str]:
+def refusals(row: dict, tr: Translator) -> list[str]:
     """What stopped the calculation of a cell, in the language of the report."""
-    return [
-        escape(tr(in_french(note), note)) for note in row["reason"].get("refusals", [])
-    ]
+    return [refusal(note, tr) for note in row["reason"].get("refusals", [])]
 
 
-def reason(row: dict, tr: Translate) -> str:
+def refusal(note: str, tr: Translator) -> str:
+    """One remark of the evaluator. Only French translates them."""
+    return escape(in_french(note) if tr.language == "fr" else note)
+
+
+def reason(row: dict, tr: Translator) -> str:
     """One sentence a person can act on. It never claims which side is right."""
     why, code = row["reason"], row["verdict"]
     starts = _names(why.get("starts") or [], why.get("startTotal", 0), tr)
@@ -81,27 +158,50 @@ def reason(row: dict, tr: Translate) -> str:
                 "Recalculez cette cellule pour savoir où l’écart commence.",
                 "Recalculate this cell to know where the difference starts.",
             )
+        elif why["startsHere"] and "limit" in why:
+            text = tr(
+                "Aucune cellule comparée qu’elle lit ne diffère.",
+                "No compared cell it reads differs.",
+            )
         elif why["startsHere"]:
             blind = why["uncompared"]
-            text = (
-                tr(
-                    "Aucune cellule comparée qu’elle lit ne diffère, mais "
-                    + count(blind, "n’a pas", "n’ont pas")
-                    + " de résultat enregistré : l’écart peut en venir.",
-                    "No compared cell it reads differs, but "
-                    + count(blind, "has", "have")
-                    + " no saved result: the difference may come from there.",
+            if blind and why.get("sampled"):
+                text = tr.count(
+                    blind,
+                    "Aucune cellule comparée qu’elle lit ne diffère, mais {n} de "
+                    "ses sources n’a pas été comparée en entier : l’écart peut en "
+                    "venir.",
+                    "Aucune cellule comparée qu’elle lit ne diffère, mais {n} de "
+                    "ses sources n’ont pas été comparées en entier : l’écart peut en "
+                    "venir.",
+                    "No compared cell it reads differs, but {n} of its sources was "
+                    "not compared in full: the difference may come from there.",
+                    "No compared cell it reads differs, but {n} of its sources were "
+                    "not compared in full: the difference may come from there.",
                 )
-                if blind
-                else tr(
+            elif blind:
+                text = tr.count(
+                    blind,
+                    "Aucune cellule comparée qu’elle lit ne diffère, mais {n} n’a pas "
+                    "de résultat enregistré : l’écart peut en venir.",
+                    "Aucune cellule comparée qu’elle lit ne diffère, mais {n} n’ont "
+                    "pas de résultat enregistré : l’écart peut en venir.",
+                    "No compared cell it reads differs, but {n} has no saved result: "
+                    "the difference may come from there.",
+                    "No compared cell it reads differs, but {n} have no saved result: "
+                    "the difference may come from there.",
+                )
+            else:
+                text = tr(
                     "Rien de ce qu’elle lit ne diffère : son résultat enregistré est "
                     "périmé, ou Excel calcule cette formule autrement.",
                     "Nothing it reads differs: its saved result is out of date, or "
                     "Excel calculates this formula differently.",
                 )
-            )
         elif starts:
-            text = tr(f"L’écart commence en {starts}.", f"Starts at {starts}.")
+            text = tr(
+                "L’écart commence en {starts}.", "Starts at {starts}.", starts=starts
+            )
         else:
             text = tr(
                 "Elle lit une autre cellule qui diffère.",
@@ -111,10 +211,12 @@ def reason(row: dict, tr: Translate) -> str:
         notes = refusals(row, tr)
         text = notes[0] if notes else tr("Aucun détail.", "No detail.")
         if why["refusalTotal"] > 1:
-            rest = why["refusalTotal"] - 1
-            text += tr(
-                f" (et {count(rest, 'autre cause', 'autres causes')})",
-                f" (and {count(rest, 'more cause', 'more causes')})",
+            text += " " + tr.count(
+                why["refusalTotal"] - 1,
+                "(et {n} autre cause)",
+                "(et {n} autres causes)",
+                "(and {n} more cause)",
+                "(and {n} more causes)",
             )
     elif code == "missing":
         text = (
@@ -133,6 +235,11 @@ def reason(row: dict, tr: Translate) -> str:
             "Aucun calcul enregistré pour cette révision.",
             "No calculation recorded for this revision.",
         )
+        if why.get("sampled"):
+            text = tr(
+                "Elle n’a pas été calculée : sa valeur est celle du fichier.",
+                "It was not calculated: its value is the one in the file.",
+            )
     elif code == "volatile":
         text = tr(
             "Son résultat change avec la date ou à chaque calcul.",
@@ -152,40 +259,57 @@ def reason(row: dict, tr: Translate) -> str:
         text = tr("Aucun résultat propre.", "No result of its own.")
     if starts and code in {"equal", "missing"}:
         text += " " + tr(
-            f"Elle dépend de {starts}, dont le résultat enregistré diffère.",
-            f"It depends on {starts}, whose saved result differs.",
+            "Elle dépend de {starts}, dont le résultat enregistré diffère.",
+            "It depends on {starts}, whose saved result differs.",
+            starts=starts,
+        )
+    if code in {"different", "missing"} and "limit" in why:
+        text += " " + tr(
+            "Ce dont elle dépend n’a pas été suivi jusqu’au bout : le rapport ne le "
+            "fait que pour {n} nœuds.",
+            "What it depends on was not followed to the end: the report does so for "
+            "{n} nodes only.",
+            n=tr.number(why["limit"]),
         )
     if kept := row.get("linkCache"):
-        books = _names(kept[:3], len(kept), tr)
-        text += " " + tr(
-            f"Calculée avec les valeurs qu’Excel a gardées de {books}, non fourni.",
-            f"Calculated from the values Excel kept of {books}, not supplied.",
-        )
+        text += " " + link_cache(kept, tr)
     if row.get("foundIn"):
         text += " " + tr(
-            f"Trouvée en calculant {escape(row['foundIn'])}.",
-            f"Found while calculating {escape(row['foundIn'])}.",
+            "Trouvée en calculant {cell}.",
+            "Found while calculating {cell}.",
+            cell=escape(row["foundIn"]),
         )
     return text
 
 
-def _trace_line(item: dict, tr: Translate) -> str:
+def link_cache(books: list[str], tr: Translator) -> str:
+    """That a result rests on values kept of workbooks nobody supplied."""
+    return tr(
+        "Calculée avec les valeurs qu’Excel a gardées de {books}, non fourni.",
+        "Calculated from the values Excel kept of {books}, not supplied.",
+        books=_names(books[:3], len(books), tr),
+    )
+
+
+def _trace_line(item: dict, tr: Translator) -> str:
     value = item.get("calculated") or item.get("saved")
     parts = []
     if item.get("label"):
         parts.append(f'<span class="trace-label">{escape(item["label"])}</span>')
     parts.append(f"<code>{escape(item['name'])}</code>")
     if item.get("differs"):
-        parts.append(
-            f'<span class="trace-value">{escape(item.get("saved", ""))} → '
-            f"{escape(value)}</span>" + verdict_pill("different", tr)
-        )
+        if value:  # A copied formula has no single one.
+            parts.append(
+                f'<span class="trace-value">{escape(item.get("saved", ""))} → '
+                f"{escape(value)}</span>"
+            )
+        parts.append(verdict_pill("different", tr))
     elif value:
         parts.append(f'<span class="trace-value">{escape(value)}</span>')
     return " ".join(parts)
 
 
-def trace_list(item: dict, tr: Translate) -> str:
+def trace_list(item: dict, tr: Translator) -> str:
     """The sources of a cell, each one opening on its own."""
     lines = []
     for child in item.get("children", ()):
@@ -201,15 +325,18 @@ def trace_list(item: dict, tr: Translate) -> str:
         else:
             lines.append(f"<li>{line}</li>")
     if more := item.get("more"):
-        rest = tr(
-            f"et {count(more, 'autre cellule lue', 'autres cellules lues')}",
-            f"and {count(more, 'more cell read', 'more cells read')}",
+        rest = tr.count(
+            more,
+            "et {n} autre cellule lue",
+            "et {n} autres cellules lues",
+            "and {n} more cell read",
+            "and {n} more cells read",
         )
         lines.append(f'<li class="muted">{rest}</li>')
     return f'<ul class="trace">{"".join(lines)}</ul>' if lines else ""
 
 
-def trace_body(item: dict, tr: Translate) -> str:
+def trace_body(item: dict, tr: Translator) -> str:
     body = f"<pre>{escape(item['formula'])}</pre>" if item.get("formula") else ""
     if item.get("cut"):
         body += (
@@ -258,35 +385,21 @@ def _ranks(rows: list[dict]) -> dict[str, list[int]]:
     return ranks
 
 
-def _headline(rows: list[dict], omitted: int, tr: Translate) -> str:
+def _headline(rows: list[dict], omitted: int, tr: Translator) -> tuple[str, list[str]]:
     codes = [row["verdict"] for row in rows]
     differing, total = codes.count("different"), len(rows)
     blind = sum(code in {"refused", "missing", "pending", "volatile"} for code in codes)
-    plural = "" if differing == 1 else "s"
-    if differing:
-        title = tr(
-            f"{differing} cellule{plural} sur {total} "
-            f"{'diffèrent' if plural else 'diffère'} du résultat enregistré",
-            f"{differing} of {total} cells {'differ' if plural else 'differs'} "
-            "from the saved result",
-        )
-    else:
-        title = tr("Aucun écart trouvé", "No discrepancy found")
     notes = []
     if omitted:
         notes.append(
             tr(
-                f"Écarts connus non listés ici : au moins {omitted}.",
-                f"Known discrepancies not listed here: at least {omitted}.",
+                "Écarts connus non listés ici : au moins {n}.",
+                "Known discrepancies not listed here: at least {n}.",
+                n=omitted,
             )
         )
     if blind:
-        notes.append(
-            tr(
-                f"Sans comparaison possible : {blind}, le verdict dit pourquoi.",
-                f"Not comparable: {blind}, the verdict says why.",
-            )
-        )
+        notes.append(not_comparable(blind, tr))
     notes.append(
         tr(
             "Seules les cellules calculées dans Linexcel sont comparées ; "
@@ -295,13 +408,41 @@ def _headline(rows: list[dict], omitted: int, tr: Translate) -> str:
             "the rest of the workbook was not checked.",
         )
     )
-    return f'<h2 id="table-title">{title}</h2><p>{" ".join(notes)}</p>'
+    return differing_cells(differing, total, tr), notes
+
+
+def differing_cells(differing: int, total: int, tr: Translator) -> str:
+    if not differing:
+        return tr("Aucun écart trouvé", "No discrepancy found")
+    return tr.count(
+        differing,
+        "{n} cellule sur {total} diffère du résultat enregistré",
+        "{n} cellules sur {total} diffèrent du résultat enregistré",
+        "{n} of {total} cells differs from the saved result",
+        "{n} of {total} cells differ from the saved result",
+        total=total,
+    )
+
+
+def not_comparable(cells: int, tr: Translator) -> str:
+    return tr(
+        "Sans comparaison possible : {n}, le verdict dit pourquoi.",
+        "Not comparable: {n}, the verdict says why.",
+        n=cells,
+    )
 
 
 def discrepancy_table(
-    rows: list[dict], omitted: int, anchors: dict[str, str], tr: Translate
+    rows: list[dict],
+    omitted: int,
+    anchors: dict[str, str],
+    tr: Translator,
+    *,
+    headline: tuple[str, list[str]] | None = None,
 ) -> str:
+    """The rows under a title and its notes: ``headline``, or what the rows say."""
     ranks = _ranks(rows)
+    title, notes = headline or _headline(rows, omitted, tr)
     columns = (
         ("cell", tr("Cellule", "Cell")),
         ("label", tr("Libellé", "Label")),
@@ -310,7 +451,12 @@ def discrepancy_table(
         ("difference", tr("Écart", "Difference")),
         ("result", tr("Verdict", "Verdict")),
     )
-    out = ['<section id="discrepancies">', _headline(rows, omitted, tr)]
+    out = [
+        '<section id="discrepancies">',
+        f'<h2 id="table-title">{title}</h2><p>{" ".join(notes)}</p>',
+    ]
+    if not rows:
+        return "".join([*out, "</section>"])
     if len(rows) > 1:
         orders = (
             ("verdict", tr("Verdict", "Verdict")),

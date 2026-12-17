@@ -1,4 +1,4 @@
-# HTML export
+# HTML reports
 
 ## Selected investigation from the local application
 
@@ -42,61 +42,70 @@ including its embedded captures. No live workspace is required to read it.
 Captures are LibreOffice renderings and can differ from Excel's saved cache.
 The downloaded file contains workbook evidence; choose recipients accordingly.
 
-This bounded report is separate from the full analyzed-workbook viewer below.
+This report holds the cells you chose. The one below holds the whole workbook.
 
-## Standalone HTML (offline)
+## The whole workbook, in one file
+
+`linexcel analyze` writes one HTML file beside the workbook, and so does Python:
+
+```bash
+linexcel analyze workbook.xlsx        # workbook_lineage.html
+```
 
 ```python
 result.save_html("lineage.html")
 ```
 
-Fully offline. Cytoscape.js is embedded, so no internet is needed.
+The file is complete: it needs no server and no network, and can be sent as it is.
+It has the look and the verdicts of the report of `linexcel serve`, and these parts,
+each one left out when there is nothing to say in it:
+
+1. **Discrepancies.** The same table as above, for the formulas of the whole
+   workbook: first the cells whose result differs from the saved one, then those that
+   cannot be calculated, and those without a saved result. It lists 50 cells and says
+   how many it leaves to the lineage. Of a copied formula, five cells at most are
+   compared: `linexcel risks workbook.xlsx --kind stale` compares them all.
+2. **Lineage.** Every node of the analysis: a list, the graph around one of them and
+   its record. See below.
+3. **Workbook overview**, when a model wrote one.
+4. **Sheets.** Size, hidden state, frozen panes, hidden columns, merged ranges,
+   comments, first cells, and the image of the sheet when there is one, with the
+   description a model made of it.
+5. **External workbooks.** Each one with its path, how many formulas read it, and
+   whether it was read or only the values that Excel kept of it.
+6. **Analysis coverage.** How many cells have each verdict, what the analysis left
+   out, and the SHA-256 of the workbook.
+
+All of it reads without JavaScript but the lineage.
+
+## Follow a result in the lineage
+
+Click a cell of the table, or search by address, label or formula. An address finds
+the copied formula that holds the cell: `Sales!J20` opens `Sales!J6:J45`.
+
+- The **graph** shows the chosen node with what it reads on its left and what reads
+  it on its right. **Depth** goes further, up to three links. A node with many links
+  is drawn in part, and the page says so; its record lists them all.
+- The **record** gives the stored formula, and the canonical one when it differs,
+  both results side by side, the value of each part of the formula, the cells
+  compared of a copied formula, the source of a macro or of a query, and the links
+  to follow.
+- Your browser goes **back and forward** through the nodes you opened. **Copy
+  selection link** gives an address that opens the same file at the same node.
+- **Export visible view (PNG)** saves the graph as it is on screen.
 
 ## Focus on a worksheet
 
-For a workbook with many sheets, use the sheet selector in the **Graph** tab
-to focus on one worksheet at a time:
+Choose a sheet in the list above the graph. Its formulas are drawn with the cells of
+other sheets that they read or feed, in dashed cards. For example, if `Summary!B4`
+reads `Sales!D10`, the `Sales` node stays beside it. Filters by kind and by verdict
+combine with it, and the search says how many results they hide.
 
-1. Generate a report with `linexcel analyze workbook.xlsx` and open the HTML file.
-2. Select `Summary` in the sheet selector (substitute a sheet from your workbook).
-3. Inspect the formulas on that sheet. Directly connected nodes from other
-   sheets remain visible and dimmed; unrelated nodes are hidden.
-4. Choose all sheets to restore the broader graph, subject to any other filters.
+Without a filter, a large workbook opens on a map of its sheets, with the number of
+links between them.
 
-For example, if `Summary!B4` reads `Sales!D10`, the `Sales` node remains as
-context when you select `Summary`. This keeps a large graph easier to navigate
-without hiding immediate cross-sheet connections. It does not display every
-transitive dependency automatically.
-
-The selector changes the report's display after analysis. It does not reduce
-workbook loading, change the Excel file, or exclude sheets from analysis.
-To restrict analysis to particular outputs and their upstream lineage, use
-[`--target` or `targets=`](quickstart.md#trace-specific-output-cells).
-
-## Investigating a result
-
-Search returns a list of matching references, formulas and labels. Choose
-whether to search the visible graph or all nodes in the analyzed workbook;
-the latter includes nodes hidden by the current filters. It does not search
-cells omitted from analysis. Use the arrow keys to choose a result, Enter to
-open it and Escape to close the results.
-
-The selected-cell panel keeps the formula, value provenance, decomposition,
-connections and AI explanation together. Copy actions preserve the exact
-reference or formula. Previous/next selection history and selection links
-help return to a finding. "See sheet" opens its presentation context, and the
-return action restores the graph selection, filters and camera.
-
-On dense graphs, start with the immediate neighborhood and expand when
-needed. Hidden-connection counts and the connection list make the reduced
-view explicit. Coverage categories open their corresponding nodes; their
-counts describe graph nodes, including grouped formulas, not individual
-workbook cells. "Export visible view" saves a PNG of the current graph view.
-
-Graph layout, zoom and filtering controls belong to the Graph tab. On narrow
-screens, additional options are in the Options dialog. Formula values and
-source evidence remain separate from AI prose, whose factual claims still
-require verification.
+Filters change what is shown, not what was analysed. To analyse only what feeds some
+results, use [`--target` or `targets=`](quickstart.md#trace-specific-output-cells).
 
 ## With AI documentation
 
@@ -105,6 +114,9 @@ docs = result.document(base_url="http://localhost:11434/v1", model="qwen3.8")
 result.save_html("lineage.html", docs=docs)
 ```
 
+Each text stands in the record of its node, marked as written by a model. Its claims
+are not verified: check them against the formula and the values above it.
+
 ## With screenshots
 
 ```python
@@ -112,9 +124,9 @@ screenshots = result.save_screenshots("screenshots/")
 result.save_html("lineage.html", screenshots=screenshots)
 ```
 
-One image per sheet, keyed by sheet name, so the **Sheets** tab shows each one
-under the sheet it renders. See [screenshots](context.md#screenshots) for the
-flat print-page alternative.
+One image per sheet, keyed by sheet name, so that each one stands under the sheet it
+renders. **Actual size** shows it without reduction. See
+[screenshots](context.md#screenshots) for the flat print-page alternative.
 
 ## In a notebook
 
@@ -123,4 +135,4 @@ flat print-page alternative.
 result
 ```
 
-Renders an isolated iframe with the interactive graph.
+Shows the same report in an isolated frame.

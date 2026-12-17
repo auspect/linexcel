@@ -141,8 +141,7 @@ def test_export_disclosure_is_collapsed_and_quotes_are_literal(browser, size):
     try:
         page.set_content(render_html(graph), wait_until="load")
         assert not errors
-        page.locator("#lin-tab-screenshots").click()
-        root = page.locator(".lin-shot-description .lin-doc")
+        root = page.locator("#pages .ai")
         capture(page, f"export-native-collapsed-{width}.png")
         assert_disclosure(page, root)
         capture(page, f"export-native-expanded-{width}.png")
@@ -172,40 +171,3 @@ def test_serve_recognizes_only_balanced_attribute_free_disclosures(app):
         assert page.locator("#graph-preview script,#graph-preview img").count() == 0
         assert page.evaluate("window.nativeEvidenceInjected || false") is False
     assert not errors
-
-
-@pytest.mark.parametrize("size", [(1440, 900)])
-def test_export_never_activates_unbalanced_attributed_or_fenced_html(browser, size):
-    width, height = size
-    page = browser.new_page(viewport={"width": width, "height": height})
-    errors = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    snippets = [
-        "<details open><summary>Unsafe</summary>\n"
-        "<img src=x onerror=window.nativeEvidenceInjected=true>\n</details>",
-        "<details><summary>Unclosed</summary>\n- Body",
-        "```html\n<details><summary>Code</summary>\n</details>\n```",
-        "<details><summary><script>window.nativeEvidenceInjected=true</script>"
-        "</summary>\n</details>",
-    ]
-    uri = "data:image/png;base64," + base64.b64encode(image_bytes()).decode()
-    try:
-        for markdown in snippets:
-            graph = {
-                "nodes": [],
-                "edges": [],
-                "meta": {
-                    "filename": "Malformed proof",
-                    "stats": {"totalFormulas": 0, "totalNodes": 0, "totalEdges": 0},
-                    "screenshots": {"Proof": [uri]},
-                    "screenshotDocs": {"Proof": markdown},
-                },
-            }
-            page.set_content(render_html(graph), wait_until="load")
-            page.locator("#lin-tab-screenshots").click()
-            root = page.locator(".lin-shot-description .lin-doc")
-            assert root.locator("details,img,script").count() == 0
-            assert page.evaluate("window.nativeEvidenceInjected || false") is False
-        assert not errors
-    finally:
-        page.close()

@@ -85,6 +85,29 @@ def serial_to_date_text(serial: Any, epoch_1904: bool = False) -> str | None:
         return None
 
 
+def serial_to_moment_text(serial: float, epoch_1904: bool = False) -> str | None:
+    """A serial number as ``YYYY-MM-DD HH:MM:SS.mmm``, without what is zero.
+
+    Rounded to the millisecond, as cached times are, which can reach the next
+    day. Day zero of the 1900 calendar has no date: only its time is given.
+    """
+    if not math.isfinite(serial):
+        return None
+    day = math.floor(serial)
+    moment = round((serial - day) * 86_400_000)
+    rolled = moment == 86_400_000
+    if rolled:
+        day, moment = day + 1, 0
+    date = serial_to_date_text(day, epoch_1904)
+    if date is None and day == 60 and rolled:
+        date = "1900-02-29"  # The leap day that only Excel counts.
+    if date is None and day != 0:
+        return None
+    time = (datetime.datetime.min + datetime.timedelta(milliseconds=moment)).time()
+    written = time.isoformat("milliseconds" if moment % 1000 else "seconds")
+    return " ".join(filter(None, (date, written if moment or date is None else "")))
+
+
 def _date_text_of(value: Any) -> str | None:
     if isinstance(value, datetime.datetime):
         return value.date().isoformat()
@@ -593,7 +616,7 @@ def readings_agree(
     One rule, in one place. The report used to hold two: Python compared
     values for the warnings and returned "no difference" for every pair of
     strings, missing a recalculated ``non`` over a stored ``oui``, while the
-    viewer compared the rendered text and called any difference a
+    report compared the rendered text and called any difference a
     disagreement, which is what made a French workbook light up red over
     ``6,7 €``.
 

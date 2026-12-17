@@ -10,9 +10,9 @@ from typing import Any, cast
 
 import pytest
 from openpyxl.comments import Comment
+from report_helpers import lineage, part, record, text_of
 
 from linexcel import ExecutionPolicy, LineageResult, analyze
-from linexcel import viewer as viewer_module
 from linexcel.analyzer import analyze_workbook
 from linexcel.refs import (
     Rect,
@@ -560,23 +560,6 @@ class TestPackageApi:
         assert profile.startswith("-env:UserInstallation=file://")
         assert "linexcel-render-" in profile
 
-    def test_to_html_is_offline_and_self_contained(self, lineage_excel):
-        result = analyze(lineage_excel)
-        html = result.to_html()
-        assert html.startswith("<!doctype html>")
-        # Cytoscape embedded, no network dependency
-        assert "cdn.jsdelivr" not in html
-        assert "cytoscape" in html
-        # the composite formula and its decomposition are in the injected data
-        assert "Summary!B3" in html
-
-    def test_workbook_doc_has_a_separate_html_tab(self, lineage_excel):
-        result = analyze(lineage_excel)
-        html = result.to_html(workbook_doc="# Workbook role\n\nA test overview.")
-        assert "Workbook overview" in html
-        assert "workbookDoc" in html
-        assert "A test overview." in html
-
     @pytest.mark.ai
     def test_build_workbook_dossier(self, lineage_excel):
         from linexcel.aidoc import build_workbook_dossier
@@ -590,22 +573,15 @@ class TestPackageApi:
         ]
         assert dossier["formula_patterns"][0]["cells"] == 100
 
-    def test_screenshot_tab_is_translated_like_the_rest_of_the_viewer(
-        self, lineage_excel
-    ):
-        """The screenshot pane used to hard-code its French heading and the
-        'Page N' labels, so an English report was partly French."""
-        png = "data:image/png;base64,aGVsbG8="
-        html = analyze(lineage_excel).to_html(language="en", screenshots=[png])
-        assert "Aperçu" not in html
-        assert '"page": "Page {n}"' in html
-        assert "_t('page'" in html
-
-    def test_every_language_defines_the_screenshot_page_label(self):
-        from linexcel.i18n import LANGUAGES, UI_STRINGS
-
-        for language in LANGUAGES:
-            assert "{n}" in UI_STRINGS[language]["page"]
+    def test_to_html_is_one_file_about_the_whole_workbook(self, lineage_excel):
+        html = analyze(lineage_excel).to_html(
+            title="Board <pack>\\", workbook_doc="# Workbook role\n\nA test overview."
+        )
+        assert "<h1>Board &lt;pack&gt;\\</h1>" in html
+        assert "A test overview." in part(html, "overview")
+        assert "Summary!B3" in record(html, "c:Summary!B3")
+        assert "Sales" in part(html, "sheets")
+        assert "103 formulas" in text_of(html)
 
     def test_repr_html_wraps_in_data_iframe(self, lineage_excel):
         result = analyze(lineage_excel)
@@ -626,42 +602,6 @@ class TestPackageApi:
         result = analyze(lineage_excel)
         with pytest.raises(ValueError, match="Unsupported language"):
             result.to_html(language='"; alert(1); var x="')
-
-    def test_to_html_without_source_bytes_drops_the_sheet_tab(self, lineage_excel):
-        """A result built without the workbook bytes still renders."""
-        payload = analyze_workbook(lineage_excel, "test.xlsx")
-        result = LineageResult(graph=payload["graph"])
-        html = result.to_html()
-        assert html.startswith("<!doctype html>")
-        assert '"workbookContext": null' in html or '"workbookContext":null' in html
-
-    def test_title_does_not_overwrite_workbook_data(self, lineage_excel):
-        """Placeholders must not be substituted inside the injected graph."""
-        from linexcel.viewer import render_html
-
-        graph = {
-            "nodes": [{"id": "n1", "kind": "cell", "label": "__TITLE__"}],
-            "edges": [],
-            "sheets": [],
-            "meta": {"stats": {}, "warnings": []},
-        }
-        html = render_html(graph, title="Report", language="fr")
-        assert '"label": "__TITLE__"' in html
-        # Matched loosely: this test guards placeholder substitution, not the
-        # heading's markup, and pinning the exact tag makes any top-bar change
-        # look like a data-integrity failure.
-        assert ">Report</h1>" in html
-
-    def test_title_cannot_break_the_embedded_json(self, lineage_excel):
-        """A backslash-terminated title used to truncate the GRAPH literal."""
-        import json
-        import re
-
-        result = analyze(lineage_excel)
-        html = result.to_html(title="report\\")
-        embedded = re.search(r"var GRAPH = (.*?);\n", html, re.S)
-        assert embedded
-        assert json.loads(embedded.group(1))["meta"]["stats"]["totalFormulas"] == 103
 
     @pytest.mark.ai
     def test_document_without_provider_raises_aidocerror(
@@ -708,23 +648,6 @@ class TestLanguages:
         for language, strings in UI_STRINGS.items():
             assert set(strings) == expected, f"{language} key set differs"
 
-    def test_ui_keys_match_what_the_viewer_asks_for(self):
-        """Guards against a key used by the template but defined nowhere."""
-        import re as _re
-
-        from linexcel.i18n import DEFAULT_LANGUAGE, UI_STRINGS
-
-        # The template itself, not the module that loads it: it moved out to
-        # assets/viewer.html once, and reading it through _TEMPLATE means the
-        # check follows it wherever it goes next.
-        source = viewer_module._TEMPLATE
-        used = set(_re.findall(r"_t\('([a-z_]+)'", source))
-        used |= set(_re.findall(r"labelKey: '([a-z_]+)'", source))
-        assert used, "no i18n key found in the viewer template"
-        assert used <= set(UI_STRINGS[DEFAULT_LANGUAGE]), (
-            f"keys used but not defined: {used - set(UI_STRINGS[DEFAULT_LANGUAGE])}"
-        )
-
     def test_placeholders_are_preserved_in_every_translation(self):
         import re as _re
 
@@ -736,21 +659,6 @@ class TestLanguages:
                 assert set(_re.findall(r"\{(\w+)\}", text)) == set(
                     _re.findall(r"\{(\w+)\}", reference[key])
                 ), f"{language}/{key} lost or invented a placeholder"
-
-    @pytest.mark.parametrize("language", ["es", "de", "it", "pt", "nl", "ja", "zh"])
-    def test_each_language_renders(self, lineage_excel, language):
-        html = analyze(lineage_excel).to_html(language=language)
-        assert f"<html lang='{language}'>" in html
-        assert f'"{language}"' in html
-
-    def test_only_the_requested_locale_and_english_are_embedded(self, lineage_excel):
-        """Shipping all nine locales in every report would be dead weight."""
-        from linexcel.i18n import UI_STRINGS
-
-        html = analyze(lineage_excel).to_html(language="ja")
-        assert UI_STRINGS["ja"]["sheets_tab"] in html
-        assert UI_STRINGS["en"]["sheets_tab"] in html
-        assert UI_STRINGS["zh"]["placeholder_title"] not in html
 
     def test_unsupported_language_is_rejected_by_viewer(self, lineage_excel):
         result = analyze(lineage_excel)
@@ -1234,56 +1142,21 @@ class TestHostileCellText:
         wb.save(buf)
         return buf.getvalue()
 
-    @pytest.fixture
-    def hostile_html(self) -> str:
-        return analyze(self._workbook(self.PAYLOADS), "hostile.xlsx").to_html()
-
-    def test_no_payload_can_close_the_script_tag(self, hostile_html):
-        """`<` is escaped everywhere, so no cell can end the graph's script."""
-        assert "</script><script>alert" not in hostile_html
-        assert "<img src=x onerror" not in hostile_html
-        assert "\\u003c/script>" in hostile_html
-
-    def test_the_embedded_graph_still_parses(self, hostile_html):
-        embedded = re.search(r"var GRAPH = (.*?);\n", hostile_html, re.S)
-        assert embedded
-        graph = json.loads(embedded.group(1))
-        assert graph["meta"]["stats"]["totalFormulas"] == len(self.PAYLOADS)
-
-    def test_every_payload_survives_verbatim(self, hostile_html):
-        """Escaping must be reversible: the reader has to see the real text."""
-        embedded = re.search(r"var GRAPH = (.*?);\n", hostile_html, re.S)
-        assert embedded
-        graph = json.loads(embedded.group(1))
-        sheet = graph["meta"]["workbookContext"]["sheets"][0]
-        stored = {
-            value
-            for row in sheet["preview"]
-            for value in row["values"]
-            if isinstance(value, str)
-        }
-        for payload in self.PAYLOADS:
-            assert payload in stored, payload
-
-    def test_line_separators_cannot_break_the_literal(self, hostile_html):
-        """U+2028 is a line terminator to JavaScript but legal inside JSON."""
-        embedded = re.search(r"var GRAPH = (.*?);\n", hostile_html, re.S)
-        assert embedded
-        assert "\u2028" not in embedded.group(1)
-        assert "\\u2028" in embedded.group(1)
-
-    def test_a_payload_cannot_impersonate_a_template_placeholder(self):
-        """`__TITLE__` in a cell must not be substituted with the real title."""
-        html = analyze(self._workbook(["__TITLE__"]), "hostile.xlsx").to_html(
-            title="Real Title"
+    def test_the_reader_sees_every_payload_and_none_of_them_acts(self):
+        html = analyze(self._workbook(self.PAYLOADS), "hostile.xlsx").to_html(
+            title="Real title"
         )
-        embedded = re.search(r"var GRAPH = (.*?);\n", html, re.S)
-        assert embedded
-        assert "__TITLE__" in embedded.group(1)
-        assert "Real Title" not in embedded.group(1)
-
-    def test_a_hostile_comment_author_is_escaped(self, hostile_html):
-        assert "<b>bold</b>" not in hostile_html
+        page = html.split('<script type="application/json"')[0]
+        for payload in self.PAYLOADS[:2]:
+            assert payload not in html, "it could close an element, or open one"
+        assert "<b>bold</b>" not in html
+        shown = text_of(page)
+        for payload in self.PAYLOADS:
+            assert " ".join(payload.split()) in shown, payload
+        data = lineage(html)
+        values = " ".join(node["record"] for node in data["nodes"].values())
+        assert "value is $&amp; and $1" in values
+        assert data["nodes"]
 
 
 @pytest.mark.ai
@@ -2185,8 +2058,7 @@ class TestScreenshotDescriptions:
             screenshots={"Sales": [shot]},
             screenshot_docs={"Sales": "Blue inputs, black formulas."},
         )
-        assert "Blue inputs, black formulas." in html
-        assert '"screenshotDocs"' in html
+        assert "Blue inputs, black formulas." in part(html, "sheets")
 
 
 @pytest.fixture()

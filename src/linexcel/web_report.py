@@ -13,15 +13,19 @@ from typing import Any
 
 from linexcel.discrepancies import discrepancy_rows
 from linexcel.excel_presentation import plain_text
+from linexcel.i18n import Translator
 from linexcel.lazy_store import (
     INDEX_FILENAME,
     WorkbookIndex,
     file_sha256,
     graph_neighborhood,
 )
+from linexcel.report_prose import ai_text, prose
 from linexcel.report_table import (
     calculated_text,
     discrepancy_table,
+    formula_block,
+    image,
     refusals,
     saved_text,
     verdict_pill,
@@ -94,6 +98,21 @@ def normalize_options(options: dict) -> dict:
 
 def _node(node: dict) -> dict:
     return {key: node[key] for key in NODE_FIELDS if key in node}
+
+
+def _description(store, completed, task_id: str, place: int, language: str):
+    """What a model read in a capture, when it was asked in this language."""
+    for task in completed:
+        asked = task.get("options", {})
+        if (
+            task["operation"] == "describe_capture"
+            and asked.get("captureTaskId") == task_id
+            and asked.get("captureIndex") == place
+            and asked.get("language") == language
+            and (result := store._task_result(task))
+        ):
+            return {"model": result.get("model"), "markdown": result.get("markdown")}
+    return None
 
 
 def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
@@ -264,6 +283,9 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
                 "createdAt": task["createdAt"],
                 "path": path.relative_to(project).as_posix(),
                 "sha256": file_sha256(path),
+                "description": _description(
+                    store, completed, task_id, capture_index, options["language"]
+                ),
             }
         )
     snapshot = {
@@ -295,64 +317,36 @@ def _when(timestamp) -> str:
     return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _prose(markdown: str) -> str:
-    """Small safe Markdown subset; all workbook/provider HTML remains text."""
-    from linexcel.ai_validation import strip_claims
-
-    lines = strip_claims(markdown).splitlines()
-    output = []
-    fenced = False
-    table = False
-    for line in lines:
-        if line.lstrip().startswith("```"):
-            if table:
-                output.append("</tbody></table></div>")
-                table = False
-            output.append("</pre>" if fenced else "<pre>")
-            fenced = not fenced
-            continue
-        if fenced:
-            output.append(_escape(line) + "\n")
-            continue
-        if line.strip().startswith("|") and line.strip().endswith("|"):
-            if re.fullmatch(r"[|\s:\-]+", line):
-                continue
-            if not table:
-                output.append('<div class="table-scroll"><table><tbody>')
-                table = True
-            output.append(
-                "<tr>"
-                + "".join(
-                    "<td>" + _escape(c.strip()) + "</td>"
-                    for c in line.strip().strip("|").split("|")
-                )
-                + "</tr>"
+def _limitations(snapshot: dict, tr: Translator) -> str:
+    """How much of the workbook the index holds, and what it never does."""
+    out = ""
+    if count := snapshot.get("nodeCount"):
+        out = (
+            "<p>"
+            + tr(
+                "Le classeur compte {n} cellules, plages et noms ; ce rapport montre "
+                "les cellules choisies et leurs voisines.",
+                "The workbook has {n} cells, ranges and names; this report shows the "
+                "chosen cells and those around them.",
+                n=tr.number(count),
             )
-            continue
-        if table:
-            output.append("</tbody></table></div>")
-            table = False
-        if line.strip():
-            heading = re.match(r"^#{1,6}\s+(.+)$", line)
-            content = _escape(heading[1] if heading else line)
-            content = re.sub(r"`([^`]+)`", r"<code>\1</code>", content)
-            content = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", content)
-            tag = "h3" if heading else "p"
-            output.append(f"<{tag}>{content}</{tag}>")
-    if fenced:
-        output.append("</pre>")
-    if table:
-        output.append("</tbody></table></div>")
-    return "\n".join(output)
+            + "</p>"
+        )
+    if limits := snapshot.get("limitations"):
+        said = "".join(f"<li>{_escape(limit)}</li>" for limit in limits)
+        title = tr("Limites de l’analyse (en anglais)", "Limits of the analysis")
+        out += (
+            f'<details><summary>{title}</summary><ul class="plain" lang="en">{said}'
+            "</ul></details>"
+        )
+    return out
 
 
 def write_report(snapshot: dict, task_root: Path) -> dict:
     """Write static HTML in the isolated worker. No scripts or remote assets."""
-    fr = snapshot["scope"]["language"] == "fr"
+    from linexcel.ai_validation import strip_claims
 
-    def tr(french, english):
-        return french if fr else english
-
+    tr = Translator(snapshot["scope"]["language"])
     output = task_root / "investigation.html"
     project = task_root.parent.parent
     anchors = {r["node"]["id"]: f"cell-{i}" for i, r in enumerate(snapshot["records"])}
@@ -363,7 +357,7 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
 
         emit(
             '<!doctype html><html lang="'
-            + ("fr" if fr else "en")
+            + tr.language
             + '"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta http-equiv="Content-Security-Policy" '
@@ -410,7 +404,9 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 "The cache, engine result and AI documentation are separate "
                 "evidence. An engine result is not Excel certification.",
             )
-            + "</p><details><summary>"
+            + "</p>"
+            + _limitations(snapshot, tr)
+            + "<details><summary>"
             + tr("Identité des sources", "Source identity")
             + "</summary><p>SHA-256: <code>"
             + _escape(snapshot.get("sourceSha256"))
@@ -424,14 +420,6 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
             node = record["node"]
             row = rows[node["id"]]
             calculation = record["calculation"]
-            formula = node.get("sourceFormula")
-            if not formula:
-                formula = node.get("canonicalFormula") or node.get("formula")
-                formula_label = tr(
-                    "Formule dérivée / canonique", "Derived / canonical formula"
-                )
-            else:
-                formula_label = tr("Formule source", "Source formula")
             emit(
                 '<section id="'
                 + anchors[node["id"]]
@@ -443,10 +431,7 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 + verdict_pill(row["verdict"], tr)
                 + "</p>"
             )
-            if formula:
-                emit(
-                    "<h3>" + formula_label + "</h3><pre>" + _escape(formula) + "</pre>"
-                )
+            emit(formula_block(node, tr))
             literal = node.get("kind") == "input"
             non_scalar = node.get("kind") == "range"
             emit(
@@ -642,7 +627,7 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                     )
                 emit(
                     '<div class="prose">'
-                    + _prose(content.get("markdown", ""))
+                    + prose(strip_claims(content.get("markdown", "")))
                     + "</div>"
                 )
                 for warning in content.get("warnings", []):
@@ -691,14 +676,18 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                     "LibreOffice rendering; its values may differ "
                     "from the source cache.",
                 )
-                + '</p><img alt="'
-                + _escape(shot["name"])
-                + '" src="data:image/png;base64,'
+                + "</p>"
             )
+            before, after = image("\0", shot["name"], tr).split("\0")
+            emit(before + "data:image/png;base64,")
             with path.open("rb") as source:
                 while chunk := source.read(3 * 16384):
                     emit(base64.b64encode(chunk).decode("ascii"))
-            emit('"><p>SHA-256: <code>' + shot["sha256"] + "</code></p></section>")
+            emit(after)
+            if said := shot.get("description"):
+                title = tr.ui("ai_vision") + " · " + _escape(said["model"])
+                emit(ai_text(strip_claims(said["markdown"] or ""), title))
+            emit("<p>SHA-256: <code>" + shot["sha256"] + "</code></p></section>")
         emit(coverage + "</main></body></html>")
     return {
         "format": "html",

@@ -12,7 +12,7 @@ a FastAPI server or AI key:
     from linexcel import analyze
     result = analyze("workbook.xlsx")   # -> LineageResult
     result                               # interactive graph in marimo
-    result.save_html("lineage.html")     # standalone offline viewer
+    result.save_html("lineage.html")     # standalone offline report
     result.stats, result.warnings        # metadata
     result.document(base_url=...)        # AI documentation (optional, opt-in)
 """
