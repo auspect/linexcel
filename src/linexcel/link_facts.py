@@ -49,7 +49,10 @@ def reference_facts(formula, books):
     try:
         tokens = formula_tokens(formula)
         operands = [
-            t.value for t in tokens if t.type == "OPERAND" and t.subtype == "RANGE"
+            t.value
+            for t in tokens
+            if t.type == "OPERAND"
+            and (t.subtype == "RANGE" or t.subtype == "ERROR" and "[" in t.value)
         ]
     except Exception:
         # A malformed formula still discloses external workbook markers.

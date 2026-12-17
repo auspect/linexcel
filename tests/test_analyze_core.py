@@ -4,10 +4,16 @@ Same index, same limits, same errors, and the same facts as ``cell``, ``trace``
 and ``calc`` for each cell of its graph.
 """
 
+import io
 import json
+import runpy
+import shlex
+import time
+from pathlib import Path
 
+import formualizer as fz
 import pytest
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.workbook.defined_name import DefinedName
 from test_agent_cli import (  # noqa: F401  (fixtures)
     SPENT,
@@ -19,6 +25,8 @@ from test_agent_cli import (  # noqa: F401  (fixtures)
 )
 from test_calculation_oracle import CASES, OPERATORS, write_books
 
+from linexcel import ExecutionPolicy
+from linexcel.analyzer import analyze_workbook
 from linexcel.cli import main
 from linexcel.contract import Request
 from linexcel.queries import answer
@@ -87,7 +95,10 @@ def test_a_result_is_the_one_that_calc_gives(asked, name, case):
         assert node["notCalculated"].split(": ")[-1][:40] in refusal.message
         return
     assert node["value"] == found["calculated"]["value"]
-    assert node["valueSource"] in {"engine", "external"}
+    # Both say whose kept values a result rests on.
+    assert node.get("linkCache") == found.get("linkCache")
+    sources = {"external-cache"} if "linkCache" in found else {"engine", "external"}
+    assert node["valueSource"] in sources
     verdict = {"same": "equal", "differ": "different", None: "unknown"}
     assert verdict[node.get("cachedAgreement")] == found["comparison"]
 
@@ -196,6 +207,62 @@ def test_following_the_retries_of_analyze_ends_in_a_report(
     assert execution["status"] == "completed" and execution["error"] is None
 
 
+def test_at_the_default_time_limit_no_empty_report_is_written(
+    tmp_path, monkeypatch, capsys
+):
+    """One long sheet, of which the time allowed reads nothing.
+
+    As for the other commands: status 3, what stopped it, and a command that
+    gets further, which here ends.
+    """
+    from linexcel import file_index
+
+    book = Workbook()
+    for row in range(1, 30):
+        book.active.cell(row, 1, row)
+        book.active.cell(row, 2, f"=A{row}*2")
+    book.save(tmp_path / "long.xlsx")
+    monkeypatch.chdir(tmp_path)
+    written = {tmp_path / "long_lineage.html", tmp_path / "graph.json"}
+    argv = ["analyze", "long.xlsx", "--json", "graph.json", "--data-dir", "data"]
+    with monkeypatch.context() as late:
+        # The build has 84 of the 120 seconds: they are gone when it starts.
+        late.setattr(file_index, "wall_clock", lambda: time.time() - 80)
+        assert main([*argv, "--diagnostics", "why.json"]) == 3
+    said = capsys.readouterr()
+    assert not any(path.exists() for path in written)
+    assert "--seconds is 120 s" in said.err and "No report was written" in said.err
+    assert said.out == "" and "Nodes:" not in said.err
+    (retry,) = [line for line in said.err.splitlines() if line.startswith("retry: ")]
+    known = json.loads((tmp_path / "why.json").read_text("utf-8"))
+    assert known["status"] == "timed_out"
+    program, *again = shlex.split(retry.removeprefix("retry: "))
+    assert (program, known["error"]["retry"]) == ("linexcel", [program, *again])
+    assert main(again) == 0
+    assert all(path.exists() for path in written)
+    graph = json.loads((tmp_path / "graph.json").read_text("utf-8"))
+    assert graph["meta"]["stats"]["totalFormulas"] == 29
+
+
+@pytest.mark.parametrize("seconds, said", [(100, "about 143 s"), (2_600, "more than")])
+def test_the_time_advised_is_that_of_the_command_not_of_its_index(seconds, said):
+    """A report leaves its index seven tenths of the time."""
+    from types import SimpleNamespace
+
+    from linexcel.file_index import FileIndexes, Stop
+
+    files = FileIndexes(Request("analyze", "book.xlsx"))
+    files.share = 0.7
+    estimate = {"seconds": seconds, "beyondMaximum": False}
+    index = SimpleNamespace(
+        stopped=Stop("--seconds", 84),
+        store=SimpleNamespace(meta={"importEstimate": estimate}),
+        snapshot=None,
+    )
+    error = files.incomplete(index)
+    assert said in str(error) and error.retry.seconds > 1_000
+
+
 def test_what_a_limit_left_out_of_the_index_is_said_in_the_report(
     agent,  # noqa: F811
     monkeypatch,
@@ -292,3 +359,125 @@ def test_a_name_kept_by_a_sheet_does_not_hide_the_one_of_the_workbook(tmp_path):
     assert ("n:Other!Rate", "c:Other!B1") in edges
     values = {node["id"]: node.get("value") for node in graph["nodes"]}
     assert (values["c:Sheet!B1"], values["c:Other!B1"]) == (20, 50)
+
+
+def _steps(step):
+    if step is not None:
+        yield step
+        for child in step["children"]:
+            yield from _steps(child)
+
+
+@pytest.mark.parametrize("book", ["sales", "stress"])
+def test_each_step_is_what_the_engine_gives_for_its_expression(book):
+    """Read from the file by the engine alone, with no index in between.
+
+    A formula and its sources are calculated together: a source is never taken
+    for a blank because it is a formula of the same report.
+    """
+    root = Path(__file__).parents[1]
+    built = runpy.run_path(str(root / "validation_workbooks.py"))
+    data = built[f"build_{book}_workbook"]()
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    alone = load_workbook(io.BytesIO(data))
+    for sheet in alone.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type == "f" and ".xlsx]" in str(cell.value):
+                    cell.value = None  # The engine takes no file with a link.
+    stream = io.BytesIO()
+    alone.save(stream)
+    engine = fz.Workbook.from_bytes(stream.getvalue())
+    compared, wrong = 0, []
+    for node in graph["nodes"]:
+        for step in _steps(node.get("steps")):
+            value, expression = step["value"], step["expr"]
+            if not step["evaluated"] or not isinstance(value, (int, float)):
+                continue
+            if "[" in expression:
+                continue  # A table or another workbook: the index reads them.
+            # A place of its own, on the sheet the expression is written for.
+            place = node["sheet"], 9_999, 99
+            engine.set_formula(*place, "=" + expression)
+            found = engine.evaluate_cell(*place)
+            if not isinstance(found, (int, float)):
+                continue  # A date, or what only the index resolves.
+            compared += 1
+            if found != pytest.approx(value):
+                wrong.append((node["label"], expression, value, found))
+    assert not wrong
+    assert compared > {"sales": 15, "stress": 25}[book]
+
+
+def test_sources_come_in_the_order_the_formula_reads_them():
+    book = Workbook()
+    sheet, other = book.active, book.create_sheet("Other")
+    sheet.title = "S"
+    for row in range(1, 21):
+        sheet.cell(row, 1, row)
+        sheet.cell(row, 3, f"=A{row}*{row}+{row}")
+        other.cell(row, 1, row)
+    book.defined_names.add(DefinedName("Rate", attr_text="Other!$A$9"))
+    sheet["E1"] = "=SUM(C5:C14)"
+    sheet["E2"] = "=A11+C3+Rate+A2+SUM(C9:C11)+Other!A3+C1"
+    for row in range(1, 12):
+        sheet.cell(row, 7, f"=C{row}+A{row}+Other!A{row}")
+    stream = io.BytesIO()
+    book.save(stream)
+    graph = analyze_workbook(
+        stream.getvalue(), execution=ExecutionPolicy(isolated=False)
+    )["graph"]
+
+    def sources(target):
+        return [e["source"] for e in graph["edges"] if e["target"] == target]
+
+    assert sources("c:S!E1") == [f"c:S!C{n}" for n in range(5, 15)]
+    assert sources("c:S!E2") == [
+        *("i:S!A11", "c:S!C3", "n:Rate", "i:S!A2"),
+        *("c:S!C9", "c:S!C10", "c:S!C11", "i:Other!A3", "c:S!C1"),
+    ]
+    # What the other copies read is beside what the first one does.
+    copied = [f"c:S!C{n}" for n in range(1, 12)]
+    assert sources("g:S!G1#11") == [*copied, "i:S!A1:A11", "i:Other!A1:A11"]
+
+
+def test_the_overview_knows_the_size_and_the_formulas_of_each_sheet():
+    from linexcel.aidoc import build_workbook_dossier
+
+    root = Path(__file__).parents[1]
+    built = runpy.run_path(str(root / "validation_workbooks.py"))
+    data = built["build_sales_workbook"]()
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    sheets = {
+        sheet["name"]: (*sheet["dimensions"].values(), sheet["formula_cells"])
+        for sheet in build_workbook_dossier(graph)["sheets"]
+    }
+    book = load_workbook(io.BytesIO(data))
+    assert sheets == {
+        sheet.title: (
+            max(c.row for r in sheet.iter_rows() for c in r if c.value is not None),
+            max(c.column for r in sheet.iter_rows() for c in r if c.value is not None),
+            sum(c.data_type == "f" for r in sheet.iter_rows() for c in r),
+        )
+        for sheet in book.worksheets
+    }
+    assert sum(formulas for *_, formulas in sheets.values()) == 50
+
+
+def test_a_step_reads_the_result_of_the_formula_it_names():
+    """``C6*RebateRate`` read 0 for a C6 that is a formula, beside a right total."""
+    root = Path(__file__).parents[1]
+    built = runpy.run_path(str(root / "validation_workbooks.py"))
+    data = built["build_sales_workbook"]()
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    shown = {
+        step["expr"]: step["value"]
+        for node in graph["nodes"]
+        if node["id"] in {"c:Summary!C8", "c:Summary!C9", "c:Summary!C10"}
+        for step in _steps(node["steps"])
+    }
+    assert shown["C6 * RebateRate"] == pytest.approx(46_897.9)
+    assert shown["C8 * Assumptions!$D$8"] == pytest.approx(60_034)
+    assert shown["C8 - C6 * RebateRate"] == pytest.approx(876_702.1)
+    assert shown["C8 / C6"] == pytest.approx(923_600 / 1_339_940)
+    assert shown["SUM(Sales!$J$6:$J$45)"] == pytest.approx(1_339_940)

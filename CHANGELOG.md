@@ -63,6 +63,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind one of them. `calc` calculates one cell in an isolated process and
   compares the result with the saved one; a cell it cannot calculate exits with
   status 3 and keeps its formula and saved value.
+- The header of `linexcel serve` has a **Report (N)** button, which counts the
+  cells chosen for the investigation report. **Add to report** puts a cell in
+  it without leaving the cell, and becomes **Remove from
+  report**. The button opens the list, where a cell is removed or added by its
+  reference; a reference that is not in the workbook is refused at once. The
+  list is kept in the browser, for each workbook. It replaces a text box to
+  fill with one exact reference per line.
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
   any agent, that changes it.
 - Build-time `llms.txt` and per-page rendered Markdown (`.../index.md`) via
@@ -109,22 +116,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `OFFSET` and `INDIRECT` are linked to the cells they lead to, and an unrelated
     link to another workbook no longer keeps them from being calculated.
   - A formula that `calc` refuses keeps its saved value, where `analyze` gave a
-    result of its own. That is one that reads a workbook that was not supplied, even
-    when Excel kept a value of it; a sheet or a name that does not exist; a function
-    the engine lacks, which was `#NAME?`; an implicit intersection that does not give
-    the saved result; a circular reference that does not converge.
+    result of its own. That is one that reads a sheet or a name that does not exist;
+    a function the engine lacks, which was `#NAME?`; an implicit intersection that
+    does not give the saved result; a circular reference that does not converge, or
+    does only from its saved values.
+  - These gave a right result and are refused too, as by `calc`: a range with a
+    computed end, such as `A1:INDEX(A:A,5)` or `A1:OFFSET(A1,4,0)`; an `OFFSET` whose
+    size is a function, as in `OFFSET(A1,0,0,COUNTA(A:A),1)`, also behind a defined
+    name; `CELL`, `SHEET` and `SHEETS`; an array formula that depends on more than
+    20,000 formulas. Each says why in `notCalculated`, which the report shows.
   - Typed values have the `valueSource` `file`, not `engine`: they are read, not
     calculated. `formula` is spelled as in the file, not as the engine rewrites it.
   - What a copied formula reads in another workbook is one node for all its cells,
     such as `x:[Rates.xlsx]Data!A1:A40`.
+  - Each sheet of `meta.stats.sheets` also has its `formulas` and `inputs`.
+  - The warning about long dependency chains is gone: chains of any length are
+    followed.
   - `meta.execution` has the `error` that stopped the analysis, with the command to
     run next, and `phaseSeconds`. They replace `failure`, `diagnostic`, `operation`,
     `attempts` and `phaseMetrics`.
 - `linexcel analyze` and `linexcel.analyze()` still stop after 120 seconds, and their
   memory is a quarter of the machine's, at least 1,024 MiB, as for the other commands.
   A command that a limit stops names the limit, prints the command that allows more,
-  writes what it has and exits with status 3. `--analysis-seconds` is still accepted
-  for `--seconds`.
+  writes what it has and exits with status 3. When it has nothing, it writes no
+  report. `--analysis-seconds` is still accepted for `--seconds`.
+- The first analysis of a very large workbook builds its index and takes longer than
+  before: a million copied formulas no longer fit in 120 seconds. The message says how
+  much time to allow. The next commands about the same workbook reuse the index.
 - A second `linexcel analyze` of the same workbook reuses its index, as do the
   questions that follow.
 - Building the index of a workbook is three to ten times faster, in `linexcel index`,
@@ -139,6 +157,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An import keeps less time in reserve, since the analysis is faster, and more for
   its last steps: 30 µs for each formula read instead of 20 when that exceeds
   5 seconds. `linexcel analyze` gives its index 80% of its time instead of 70%.
+- `linexcel calc` and `linexcel serve` calculate a formula that reads a workbook that
+  was not supplied from the values Excel kept of it, as `linexcel analyze` does, and
+  say so: `linkCache` names the workbooks, the coverage of `calc` is not complete,
+  and the report and the application tell it beside the result. Such a result has
+  the `valueSource` `external-cache` in the graph. Without a kept value for every
+  cell that is read, the formula is still refused, and the first missing cell named.
+  This also holds for a link through a defined name, which can now be calculated
+  from a supplied workbook too.
 - Continuous integration no longer runs the tests on macOS, and the browser
   tests, the layout invariants and the validation scripts no longer check phone
   sizes (390 px and narrower). Linux (Python 3.11 to 3.14) and Windows are
@@ -148,10 +174,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the macOS memory limit is not tested.
 - The web application has three views instead of seven tabs. **Lineage** holds
   the graph of a cell, the map of the sheets and the list of cells, beside one
-  record of the selected cell; **Sheets** holds the value grid, Datasette and
+  record of the selected cell; **Sheets** holds the sheet grid, Datasette and
   the sheet images; **Health** holds diagnostics, operations and the optional AI
   overview of the workbook. Settings move to the header. A link with
   `tab=nodes` opens the list of cells.
+- The **Sheet grid**, which was called *Browse data with Datasette*, shows its
+  values whole. A column is at least 88 px wide and widens until its numbers
+  and dates fit; `$70,728,469.49` read `$70,728,4`. Negative amounts and
+  accounting formats read as in Excel (`-$12.00`, `(1,235)`), and a number
+  without a format keeps the 15 digits Excel keeps, not `18574926.910000008`.
 - A dialog, opened from the name of the workbook in the header, replaces the
   280 px sidebar: it switches between workbooks, imports one and shows the
   storage in use.
@@ -170,10 +201,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distance from the target cell (breadth-first in `evaluate_node` as well as in
   the browser, so direct hop-1 sources always precede deeper leaves even past
   the 200-step presentation cap).
-- The investigation report of `linexcel serve` uses the colours, type sizes and
-  corner radii of the application: framed tables, monospaced formulas and cell
-  names, links to the selected cells as a row of buttons, and detailed evidence
-  that scrolls inside its frame. Its content is unchanged.
+- The investigation report of `linexcel serve` opens on a table of discrepancies:
+  for each cell its label, the expected (saved) and the computed value as the
+  workbook displays them, the difference and a verdict. One sentence says where
+  the difference starts, or why there is nothing to compare, and opens the trace
+  of the cell, source by source. The report left these discrepancies out. It
+  also lists those that a calculation met in cells nobody chose, and says how
+  many it leaves out. The table sorts by verdict, amount, percentage or place,
+  still without JavaScript.
+  The report uses the colours, type sizes and corner radii of the application.
+- A targeted calculation records which of the cells it read differ from their
+  saved result and where the differences start, in the `differences` field of
+  the result.
 - Workspace search (`graph_page` and the in-memory fallback) indexes
   `nearbyLabels` (row labels, column headers, merged headings, table headers
   and single-cell defined names) and formatted or rounded numeric values,
@@ -185,19 +224,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   incomplete) in both the Nodes list and Graph search popover whenever a label
   or table cap is reached.
 
+### Deprecated
+
+- Six names of the Python API still work and give a `DeprecationWarning` that names
+  what to use instead. linexcel 2.0 will remove them:
+  - `LineageResult.engine`: read the values of `result.nodes`, or run
+    `linexcel calc`.
+  - `ExecutionPolicy(memory_retries=...)`: allow more with `memory_mb`. It now gives
+    a smaller graph with the saved values when the calculations take too much memory.
+  - `max_cells_per_sheet` of `linexcel.analyze()`: use `max_nodes_per_sheet`.
+  - `max_chain_depth` and `max_dense_cells` of `linexcel.analyze()`: use the limits
+    of `ExecutionPolicy`. They are accepted but no longer do anything, as their
+    warning says, for the reader they bounded is gone.
+  - `linexcel.analyzer.inspect_workbook()`: run `linexcel inspect`.
+
 ### Removed
 
-- `ExecutionPolicy(memory_retries=...)` and `--memory-retries`: the sample of cells
-  they read after a memory failure is no longer needed, for `linexcel cell` reads
-  any cell. `ExecutionPolicy(isolated=False)` works in the process of the caller, and
-  `LineageResult.engine`, the live engine it gave, is gone.
-- The limits `max_cells_per_sheet`, `max_chain_depth` and `max_dense_cells` of
-  `linexcel.analyze()`, which bounded the reader it no longer has, and
-  `linexcel.analyzer.inspect_workbook()`. `linexcel inspect` says what a file
-  declares.
+- The option `--memory-retries` of `linexcel analyze`: the sample of cells it read
+  after a memory failure is no longer needed, for `linexcel cell` reads any cell.
 
 ### Fixed
 
+- A reference that Excel lost is an error and nothing else. `#REF!A1`, left by a
+  deleted sheet, is no longer taken for the cell `A1` of the sheet that holds the
+  formula, in `trace`, `cell`, `serve` and the report. A formula with `Data!#REF!`,
+  left by deleted cells, is calculated: `=IFERROR(Data!#REF!,0)` gives 0.
+- The report compares with the saved value a result that rests on another workbook,
+  supplied or not: a stale total is marked, and is among **Discrepancies only**.
 - `linexcel trace` no longer calls its answer complete when a formula reads all
   between two references and a function gives one of them, as
   `INDEX(A:A,1):INDEX(C:C,9)` reads column B. For `A1:INDEX(C:C,9)` it now lists `A1`.

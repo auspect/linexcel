@@ -57,7 +57,8 @@ DYNAMIC = (
     Case("F1", "=OFFSET(F2,1,0)", 42, ("S!F2", "S!F3")),
     Case("F4", '=INDIRECT("A5")', 5, ("S!A5",)),
 )
-LINK = Case("C5", "='[1]Rates'!A1+1", 8, (EXTERNAL,), 8, refusal="rates.xlsx")
+# From the 7 that the file keeps of it, or the 9 of the supplied workbook.
+LINK = Case("C5", "='[1]Rates'!A1+1", 8, (EXTERNAL,), 8)
 BOOK = (
     Case("B1", "=SUM(A1:A3)", 6, RANGE, 6),
     Case("B2", "=B1*2", 12, ("S!B1",), 999),
@@ -99,7 +100,7 @@ SHADOW = (
 CASES = {
     "book": BOOK,
     "dynamic": DYNAMIC,
-    "supplied": (replace(LINK, value=10, refusal=None),),
+    "supplied": (replace(LINK, value=10),),
     "implicit": (LEGACY,),
     "cached": (replace(LEGACY, saved=3),),
     "shadow": SHADOW,
@@ -331,7 +332,14 @@ def test_analyze_formula_and_result(report, name, case):
         assert case.refusal in node["notCalculated"]
         return
     assert node["value"] == case.value
-    assert node["valueSource"] == ("external" if EXTERNAL in case.sources else "engine")
+    if EXTERNAL not in case.sources:
+        assert node["valueSource"] == "engine"
+    elif name == "book":
+        assert node["valueSource"] == "external-cache"
+        assert node["linkCache"] == ["rates.xlsx"]
+    else:
+        assert node["valueSource"] == "external"
+        assert "linkCache" not in node
     assert node["valueKind"] == ("error" if case.value == "#DIV/0!" else "value")
     if case.saved is not None:
         assert node["cachedAgreement"] == (

@@ -97,6 +97,37 @@ def test_report_freezes_bounded_evidence_and_escapes_html(report_project):
     assert "Sheet!A451" not in document  # outside the explicitly bounded context
 
 
+def test_report_names_the_workbook_whose_kept_values_a_result_used(tmp_path):
+    from test_external import _link, linked_workbook
+
+    book = linked_workbook(
+        {"A1": "='[1]Data'!B1+1"}, [_link("Rates & co.xlsx", "Data", {"B1": 7})]
+    )
+    app = create_app(tmp_path, resolve_user=lambda env: env.get("user"))
+    try:
+        content = {"name": "linked.xlsx", "data": base64.b64encode(book).decode()}
+        _, raw, _ = request(app, "POST", "/api/projects", {"workbook": content})
+        created = json.loads(raw)
+        wait(app.store, created["task"]["id"])
+        pid = created["project"]["id"]
+        owner = app.store.tasks[created["task"]["id"]]["owner"]
+        wait(app.store, app.store.submit(owner, pid, "evaluate", "S!A1", {})["id"])
+        for language, said in (
+            ("en", "Calculated from the values Excel kept of it: "),
+            ("fr", "Calculé avec les valeurs qu’Excel en a gardées : "),
+        ):
+            with app.store.lock:
+                options = {"nodeIds": ["S!A1"], "language": language}
+                snapshot = prepare_report(app.store, owner, pid, options)
+            root = app.store.project_path(owner, pid) / "tasks" / f"report-{language}"
+            root.mkdir()
+            file = write_report(snapshot, root)["file"]
+            document = (root / file).read_text(encoding="utf-8")
+            assert f"{said}Rates &amp; co.xlsx" in document
+    finally:
+        app.close()
+
+
 def test_report_rejects_missing_node_and_foreign_project(report_project):
     app, owner, pid = report_project
     with pytest.raises(APIError, match="introuvable"):
@@ -144,7 +175,9 @@ def test_report_reads_as_file_without_javascript_or_network(report_project, tmp_
                 context.on("request", lambda request: requests.append(request.url))
                 page = context.new_page()
                 page.goto(Path(tmp_path / result["file"]).as_uri())
-                assert page.locator("h2").first.inner_text() == "Sheet!B1"
+                chosen = page.locator("h2", has_text="Sheet!B1")
+                chosen.scroll_into_view_if_needed()
+                assert chosen.is_visible()
                 assert page.locator("body").bounding_box()["width"] == width
                 assert all(url.startswith("file:") for url in requests)
                 context.close()

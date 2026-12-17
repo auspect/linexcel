@@ -72,7 +72,8 @@ with a tool that waits as long or in the background.
 retry: linexcel analyze workbook.xlsx --json graph.json --seconds 3600
 ```
 
-It still writes what it has, without starting AI or screenshots, and exits with
+It still writes what it has, without starting AI or screenshots, and no report when
+it has nothing. It exits with
 status 3. `meta.execution.error` of the JSON holds the same message, limit and
 command. Status 2 means that the request or the file must change, and 130 that
 the command was interrupted. See [execution](execution.md).
@@ -280,11 +281,18 @@ changes each time, as with `RAND` or `TODAY`.
 
 An Excel error such as `#DIV/0!` is a result like another, with status 0. When
 the cell cannot be calculated, because of a function the engine does not have,
-a workbook that was not supplied, a circular reference without iteration, or
+a missing sheet or name, a circular reference without iteration, or
 more than 20,000 formulas to calculate, the command exits with status 3 and the
 code `unsupported`. The message says what is missing, and `known` gives the
 formula and the saved value. When only a build that ran out of time is in the
 way, the error is the `limit` of that build, and its `retry` reads the rest.
+
+A formula that reads a workbook that was not supplied is calculated from the values
+Excel kept of it in the file. `linkCache` then names the workbooks, and
+`coverage.complete` is false: those values can be older than the workbook. Supply it
+with `--refs-dir` to calculate from its present content. When the file does not keep
+every cell the formula reads, the result is refused and the message names the first
+one that is missing.
 
 ### Pages
 
@@ -397,12 +405,12 @@ unreadable workbook, a contradictory pair of options), and `130` on Ctrl-C.
 
 | Option | |
 |---|---|
-| `--refs-dir DIR` | Folder holding the workbooks this one links to, and the add-ins whose VBA it calls. Without it a cell reading another file is named, never resolved. See [Other workbooks](coverage.md#other-workbooks). |
+| `--refs-dir DIR` | Folder holding the workbooks this one links to, and the add-ins whose VBA it calls. Without it a formula reading another file is calculated from the values Excel kept of that file, if any, and says so. See [Other workbooks](coverage.md#other-workbooks). |
 | `--screenshots DIR` | Render each sheet to a PNG and show it in the report. Needs LibreOffice and Poppler; see [Screenshots](context.md#screenshots). |
 | `-v`, `--verbose` | Progress while it runs, and per-phase timing, on stderr. |
 | `--time-budget SECONDS` | Ceiling on the step-by-step decomposition (default 300). Past it, cells keep their values and lose only their breakdown, and the report says so. |
-| `--target SHEET!A1` | Trace the static upstream lineage of this cell without requesting global recalculation. Repeatable; comma-separated cells are accepted, with Excel quotes around sheet names containing commas (`'Costs, FY26'!A1`). Only relevant names, VBA and Power Query context remain. Dynamic references (INDIRECT/OFFSET) or a truncated trace can cause the engine to evaluate dependencies omitted from the graph; the report states this limitation. |
-| `--dry-run` | Say what the file declares: sheets, declared size, linked workbooks and the ceilings that will apply. Stop without analysing it. |
+| `--target SHEET!A1` | Keep only what this cell depends on, through `INDIRECT` and `OFFSET` too when the file says where they lead. Repeatable; comma-separated cells are accepted, with Excel quotes around sheet names containing commas (`'Costs, FY26'!A1`). Only relevant names, VBA and Power Query context remain. |
+| `--dry-run` | Say what the file declares: sheets, the area each declares, linked workbooks and the time limit. Stop without analysing it. |
 
 ## Lazy application
 

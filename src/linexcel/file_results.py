@@ -87,6 +87,8 @@ def _step(
         result = _evaluate_index(store, node_id, _MAX_CLOSURE, readings=readings)
         # Its steps weigh far more than what is shown of it.
         shown = {k: result.get(k) for k in ("nodeId", "value", "valueKind")}
+        if result.get("linkCache"):
+            shown["linkCache"] = result["linkCache"]
         if result["status"] != "completed":
             settled[node_id] = "refused"
             refused.append((node_id, str(result["diagnostics"][0])))

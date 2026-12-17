@@ -891,7 +891,7 @@
     // that means "the file's own value" elsewhere would claim a reading here.
     volatile: { labelKey: 'value_volatile',  descKey: 'value_volatile_desc',  color: PALETTE.grey },
     external: { labelKey: 'value_external',  descKey: 'value_external_desc',  color: PALETTE.orange },
-    'external-cache': { labelKey: 'value_external', descKey: 'value_external_desc', color: PALETTE.orange }
+    'external-cache': { labelKey: 'external_read_cache', descKey: 'value_external_cache_desc', color: PALETTE.orange }
   };
   // How far each linked workbook was followed, in the order of decreasing
   // certainty: read for real, taken from the cache Excel left behind, or not
@@ -3097,7 +3097,10 @@
     // the displayed value *is* the stored one, and a second identical column
     // would claim a corroboration that never happened.
     var stored = !!STORED_SOURCES[src];
-    var comparable = hasValue && hasCached && src === 'engine';
+    // A result that rests on another workbook is compared by Python, as any
+    // other: a stale total is no less stale for it.
+    var linked = (src === 'external' || src === 'external-cache') && !!o.cachedAgreement;
+    var comparable = hasValue && hasCached && (src === 'engine' || linked);
     return {
       source: src, shown: shown, hasValue: hasValue, engineRead: engineRead,
       file: stored ? shown : cached,
@@ -3116,6 +3119,15 @@
     };
   }
 
+  // The workbooks not supplied of which Excel kept the values used here: a
+  // result says so however far it is from the link, on any sampled cell.
+  function keptBooks(n) {
+    var names = {};
+    [n].concat(n.samples || []).forEach(function (o) {
+      (o.linkCache || []).forEach(function (name) { names[name] = true; });
+    });
+    return Object.keys(names).sort();
+  }
   // The value section. The card lays the two provenances side by side and
   // states the verdict — agreement included, because saying nothing reads as
   // "unknown" rather than as "they match". A stretched group is shown one row
@@ -3167,8 +3179,13 @@
     // would only repeat the column header in the singular, so it is kept for
     // the states a header cannot express: a file reading, or a guarded one.
     var src = SRC[main.engineRead ? 'engine-read' : main.source];
-    if (src && !(rows.length && main.source === 'engine'))
+    var kept = keptBooks(n);
+    if (kept.length)
+      sv.appendChild(el('p', 'lin-hint', _t('value_external_cache_desc', { books: kept.join(', ') })));
+    else if (src && !(rows.length && main.source === 'engine'))
       sv.appendChild(el('p', 'lin-hint', _t(src.descKey)));
+    if (n.notCalculated)
+      sv.appendChild(el('p', 'lin-hint', _t('value_not_recalc') + ' · ' + n.notCalculated));
     // Only one column carries a figure: name the reason rather than let the
     // reader take the empty half for a bug or for a disagreement.
     if (!rows.length && !comparable.length && main.source === 'engine')

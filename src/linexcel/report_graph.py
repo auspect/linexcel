@@ -89,6 +89,11 @@ class Limits:
 
     nodes: int = DEFAULT_NODES
     nodes_per_sheet: int = MAX_NODES_PER_SHEET
+    #: Of each sheet, row by row, those whose formulas are drawn: an option of
+    #: the Python API that linexcel 2.0 removes.
+    cells_per_sheet: int | None = None
+    #: ``False`` shows saved values only.
+    calculate: bool = True
     #: Asked between two calculations: results first, then their parts.
     out_of_time: Callable[[], bool] = lambda: False
     steps_out_of_time: Callable[[], bool] = lambda: False
@@ -127,6 +132,8 @@ def run(
         Limits(
             DEFAULT_NODES if asked[0] is None else asked[0],
             MAX_NODES_PER_SHEET if asked[1] is None else asked[1],
+            question.get("cellsPerSheet"),
+            not question.get("savedOnly"),
             out_of_time,
             steps_over,
         ),
@@ -180,6 +187,7 @@ class _Report:
         self.omissions: list[dict[str, Any]] = []
         self.kept: list[_Group] = []
         self._owner: dict[str, str] = {}
+        self._first: dict[str, Rect] = {}
         self._reached: set[str] | None = None
         self._named: dict[str, str] = {}
         self._extents: dict[str, Cell] = {}
@@ -192,7 +200,10 @@ class _Report:
     def select(self) -> None:
         """The formulas that get a node of their own, the most copied first."""
         by_sheet: dict[str, list[_Group]] = defaultdict(list)
-        for group in self._groups():
+        groups = self._groups()
+        if self.limits.cells_per_sheet is not None:
+            groups = self._among_first_cells(groups, self.limits.cells_per_sheet)
+        for group in groups:
             by_sheet[group.sheet].append(group)
         for groups in by_sheet.values():
             groups.sort(key=lambda group: (-group.count, group.first))
@@ -206,6 +217,7 @@ class _Report:
                 group.first = self._samples(group)[0]
                 group.id = group.name
                 self.kept.append(group)
+                self._first[group.id] = Rect(sheet, *group.first, *group.first)
             if left := groups[kept:]:
                 self._leave_out(sheet, left, kept < self.limits.nodes_per_sheet)
             for group in groups:
@@ -275,6 +287,52 @@ class _Report:
             group.first = group.cells[0]
             yield group
 
+    def _among_first_cells(
+        self, groups: Iterable[_Group], most: int
+    ) -> Iterator[_Group]:
+        """The formulas among the first cells of their sheet, row by row.
+
+        What targets read is wherever it is: it is counted, and taken whole.
+        """
+        left: Counter[str] = Counter()
+        counted: Counter[str] = Counter()
+        for group in groups:
+            cells = group.cells or list(self.store.copies(group.pattern))
+            if self.targets:
+                counted[group.sheet] += len(cells)
+                if counted[group.sheet] > most:
+                    raise ValueError(
+                        f"Sheet '{group.sheet}' has more than max_cells_per_sheet="
+                        f"{most:,} formulas that the targets read: raise the limit to "
+                        "keep the complete traced lineage"
+                    )
+                yield group
+                continue
+            rows, rest = divmod(most, self._extent(group.sheet)[1])
+            within = [c for c in cells if c <= (rows, 1 << 14) or c <= (rows + 1, rest)]
+            left[group.sheet] += len(cells) - len(within)
+            if within:
+                patterns = self._patterns_of(group)
+                kept = _Group(
+                    group.sheet, len(within), within[0], group.r1c1, cells=within
+                )
+                self._alone[id(kept)] = patterns
+                yield kept
+        for sheet, cells in left.items():
+            if cells:
+                self.warnings.append(
+                    f"Sheet '{sheet}': {cells} formulas lie past its first {most:,} "
+                    "cells (max_cells_per_sheet) and are missing from the lineage"
+                )
+                self.omissions.append(
+                    {
+                        "phase": "extraction",
+                        "reason": "cell_limit",
+                        "sheet": sheet,
+                        "omittedFormulaCount": cells,
+                    }
+                )
+
     def _patterns_of(self, group: _Group) -> list[str]:
         return [group.pattern] if group.pattern else self._alone[id(group)]
 
@@ -332,14 +390,15 @@ class _Report:
         cells: dict[str, list[Cell]] = defaultdict(list)
         areas: dict[str, list[Bounds]] = defaultdict(list)
         outside: dict[str, list[tuple[Rect, str, dict[str, Any]]]] = defaultdict(list)
+        order = _Order(self, group)
         # Here, in the order of the file; its values come last.
         self.nodes[group.id] = {"id": group.id, "kind": "cell", "label": group.id}
         spans: list[tuple[str | None, str, str | None]] = []
         for kind, source, owner in chain(self._read_by(group), _drained(spans)):
             if kind == "cell" and owner in self._owner:
-                self._link(self._owner[owner], group.id)
+                order.formula(self._owner[owner])
             elif kind == "name":
-                self._link(self._name(source), group.id, "name")
+                order.named(source, self._name(source), "name")
             elif kind in {None, "input", "array_result"} and not _foreign(source):
                 sheet, cell = _located(source)
                 cells[sheet].append(cell)
@@ -354,9 +413,9 @@ class _Report:
                 elif group.count > 1 and (rect := _written_place(source, node)):
                     outside[rect.sheet or ""].append((rect, source, node))
                 else:
-                    self._link(self._outside(source, node), group.id)
+                    order.named(source, self._outside(source, node))
         for written in self._unresolved_in(group):
-            self._link(self._outside(written, {}), group.id)
+            order.named(written, self._outside(written, {}))
         along = self._along(group)
         for sheet in dict.fromkeys([*cells, *areas]):
             # What is copied down reads each column apart, as it is written.
@@ -368,7 +427,8 @@ class _Report:
                 singles = _runs([cell[:2] for cell in alone], along)
             places, approximate = self._few([*singles, *wide], group, sheet)
             for place in places:
-                self._reads(Rect(sheet, *place), group.id, approximate=approximate)
+                rect = Rect(sheet, *place)
+                order.area(rect, self._within(rect), approximate)
         for sheet, found in outside.items():
             named = {(r.r1, r.c1, r.r2, r.c2): (name, node) for r, name, node in found}
             lone = [place[:2] for place in named if place[:2] == place[2:]]
@@ -376,8 +436,10 @@ class _Report:
             places, approximate = self._few([*_runs(lone, along), *wide], group, sheet)
             for place in places:
                 name, node = named.get(place) or found[0][1:]
-                outer = self._outside(name, node, Rect(sheet, *place))
-                self._link(outer, group.id, approximate=approximate)
+                rect = Rect(sheet, *place)
+                order.area(rect, [self._outside(name, node, rect)], approximate)
+        for source, kind, approximate in order.sources():
+            self._link(source, group.id, kind, approximate)
 
     def _unresolved_in(self, group: _Group) -> list[str]:
         """The references that the index has no node for, as they are written."""
@@ -441,18 +503,25 @@ class _Report:
         approximate: bool = False,
     ) -> None:
         """Link a place of this workbook to what reads it, or what writes there."""
-
-        def link(other: str) -> None:
+        for other in self._within(rect):
             pair = (reader, other) if write else (other, reader)
             self._link(*pair, kind, approximate)
 
+    def _within(self, rect: Rect) -> list[str]:
+        """The nodes of a place: its formulas row by row, then the rest of it."""
         last_row, last_column = self._extent(rect.sheet)
         rect = rect.clipped(last_row, last_column) or rect
         owners, formulas = self._formulas_in(rect)
-        for owner in sorted(owners):
-            link(owner)
-        if formulas < rect.ncells:
-            link(self._input(rect))
+        found = sorted(owners, key=self._reading_order)
+        return found + ([self._input(rect)] if formulas < rect.ncells else [])
+
+    def place_of(self, node_id: str) -> Rect | None:
+        """The first cell of a formula, if it has a node of its own."""
+        return self._first.get(node_id)
+
+    def _reading_order(self, node_id: str) -> tuple[bool, int, int, str]:
+        place = self._first.get(node_id)
+        return (False, place.r1, place.c1, "") if place else (True, 0, 0, node_id)
 
     def _formulas_in(self, rect: Rect) -> tuple[set[str], int]:
         key = (rect.sheet, (rect.r1, rect.c1, rect.r2, rect.c2))
@@ -824,7 +893,9 @@ class _Report:
         for node in self.nodes.values():
             if node["kind"] == "array_result" and (rect := parse_ref(node["label"])):
                 ids += [Rect(rect.sheet, *c, *c).to_a1() for c in _corner(rect)]
-        finished = self._results.settle(name for name in ids if name in self.store)
+        finished = not self.limits.calculate or self._results.settle(
+            name for name in ids if name in self.store
+        )
         for group in self.kept:
             self._describe_group(group, shown[group.id])
         for node in self.nodes.values():
@@ -834,6 +905,12 @@ class _Report:
                 rect = parse_ref(node["targets"][0])
                 if rect is not None and node["value"] is None:
                     self._describe_name(node, rect)
+        if not self.limits.calculate:
+            said = "Nothing was calculated: the values are those saved in the file"
+            self.warnings.append(said)
+            self.omissions.append(
+                {"phase": "results", "reason": "memory_limit", "omittedCells": len(ids)}
+            )
         if not finished:
             known = self._results.readings.keys() | self._results.refused.keys()
             left = sum(1 for name in ids if name not in known)
@@ -921,6 +998,9 @@ class _Report:
         elif reading is not None:
             source, kind = "engine", reading.kind
             fields["value"] = _scalar(reading.value)
+            if kept := self._results.kept.get(node["id"]):
+                source = "external-cache"
+                fields["linkCache"] = sorted(kept)
         else:
             source = "file"
             if calculated and (why := self._results.refused.get(node["id"])):
@@ -1011,7 +1091,7 @@ class _Report:
         wanted: dict[str, tuple[str, dict[str, Any], list[str]]] = {}
         for group in self.kept:
             node = self.nodes[group.id]
-            if node.get("valueSource") not in {"engine", "external"}:
+            if node.get("valueSource") not in {"engine", "external-cache"}:
                 continue
             try:
                 tree = typed_ast_dict(fz.parse(node["formula"]))
@@ -1065,6 +1145,13 @@ class _Report:
         if node.get("kind") == "range":
             rect = Rect(node["sheet"], *node["bounds"])
             return {"range": rect.to_a1(), "n": rect.ncells}, None
+        if place := node.get("linkCache"):
+            sheet = f"[{node['sourceFile']}]{node['sourceSheet']}"
+            rect = Rect(sheet, *node["bounds"])
+            if rect.ncells > 1:
+                return {"range": rect.to_a1(), "n": rect.ncells}, None
+            (kept,) = self.store.kept_cells(place, node["bounds"])
+            return kept["cached_comparison_value"], None
         if node.get("kind") not in {"cell", "input", "array_result"}:
             return None, None
         value = self._value(node)
@@ -1161,11 +1248,19 @@ class _Report:
                 "analysisLimits": {
                     "nodes": self.limits.nodes,
                     "nodesPerSheet": self.limits.nodes_per_sheet,
+                    **(
+                        {}
+                        if self.limits.cells_per_sheet is None
+                        else {"cellsPerSheet": self.limits.cells_per_sheet}
+                    ),
                 },
                 "stats": {
                     "sheets": [
                         {
                             "name": sheet["name"],
+                            "rows": self._extent(sheet["name"])[0],
+                            "cols": self._extent(sheet["name"])[1],
+                            "formulaCells": sheet["formulas"],
                             "formulas": sheet["formulas"],
                             "inputs": sheet["inputs"],
                         }
@@ -1259,6 +1354,80 @@ class _Report:
                 else ""
             )
         )
+
+
+# The order of what a formula reads ------------------------------------------
+
+
+class _Order:
+    """What a formula reads, in the order it names it, as its first cell does.
+
+    The index gives sources in any order.
+    """
+
+    def __init__(self, report: _Report, group: _Group):
+        self._report = report
+        self._found: list[tuple[tuple, int, str, str, bool]] = []
+        self._ids: dict[str, int] = {}
+        self._areas: list[tuple[Rect, int]] = []
+        store = report.store
+        node = report._cell(group.sheet, group.first)
+        pending = [(name, n) for n, name in enumerate(node.get("dependencies", ()))]
+        for name, rank in pending:
+            self._ids.setdefault(name, rank)
+            kind, _, pattern = store.source_of(name)
+            if kind == "cell" and pattern in report._owner:
+                self._ids.setdefault(report._owner[pattern], rank)
+            if kind == "sheet_span":
+                pending += [(member, rank) for member in store[name]["dependencies"]]
+            elif kind != "name":
+                found = store.get(name) or {}
+                if found.get("kind") == "range" and not found.get("external"):
+                    place = Rect(found["sheet"], *found["bounds"])
+                else:
+                    place = _written_place(name, found) or parse_ref(name)
+                if place is not None:
+                    self._areas.append((place, rank))
+
+    def _rank(self, rect: Rect) -> int:
+        """That of the first reference to a place, or to its row or column.
+
+        The other copies of a formula read beside what the first one reads.
+        """
+        last = len(self._ids)
+        ranks = {
+            (
+                rect.r1 > place.r2 or place.r1 > rect.r2,
+                rect.c1 > place.c2 or place.c1 > rect.c2,
+            ): rank
+            for place, rank in reversed(self._areas)
+            if place.sheet == rect.sheet
+        }
+        for apart in ((False, False), (True, False), (False, True)):
+            if apart in ranks:
+                return ranks[apart]
+        return last
+
+    def formula(self, owner: str) -> None:
+        rank, cell = self._ids.get(owner), (0, 0)
+        if place := self._report.place_of(owner):
+            cell = place.r1, place.c1
+            rank = self._rank(place) if rank is None else rank
+        rank = len(self._ids) if rank is None else rank
+        self._found.append(((rank, *cell), len(self._found), owner, "dep", False))
+
+    def named(self, name: str, source: str, kind: str = "dep") -> None:
+        key = self._ids.get(name, len(self._ids)), 0, 0
+        self._found.append((key, len(self._found), source, kind, False))
+
+    def area(self, rect: Rect, sources: list[str], approximate: bool) -> None:
+        key = self._rank(rect), rect.r1, rect.c1
+        for source in sources:
+            self._found.append((key, len(self._found), source, "dep", approximate))
+
+    def sources(self) -> Iterator[tuple[str, str, bool]]:
+        for _, _, source, kind, approximate in sorted(self._found):
+            yield source, kind, approximate
 
 
 # Places ---------------------------------------------------------------------
@@ -1529,7 +1698,10 @@ def _books_warning(books: list[dict[str, str]]) -> str:
     said = [f"This workbook reads {len(books)} external workbook(s)."]
     for read, text in (
         ("folder", "Read from the reference folder"),
-        ("cache", "Not supplied, only the values Excel kept of them are known"),
+        (
+            "cache",
+            "Not supplied: formulas are calculated from the values Excel kept of them",
+        ),
         ("none", "Neither supplied nor kept in the file"),
     ):
         if names := sorted(
@@ -1542,7 +1714,7 @@ def _books_warning(books: list[dict[str, str]]) -> str:
                 f"{book['name']} is there but could not be read: {book['why']}."
             )
     if any(book["read"] != "folder" for book in books):
-        said.append("Formulas that read them are not calculated.")
+        said.append("A formula is not calculated when a value it reads is missing.")
         if any(book["read"] != "folder" and "why" not in book for book in books):
             said.append(
                 "Pass refs_dir= (CLI: --refs-dir DIR) to read the referenced files."

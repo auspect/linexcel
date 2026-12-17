@@ -70,7 +70,8 @@ executed or refreshed by linexcel.
 Unresolved dependencies remain explicit graph nodes and diagnostics. Common
 examples include:
 
-- links to a workbook that was not supplied, such as `'[1]Annual'!B4`
+- links to a workbook that was not supplied, such as `'[1]Annual'!B4`; their
+  formulas are calculated from the values Excel kept of it, and flagged as such
 - 3-D references outside the supported aggregate contexts, such as `Sheet1:Sheet3!A1`
 - structured table references outside the supported source metadata
 - a defined name pointing outside the workbook

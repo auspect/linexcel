@@ -209,7 +209,15 @@ class TestReadVersusRecalculated:
     def test_a_single_reading_is_never_dressed_up_as_a_corroboration(self):
         """Under 'file' the shown value *is* the stored one, not a second read."""
         html = render_html(graph(value=42, cachedValue=42, valueSource="file"))
-        assert "var comparable = hasValue && hasCached && src === 'engine';" in html
+        # Nor one from another workbook that Python has not compared.
+        assert (
+            "var linked = (src === 'external' || src === 'external-cache') "
+            "&& !!o.cachedAgreement;" in html
+        )
+        assert (
+            "var comparable = hasValue && hasCached && (src === 'engine' || linked);"
+            in html
+        )
         assert "file: stored ? shown : cached," in html
 
     def test_a_value_without_a_provenance_is_not_attributed_to_a_column(self):

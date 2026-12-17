@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any
 
+from linexcel._deprecated import warn
+
 #: More than a question is allowed: a report reads and calculates the whole
 #: workbook, and nobody waits for it to ask the next one.
 DEFAULT_ANALYSIS_SECONDS = 120
@@ -23,11 +25,16 @@ class ExecutionPolicy:
 
     ``isolated=False`` works in this process, for a caller that isolates it
     itself: no limit applies then.
+
+    ``memory_retries`` is deprecated and goes in linexcel 2.0: use ``memory_mb``.
+    Until then, when the calculations need more memory than allowed, it is how
+    many times a smaller graph is tried, with saved values only.
     """
 
     seconds: float | None = None
     memory_mb: int | None = None
     isolated: bool = True
+    memory_retries: int | None = None
 
     def __post_init__(self):
         for name, kinds in (("seconds", (int, float)), ("memory_mb", int)):
@@ -40,6 +47,13 @@ class ExecutionPolicy:
                 raise ValueError(f"{name} must be a positive number")
         if not isinstance(self.isolated, bool):
             raise TypeError("isolated must be boolean")
+        retries = self.memory_retries
+        if retries is not None:
+            if isinstance(retries, bool) or not isinstance(retries, int):
+                raise TypeError("memory_retries must be an integer between 0 and 2")
+            if not 0 <= retries <= 2:
+                raise ValueError("memory_retries must be between 0 and 2")
+            warn("memory_retries", "allow more with ExecutionPolicy(memory_mb=...)")
 
 
 def runtime_versions() -> dict[str, str]:

@@ -12,7 +12,7 @@ import hashlib
 import math
 import re
 from collections import defaultdict, deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -29,7 +29,7 @@ from linexcel.refs import (
     ref_to_r1c1,
     split_sheet_prefix,
 )
-from linexcel.structured_refs import formula_tokens
+from linexcel.structured_refs import formula_tokens, native_error
 from linexcel.values import (
     ERROR_KIND_TEXT,
     EXCEL_ERRORS,
@@ -122,6 +122,43 @@ def _load_inputs(
         if len(batch) >= batch_cells:
             flush()
     flush()
+
+
+def _refusals(node: dict) -> list[str]:
+    """Why a node cannot be calculated from.
+
+    A place in a workbook that was not supplied stays unresolved for a trace,
+    but a calculation has the values that Excel kept of it.
+    """
+    return [] if node.get("linkCache") else node["diagnostics"]
+
+
+def _load_kept(engine, nodes, store, node_ids, sheet_alias: dict) -> None:
+    """Write what Excel kept of workbooks not supplied, each cell once."""
+    places: dict[tuple[str, str], list[list[int]]] = {}
+    for nid in node_ids:
+        node = nodes[nid]
+        if place := node.get("linkCache"):
+            places.setdefault((node["sheet"], place), []).append(node["bounds"])
+    for (sheet, place), areas in places.items():
+        # The largest first: a running total lies within the one after it.
+        areas.sort(key=lambda b: (b[0] - b[2] - 1) * (b[3] - b[1] + 1))
+        loaded: list[list[int]] = []
+        singles: set[tuple[int, int]] = set()
+        for bounds in areas:
+            r1, c1, r2, c2 = bounds
+            if (r1, c1) in singles and (r1, c1) == (r2, c2):
+                continue
+            if any(
+                a <= r1 and b <= c1 and r2 <= c and c2 <= d for a, b, c, d in loaded
+            ):
+                continue
+            if (r1, c1) == (r2, c2):
+                singles.add((r1, c1))
+            else:
+                loaded.append(bounds)
+            cells = store.kept_cells(place, bounds)
+            _load_inputs(engine, ({"sheet": sheet, **c} for c in cells), sheet_alias)
 
 
 def _json(value: Any) -> Any:
@@ -353,7 +390,7 @@ def build_structure(path: Path, refs_dir: Path | None = None) -> dict:
 
 def _absolute_name(node: dict) -> str | None:
     reference = node["formula"][1:]
-    if "[" in reference:
+    if "[" in reference or "#REF!" in reference:
         return None
     rect = parse_ref(reference, default_sheet=node.get("sheet"))
     if rect is None or rect.sheet is None:
@@ -389,7 +426,7 @@ def _binding_expression(node: dict, aliases=None) -> str | None:
     sheet = (aliases or {}).get(node.get("sheet"), node.get("sheet"))
     if not sheet:
         return None
-    if node.get("kind") == "range":
+    if node.get("kind") == "range" or node.get("linkCache"):
         from linexcel.refs import Rect
 
         return Rect(sheet, *node["bounds"]).to_a1()
@@ -427,10 +464,18 @@ def _name_expression(node: dict, nodes=None, active=(), aliases=None) -> str | N
             elif token.value in node.get("resolvedReferences", {}):
                 expression = node["resolvedReferences"][token.value]
             else:
+                linked = dependency.get("external") and not node.get("external")
+                # ``[1]Data!$B$1`` is absolute when the place it ends with is.
+                written = token.value.rpartition("!")[2] if linked else token.value
                 expression = _absolute_name(
-                    {"formula": "=" + token.value, "sheet": node.get("sheet")}
+                    {
+                        "formula": "=" + written,
+                        "sheet": dependency["sheet"] if linked else node.get("sheet"),
+                    }
                 )
-                if expression is not None or token.value in node.get(
+                if linked and expression is not None:
+                    expression = _binding_expression(dependency, aliases)
+                elif expression is not None or token.value in node.get(
                     "externalTableReferences", []
                 ):
                     expression = _binding_expression(dependency, aliases) or expression
@@ -440,7 +485,7 @@ def _name_expression(node: dict, nodes=None, active=(), aliases=None) -> str | N
         size += len(token.value)
         if size > 8192:
             return None
-    return "(" + "".join(token.value for token in tokens) + ")"
+    return "(" + "".join(map(native_error, tokens)) + ")"
 
 
 def _cache_comparison(
@@ -662,7 +707,7 @@ def _native_formula(node, nodes, external_sheets, missing, formula=None):
             rect = parse_ref(token.value, default_sheet=sheet)
             if rect is not None:
                 token.value = replace(rect, sheet=named["sheet"]).to_a1()
-    return "=" + "".join(token.value for token in tokens), tokens
+    return "=" + "".join(map(native_error, tokens)), tokens
 
 
 def _reads_visibility(tokens) -> bool:
@@ -673,6 +718,85 @@ def _reads_visibility(tokens) -> bool:
         and token.value[:-1].upper().removeprefix("_XLFN.") in {"SUBTOTAL", "AGGREGATE"}
         for token in tokens
     )
+
+
+#: Differing cells a result carries, and cells where a difference starts.
+_MAX_DIFFERENCES = 20
+
+
+def _differences(
+    node_id: str,
+    cells: Iterable[str],
+    observed: dict[str, str],
+    dependencies: dict[str, list[str]],
+    order: list[str],
+    differing_step: Callable[[str], dict],
+) -> dict[str, Any]:
+    """The cells a calculation read that differ from their saved result.
+
+    A difference *starts* at a cell when no other cell that differs can bring
+    it one: a difference goes through ranges, names and cells with nothing to
+    compare, and stops at a cell that gives its saved result. Cells that bring
+    it to each other, in a cycle, start nothing. The ``origin`` of a cell says
+    whether the difference starts there, where else it can come from, and how
+    many cells without a comparison stand on the way.
+    """
+    state = dict.fromkeys(cells, "unknown") | observed
+    differ = {nid for nid, found in state.items() if found == "different"}
+    consumers: dict[str, list[str]] = defaultdict(list)
+    for nid, deps in dependencies.items() if differ else ():
+        for dep in deps:
+            consumers[dep].append(nid)
+    # Followed from the cells that differ, for a cycle has no order to be read in.
+    # Two of them by cell are enough to tell one that is not the cell itself, so
+    # that each link is followed three times at most.
+    brought: dict[str, list[str]] = {}
+    pending = [(nid, nid) for nid in differ]
+    while pending:
+        nid, source = pending.pop()
+        for consumer in consumers.get(nid, ()):
+            if state.get(consumer) == "equal":
+                continue
+            known = brought.setdefault(consumer, [])
+            if len(known) < 2 and source not in known:
+                known.append(source)
+                pending.append((consumer, source))
+    starts = {nid for nid in differ if brought.get(nid, [nid]) == [nid]}
+
+    def first(found: set[str]) -> list[str]:
+        return [nid for nid in order if nid in found][:_MAX_DIFFERENCES]
+
+    def origin(nid: str) -> dict[str, Any]:
+        uncompared, reached = 0, set()
+        seen, pending = {nid}, [nid]
+        while pending:
+            for dep in dependencies.get(pending.pop(), ()):
+                if dep in seen or state.get(dep) == "equal":
+                    continue
+                seen.add(dep)
+                uncompared += state.get(dep) == "unknown"
+                if dep in starts:
+                    reached.add(dep)
+                else:
+                    pending.append(dep)
+        return {
+            "startsHere": nid in starts,
+            "starts": first(reached),
+            "startTotal": len(reached),
+            "uncompared": uncompared,
+        }
+
+    others = [nid for nid in order if nid in differ and nid != node_id]
+    return {
+        "total": len(others),
+        "cells": [
+            differing_step(nid) | {"origin": origin(nid)}
+            for nid in others[:_MAX_DIFFERENCES]
+        ],
+        "startTotal": len(starts),
+        "starts": first(starts),
+        "origin": origin(node_id),
+    }
 
 
 def evaluate_node(
@@ -746,6 +870,7 @@ def _evaluate_index(
         result["diagnostics"] = ["Select a single cell for recalculation."]
         return result
     closure: set[str] = set()
+    kept: set[str] = set()
     nodes.prepare_input_selection()
     pending = [node_id]
     reachable_deps: dict[str, list[str]] = {}
@@ -763,10 +888,9 @@ def _evaluate_index(
             return result
         closure.add(nid)
         node = nodes[nid]
-        if node["diagnostics"]:
-            result["diagnostics"].extend(
-                f"{nid}: {message}" for message in node["diagnostics"]
-            )
+        result["diagnostics"].extend(f"{nid}: {message}" for message in _refusals(node))
+        if node.get("linkCache"):
+            kept.add(node["sourceFile"])
         for diagnostic in node.get("capabilityDiagnostics", []):
             result.setdefault("capabilityDiagnostics", []).append(
                 {"nodeId": nid, **diagnostic}
@@ -1120,6 +1244,8 @@ def _evaluate_index(
                     return result
             engine.set_formula(sheet, row, column, evaluation_formula)
     _load_inputs(engine, nodes.selected_input_cells(), external_sheets)
+    if kept:
+        _load_kept(engine, nodes, nodes, sorted(closure), external_sheets)
     array_anchors = [
         nodes[nid] for nid in reversed(topological) if nodes[nid].get("arrayBounds")
     ]
@@ -1216,6 +1342,8 @@ def _evaluate_index(
     # that would recalculate volatile functions and break snapshot coherence.
     presented = {step["nodeId"]: step for step in steps}
     observed: dict[str, str] = {}
+    # Of the cells that differ only: a step of every cell would weigh too much.
+    differing: dict[str, dict] = {}
     for nid in [*formula_ids, *array_result_ids]:
         step = presented.get(nid)
         if step is None:
@@ -1260,25 +1388,31 @@ def _evaluate_index(
             if is_formula:
                 result["coverage"]["unsupportedFormulaCells"] += 1
             continue
-        step.update(
-            evaluationStatus="calculated",
-            calculatedValue=calculated,
-            calculatedValueKind=(
+        reading = {
+            "evaluationStatus": "calculated",
+            "calculatedValue": calculated,
+            "calculatedValueKind": (
                 "error"
                 if _excel_error_text(raw) is not None
                 else "array"
                 if isinstance(calculated, list)
                 else "scalar"
             ),
-            calculatedProvenance="targeted_recalculation",
-        )
-        step.update(_cache_comparison(node, raw, calculated, epoch))
-        observed[step["nodeId"]] = step.get("comparison", "unknown")
+            "calculatedProvenance": "targeted_recalculation",
+            **_cache_comparison(node, raw, calculated, epoch),
+        }
+        step.update(reading)
+        observed[nid] = reading["comparison"]
+        if reading["comparison"] == "different":
+            differing[nid] = reading
         if readings is not None:
             from linexcel.lazy_batch import Reading
 
-            readings[step["nodeId"]] = Reading(
-                raw, calculated, step["calculatedValueKind"], step["comparison"]
+            readings[nid] = Reading(
+                raw,
+                calculated,
+                reading["calculatedValueKind"],
+                reading["comparison"],
             )
         if is_formula:
             result["coverage"]["calculatedFormulaCells"] += 1
@@ -1311,6 +1445,9 @@ def _evaluate_index(
     result.update(
         status="completed", value=normalized, provenance="targeted_recalculation"
     )
+    if kept:
+        # Workbooks not supplied: the result rests on what Excel kept of them.
+        result["linkCache"] = sorted(kept)
     result.update(_cache_comparison(target, value, normalized, epoch))
     result["valueKind"] = (
         "error"
@@ -1319,4 +1456,13 @@ def _evaluate_index(
         if isinstance(normalized, list)
         else "scalar"
     )
+    if readings is None and not result["volatile"]:
+        result["differences"] = _differences(
+            node_id,
+            [*formula_ids, *array_result_ids],
+            observed,
+            reachable_deps,
+            bfs_order,
+            lambda nid: make_step(nid) | differing[nid],
+        )
     return result

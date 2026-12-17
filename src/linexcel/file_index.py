@@ -71,7 +71,7 @@ _LIMIT_OPTIONS = {
 }
 #: Raised when the questions need more of an index than its schema says. An
 #: index built with another one is built again, and never read.
-_CONTENT = 3
+_CONTENT = 5
 #: The part of the time of a report that building its index may take. For a
 #: million formulas the index takes three times as long as the report.
 _INDEX_SHARE = 0.8
@@ -249,6 +249,8 @@ class FileIndexes:
         #: The request with the limits of this build: the second of two has the
         #: time that the first left.
         self.allowed = request
+        #: Of the time of the request, what its build has.
+        self.share = 1.0
         #: The index of the first of two, closed while the second waits its turn.
         self.held: Index | None = None
         # One for the whole command, whatever it has to build first.
@@ -305,6 +307,7 @@ class FileIndexes:
         seconds = max(1, math.floor(self.seconds * _INDEX_SHARE))
         if seconds < self.seconds:
             self.allowed = replace(self.request, seconds=seconds)
+            self.share = _INDEX_SHARE
         return self.open()
 
     @property
@@ -808,15 +811,17 @@ class FileIndexes:
         more = ""
         if index.stopped.option == "--seconds":
             estimate = index.store.meta.get("importEstimate")
+            # A report gives a build only a part of its time.
+            needed = math.ceil(estimate["seconds"] / self.share) if estimate else 0
             if estimate is None:
                 time_needed = f"it can take up to {MAX_TASK_SECONDS} s"
-            elif estimate["beyondMaximum"]:
+            elif estimate["beyondMaximum"] or needed > MAX_TASK_SECONDS:
                 time_needed = (
                     f"the whole workbook needs more than {MAX_TASK_SECONDS} s, the "
                     "longest allowed, which reads as much of it as possible"
                 )
             else:
-                time_needed = f"allow it about {estimate['seconds']} s"
+                time_needed = f"allow it about {needed} s"
             more = (
                 " What was read is kept, but a build starts from the beginning: "
                 f"{time_needed}, with a tool that waits as long or in the background."

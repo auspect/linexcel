@@ -107,6 +107,9 @@ class Results:
         self._undecided: set[str] = set()
         #: Cells that read the clock or draw a number, and their readers.
         self.volatile: set[str] = set()
+        #: The workbooks not supplied of which the kept values count in a
+        #: cell, however far: the ``linkCache`` of ``_evaluate_index``.
+        self.kept: dict[str, frozenset[str]] = {}
         self._bad_inputs: dict[str, list[tuple[int, int, str, str]]] | None = None
         self._ranges = _Cover()
         #: Array formulas, with the ranges they fill in part and the names of
@@ -147,7 +150,8 @@ class Results:
             for source in path[current]:
                 if source in path:
                     # A circular reference: one cell of it settles the others.
-                    if not self._judge(self._cell_between(trail, source)):
+                    loop = trail[trail.index(source) :]
+                    if not self._judge(self._cell_in(loop), loop):
                         return False
                     continue
                 if self._settled(source):
@@ -162,8 +166,7 @@ class Results:
                     return False
         return True
 
-    def _cell_between(self, trail: list[str], first: str) -> str:
-        loop = trail[trail.index(first) :]
+    def _cell_in(self, loop: list[str]) -> str:
         return next(n for n in loop if self.nodes[n]["kind"] in _CALCULATED)
 
     def _sources(self, node_id: str) -> Iterator[str]:
@@ -207,6 +210,12 @@ class Results:
         if blocked and blocked not in self._undecided:
             self.refused[node_id] = self.refused[blocked]
             return True
+        if node.get("linkCache"):
+            self.kept[node_id] = frozenset({node["sourceFile"]})
+        elif self.kept:
+            found = {self.kept[s] for s in self._parts(node) if s in self.kept}
+            if found:
+                self.kept[node_id] = frozenset().union(*found)
         if node["kind"] not in _CALCULATED:
             # Structural: only whether it can be read matters to its readers.
             if why := self._unreadable(node):
@@ -244,14 +253,14 @@ class Results:
     def _parts(self, node: dict[str, Any]) -> Iterator[str]:
         """What a node reads directly, the results of a range included."""
         yield from node["dependencies"]
-        if node["kind"] == "range" and (self.refused or self.volatile):
+        if node["kind"] == "range" and (self.refused or self.volatile or self.kept):
             yield from self.store.range_members(
                 node["sheet"], node["bounds"], kind="calculated"
             )
 
     def _unreadable(self, node: dict[str, Any]) -> str | None:
-        if node["diagnostics"]:
-            return f"{node['id']}: {node['diagnostics'][0]}"
+        if refusals := lazy._refusals(node):
+            return f"{node['id']}: {refusals[0]}"
         if node["kind"] == "name" and lazy._name_expression(node, self.nodes) is None:
             return f"{node['id']}: This defined name cannot be calculated."
         if node["kind"] == "range":
@@ -290,8 +299,11 @@ class Results:
         formula = node["formula"].upper()
         return any(f"{function}(" in formula for function in _LOOK_AT_CELLS)
 
-    def _judge(self, node_id: str) -> bool:
-        """Ask ``_evaluate_index``, and keep all that it went through."""
+    def _judge(self, node_id: str, loop: Iterable[str] = ()) -> bool:
+        """Ask ``_evaluate_index``, and keep all that it went through.
+
+        ``loop`` is the circular reference that the cell is part of.
+        """
         if self.out_of_time():
             return False
         found: dict[str, Reading] = {}
@@ -304,6 +316,11 @@ class Results:
             if result.get("volatile"):
                 # Which of the others read the clock is not known from here.
                 found = {node_id: found[node_id]} if node_id in found else {}
+            elif kept := result.get("linkCache"):
+                # Nor which rest on kept values, but for those that read each other.
+                members = {node_id, *loop}
+                found = {name: found[name] for name in found if name in members}
+                self.kept.update(dict.fromkeys(members, frozenset(kept)))
             for name, reading in found.items():
                 self.readings.setdefault(name, reading)
             if node_id not in self.readings:
@@ -426,10 +443,17 @@ class Results:
                     )
                 )
 
-    def _loaded(self, chunk: list[str]) -> tuple[Any, Any, dict[str, str], Any]:
-        """An engine with all that some formulas read, but not the formulas."""
+    def _loaded(
+        self, chunk: list[str], *, known_too: bool = False
+    ) -> tuple[Any, Any, dict[str, str], Any]:
+        """An engine with all that some formulas read, but not the formulas.
+
+        They often read each other. ``known_too`` gives those their results, for
+        a caller that does not set their formulas: they would be blank.
+        """
         engine, epoch = lazy._open_engine(self.nodes, self.context)
-        members, seen = set(chunk), set(chunk)
+        members = set(chunk)
+        seen = set() if known_too else set(chunk)
         known: dict[str, list[tuple[int, int, Any]]] = {}
         ranges: list[tuple[str, Bounds]] = []
         self.store.prepare_input_selection()
@@ -468,6 +492,8 @@ class Results:
         for sheet, cells in known.items():
             engine.set_cells(aliases.get(sheet, sheet), sorted(cells, key=_position))
         lazy._load_inputs(engine, self.store.selected_input_cells(), aliases)
+        if self.kept:
+            lazy._load_kept(engine, self.nodes, self.store, sorted(seen), aliases)
         return engine, epoch, aliases, lazy._MissingFunctions(engine)
 
     def _know(self, known: dict[str, list], node: dict[str, Any]) -> None:
@@ -496,7 +522,7 @@ class Results:
             chunk = pending[start : start + 200]
             if self.out_of_time():
                 return
-            engine, _, aliases, missing = self._loaded(chunk)
+            engine, _, aliases, missing = self._loaded(chunk, known_too=True)
             if engine is None:
                 continue
             engine.add_sheet(_SCRATCH)

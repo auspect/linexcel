@@ -317,8 +317,8 @@ class TestNamingWithoutResolving:
 class TestTheCacheLeftInTheFile:
     """Level 2: no folder, but Excel saved what it last read across the link.
 
-    That reading is shown where it was read. Nothing is calculated from it, as
-    for ``linexcel calc``: how old it is, the file does not say.
+    Formulas are calculated from that reading, and say so: how old it is, the
+    file does not tell. See also ``test_kept_links``.
     """
 
     def test_the_cached_reading_stands_in_for_the_file(self, declared):
@@ -327,11 +327,11 @@ class TestTheCacheLeftInTheFile:
         assert node["value"] == 21
         assert node["valueSource"] == "external-cache"
 
-    def test_the_formula_above_it_says_which_workbook_it_misses(self, declared):
+    def test_the_formula_above_it_is_computed_from_that_reading(self, declared):
         graph = analyze_workbook(declared, "s.xlsx")["graph"]
         node = node_of(graph, "c:S!B1")
-        assert node["value"] is None
-        assert "Budget FY26.xlsx" in node["notCalculated"]
+        assert (node["value"], node["valueSource"]) == (42, "external-cache")
+        assert node["linkCache"] == ["Budget FY26.xlsx"]
 
     def test_the_card_says_the_value_is_a_cache_not_a_read(self, declared):
         graph = analyze_workbook(declared, "s.xlsx")["graph"]
@@ -402,7 +402,7 @@ class TestTheCacheLeftInTheFile:
             )
         )
         node = next(node for node in result.nodes if node.get("addr") == "A1")
-        assert node["value"] is None
+        assert (node["value"], node["valueSource"]) == (21, "external-cache")
         link = next(n for n in result.nodes if n["id"] == "x:[Ref.xlsx]Data!B2")
         assert (link["value"], link["valueSource"]) == (21, "external-cache")
 
@@ -427,7 +427,8 @@ class TestTheCacheLeftInTheFile:
         result = analyze(output.getvalue())
         group = next(node for node in result.nodes if node["kind"] == "group")
         samples = {sample["addr"]: sample for sample in group["samples"]}
-        assert all("Ref.xlsx" in s["notCalculated"] for s in samples.values())
+        assert samples["A1"]["value"] == 21
+        assert samples["A2"]["value"] == 22
         assert [edge["source"] for edge in result.edges] == ["x:[Ref.xlsx]Data!B2:B3"]
         assert group["sourceFormula"] == "='[1]Data'!B2"
         assert samples["A2"]["formulaProvenance"]["shared"]["translatedFormula"] == (
@@ -449,8 +450,8 @@ class TestTheCacheLeftInTheFile:
         nodes = {node.get("addr"): node for node in result.nodes}
         # C1 reads the link through A1; B1 only reads D1.
         for cell in ("A1", "C1"):
-            assert nodes[cell]["value"] is None
-            assert "Ref.xlsx" in nodes[cell]["notCalculated"]
+            assert nodes[cell]["value"] == 21
+            assert nodes[cell]["linkCache"] == ["Ref.xlsx"]
         assert (nodes["B1"]["value"], nodes["B1"]["valueSource"]) == (3, "engine")
         assert nodes["D1"]["value"] == 3
         assert nodes["D1"]["valueSource"] == "engine"
