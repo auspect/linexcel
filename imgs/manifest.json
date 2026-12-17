@@ -3,13 +3,13 @@
   "sources": {
     "scripts/capture_viewer.py": "2307fbaece72fe74b9af76f905ed3074f72b08418cc9460007b7507b0d277dcc",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
-    "src/linexcel/viewer.py": "050bbca5ba547438cf29419610b7057317ca1452eb3dbf1dff5294650cf44755",
-    "src/linexcel/report_cells.py": "ac23d9de44c2792fc93a8ff50fcb2da1062d08a2de89d483c39441110a4e2c01",
-    "src/linexcel/report_table.py": "c24a0c0c54862fb5cba4c2cb8d8e1c582a90d24cf4420299eadbf7f0436ddc7b",
-    "src/linexcel/assets/report.css": "cce6e15dad8ddc1273a95818beb476b164a6cb7c466fc1c401fb3613c3bd6a58",
+    "src/linexcel/viewer.py": "0c14a66096e313f02fe79252c958aa02f8ded916bcfc270bb31c7c70bf2d9c5f",
+    "src/linexcel/report_cells.py": "93ad787fa51ab6c7c617e1753fa15b4c58db9a012ad6cb0327a419c85331958b",
+    "src/linexcel/report_table.py": "07f8ea459917f9739d0dbb897785c4983afab4188d64709ab84b5867f9fa26f6",
+    "src/linexcel/assets/report.css": "f469855942d0227f982c426ffcf8f56d9e35def28be689a9662c085bd77a4e42",
     "src/linexcel/assets/report-graph.css": "66301dad1b918f34d85b784b636b7a57166abb2788436d05e27617d0b1290b68",
-    "src/linexcel/assets/report-graph.js": "6a60c62faad2201a5f2425afacff913a0cb8c7602e81d4192b96080e8e4b0a21",
-    "src/linexcel/i18n.py": "fc6e6ea8bd39adf5b5871b58a25c2a4d3fdf8799e113aa673e6be52c05d3cecb"
+    "src/linexcel/assets/report-graph.js": "61d014deb7a3e64943d1e9e075a8ccb4fb143504946be24889b73b34c2799eaa",
+    "src/linexcel/i18n.py": "3a6ea46b6442ebf7db671b0766c12d3da9fdcb49f7142326375c54c421eed2dc"
   },
   "images": {
     "viewer_graph.png": "Lineage of the whole workbook, with the list of its nodes",
@@ -24,8 +24,8 @@
     "viewer_sheets_context.png": "bd559ccb86867f9bb0ad2a14e102d9a7974570a99f541a7df596ce6d905353d7"
   },
   "report": {
-    "path": "validation_screenshots/retire-viewer/manual-3/validate_out_en.html",
-    "sha256": "fe7482ac7f81deb4c684f0794056e56341db3cb988d8d4def907a037c4e4d082"
+    "path": "validation_screenshots/retire-viewer/manual-4/validate_out_en.html",
+    "sha256": "da201f9d073e7e23aa4db3341debaf3e560d93ef5b4f3220c583653953539c6e"
   },
   "viewport": {
     "width": 1440,
