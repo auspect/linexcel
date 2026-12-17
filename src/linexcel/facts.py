@@ -44,6 +44,17 @@ def node_name(node_id: str, node: dict[str, Any] | None) -> str:
     return node.get("reference") or node_id
 
 
+def relabelled(store: Any, note: str) -> str:
+    """``external:…: why``, where the evaluator names a node of the index."""
+    at = note.find(": ")
+    while at > 0:
+        node = store.get(note[:at])
+        if node is not None:
+            return node_name(note[:at], node) + note[at:]
+        at = note.find(": ", at + 1)
+    return note
+
+
 def cell_facts(node_id: str, node: dict[str, Any]) -> dict[str, Any]:
     item = {
         "kind": "cell",

@@ -25,7 +25,7 @@ import formualizer as fz
 from openpyxl.utils.cell import coordinate_to_tuple
 
 from linexcel.decompose import decompose, step_expressions, typed_ast_dict
-from linexcel.facts import MAX_NOTES, short
+from linexcel.facts import MAX_NOTES, relabelled, short
 from linexcel.lazy import tiles
 from linexcel.lazy_batch import Reading, Results, unbound_references
 from linexcel.lazy_store import WorkbookIndex
@@ -1004,7 +1004,7 @@ class _Report:
         else:
             source = "file"
             if calculated and (why := self._results.refused.get(node["id"])):
-                fields["notCalculated"] = why
+                fields["notCalculated"] = relabelled(self.store, why)
         if fields["value"] is not None or source == "volatile":
             fields["valueSource"] = source
         if fields["value"] is not None:

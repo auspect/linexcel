@@ -47,6 +47,7 @@ from linexcel.facts import (
     calculated_value,
     cell_facts,
     node_name,
+    relabelled,
     short,
     typed_value,
     with_notes,
@@ -413,7 +414,7 @@ def _risks(request: Request) -> Reply:
                 reason = (
                     f"{count} saved result{'s' if count > 1 else ''} could not be "
                     f"checked by a calculation, the first in {first}: "
-                    + short(_relabelled(index, why))
+                    + short(relabelled(index.store, why))
                 )
             elif open_before:
                 reason = (
@@ -938,20 +939,6 @@ def _books(names: list[str]) -> list[str]:
     return names[:MAX_LISTED_BOOKS] + ([f"{more} more"] if more > 0 else [])
 
 
-def _relabelled(index: Index, note: str) -> str:
-    """``external:…: why``, where the evaluator names a node of the index."""
-    node = next((n for n in _prefixes(note) if n in index.store), None)
-    return _label(index, node) + note[len(node) :] if node else note
-
-
-def _prefixes(note: str) -> Iterator[str]:
-    """What comes before each ``: `` of a note."""
-    at = note.find(": ")
-    while at > 0:
-        yield note[:at]
-        at = note.find(": ", at + 1)
-
-
 def _uncalculated(
     request: Request, index: Index, item: dict[str, Any], notes: list[str]
 ) -> QueryError:
@@ -961,7 +948,7 @@ def _uncalculated(
     """
     unique = []
     for note in dict.fromkeys(notes):
-        unique.append(short(_relabelled(index, note)))
+        unique.append(short(relabelled(index.store, note)))
     error = QueryError(
         request.op,
         Code.UNSUPPORTED,
