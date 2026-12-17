@@ -147,6 +147,9 @@ def test_a_cell_that_the_file_does_not_keep_is_not_a_blank(tmp_path):
     graph = analyze_workbook(data, "book.xlsx")["graph"]
     nodes = {node.get("addr"): node for node in graph["nodes"]}
     assert all("Rates.xlsx" in nodes[c]["notCalculated"] for c in ("A1", "A2", "A4"))
+    # The place is spelled as in Excel, not as the index names it.
+    assert nodes["A4"]["notCalculated"].startswith("'[Rates.xlsx]Data'!B1:B4: ")
+    assert not any("external-unresolved" in w for w in graph["meta"]["warnings"])
 
 
 def test_a_supplied_workbook_comes_before_what_was_kept(tmp_path):
