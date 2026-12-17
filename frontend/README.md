@@ -5,8 +5,12 @@ island in `#graph-canvas`. `src/graph.jsx` owns the React Flow tree, custom cell
 formula-group and sheet cards, library controls, minimap, and Dagre layout. The
 shell calls the small `LinexcelGraph.mount()` interface. It retains imports,
 history, captures, AI controls, Datasette, exports, accessible relation lists and
-French/English translation. The separate standalone HTML report still uses its
-existing Cytoscape renderer and bundled assets.
+French/English translation.
+
+`src/flow.jsx` holds the canvas and its cards. `src/report.js` draws them in the
+report of `linexcel analyze`, beside the list of nodes and their record: `npm run
+build` makes a bundle of its own for it, `report-graph.js` and `.css`, which
+`src/linexcel/viewer.py` writes inside each report.
 
 Python users need no Node installation or network access. The committed
 `src/linexcel/assets/app-graph.js` and `.css` are served from an explicit allowlist
@@ -25,7 +29,8 @@ npm run build
 npm run check
 ```
 
-`check` rebuilds in memory and compares every byte of the committed JS and CSS.
+`check` rebuilds both bundles in memory and compares every byte of the committed
+files.
 CI runs it. When changing library versions, update all bundled runtime library
 licenses in `THIRD_PARTY_NOTICES.md`. Rebuild and commit both assets with sources.
 

@@ -1,27 +1,31 @@
 {
   "captured": "2026-12-17",
   "sources": {
-    "scripts/capture_viewer.py": "bd39403a472a0f0307c918cb4965396a2b3d9fb6c5246f0bf5dd5e24237b9aca",
+    "scripts/capture_viewer.py": "2307fbaece72fe74b9af76f905ed3074f72b08418cc9460007b7507b0d277dcc",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
-    "src/linexcel/viewer.py": "3fcc5a78f628e9b472a10981e20a470369b4701dd008d3cb5546dd91d9485197",
-    "src/linexcel/assets/viewer.html": "2644f84524574550dc0b6b2894baae555129836671cab702eeea39b9687146a8",
-    "src/linexcel/i18n.py": "10013f1a186891bef615aa9b8c0c865f9c4a2aa6ca93dc9afe1d268524ec2fbe"
+    "src/linexcel/viewer.py": "050bbca5ba547438cf29419610b7057317ca1452eb3dbf1dff5294650cf44755",
+    "src/linexcel/report_cells.py": "ac23d9de44c2792fc93a8ff50fcb2da1062d08a2de89d483c39441110a4e2c01",
+    "src/linexcel/report_table.py": "c24a0c0c54862fb5cba4c2cb8d8e1c582a90d24cf4420299eadbf7f0436ddc7b",
+    "src/linexcel/assets/report.css": "cce6e15dad8ddc1273a95818beb476b164a6cb7c466fc1c401fb3613c3bd6a58",
+    "src/linexcel/assets/report-graph.css": "66301dad1b918f34d85b784b636b7a57166abb2788436d05e27617d0b1290b68",
+    "src/linexcel/assets/report-graph.js": "6a60c62faad2201a5f2425afacff913a0cb8c7602e81d4192b96080e8e4b0a21",
+    "src/linexcel/i18n.py": "fc6e6ea8bd39adf5b5871b58a25c2a4d3fdf8799e113aa673e6be52c05d3cecb"
   },
   "images": {
-    "viewer_graph.png": "Dependency graph, workbook-wide",
+    "viewer_graph.png": "Lineage of the whole workbook, with the list of its nodes",
     "viewer_node_documented.png": "Selected KPI: source formula, values, provenance and calculation steps",
     "viewer_workbook_overview.png": "Workbook summary: rendered Summary sheet",
-    "viewer_sheets_context.png": "Sales sheet context: source rendering, metadata and comments"
+    "viewer_sheets_context.png": "Sales sheet context: metadata, comments and source rendering"
   },
   "image_sha256": {
-    "viewer_graph.png": "3763e6e2811ff3d4165ce34a0096e81b7454a5e9a0aaf8b0aca1da48486d93e8",
-    "viewer_node_documented.png": "616e818fbe6f470ca867467940b28c11ed63763e617ebaf5124031b96e6a7dbf",
-    "viewer_workbook_overview.png": "7cea03dd79b1811d88bf02cf7c05d2310342cb30d7126afc6ec0f98153debd33",
-    "viewer_sheets_context.png": "79a4ca124da643cd650abb135c8d91da7c15cc4b3d588e9323596975ed72cea4"
+    "viewer_graph.png": "5680346d6146afc0c6cb11dacad91abe5a9c9445426df4ddb6908fe894d8a104",
+    "viewer_node_documented.png": "9957be345e3abed3a552ae8407ac64a6f22302a9d544378d8d4bfcb9a136f253",
+    "viewer_workbook_overview.png": "673b9f6c861a74c60f7588a4e92636e8afcb9674cd5555a7733d620288edb9f7",
+    "viewer_sheets_context.png": "bd559ccb86867f9bb0ad2a14e102d9a7974570a99f541a7df596ce6d905353d7"
   },
   "report": {
-    "path": "validation_screenshots/readme-k3/validate_out_en.html",
-    "sha256": "6440f956c749f3b43620020b437deea32b23bd87c38641f871f7acf15df7c7c0"
+    "path": "validation_screenshots/retire-viewer/manual-3/validate_out_en.html",
+    "sha256": "fe7482ac7f81deb4c684f0794056e56341db3cb988d8d4def907a037c4e4d082"
   },
   "viewport": {
     "width": 1440,

@@ -7,10 +7,18 @@ from pathlib import Path
 
 import pytest
 from openpyxl import Workbook
+from report_helpers import text_of
 from test_web import request, wait
 
 from linexcel.web import APIError, create_app
 from linexcel.web_report import normalize_options, prepare_report, write_report
+
+
+def small_workbook():
+    book, stream = Workbook(), io.BytesIO()
+    book.active["A1"] = 1
+    book.save(stream)
+    return stream.getvalue()
 
 
 @pytest.fixture
@@ -124,6 +132,90 @@ def test_report_names_the_workbook_whose_kept_values_a_result_used(tmp_path):
             file = write_report(snapshot, root)["file"]
             document = (root / file).read_text(encoding="utf-8")
             assert f"{said}Rates &amp; co.xlsx" in document
+    finally:
+        app.close()
+
+
+def test_report_says_how_much_of_the_workbook_it_leaves_out(report_project, tmp_path):
+    app, owner, pid = report_project
+    for language, count, limit in (
+        ("en", "The workbook has 452 cells", "Limits of the analysis"),
+        ("fr", "Le classeur compte 452 cellules", "Limites de l’analyse"),
+    ):
+        options = {"nodeIds": ["Sheet!B1"], "language": language}
+        snapshot = prepare_report(app.store, owner, pid, options)
+        snapshot["nodeCount"] = 452
+        file = write_report(snapshot, tmp_path)["file"]
+        coverage = part_of(tmp_path / file)
+        assert count in coverage and limit in coverage
+        assert "macros are never executed" in coverage
+
+
+def part_of(path):
+    return text_of(path.read_text("utf-8"))
+
+
+def test_report_shows_the_stored_formula_beside_the_canonical_one(
+    report_project, tmp_path
+):
+    app, owner, pid = report_project
+    options = {"nodeIds": ["Sheet!B1"], "language": "en"}
+    snapshot = prepare_report(app.store, owner, pid, options)
+    snapshot["records"][0]["node"] |= {
+        "sourceFormula": "=SUM(A2:A451)",
+        "canonicalFormula": "=SUM(Sheet!A2:A451)",
+    }
+    text = part_of(tmp_path / write_report(snapshot, tmp_path)["file"])
+    source, _, canonical = text.partition("Source formula")[2].partition("Canonical")
+    assert "=SUM(A2:A451)" in source
+    assert "=SUM(Sheet!A2:A451)" in canonical
+
+
+def test_report_gives_a_capture_the_description_made_of_it(tmp_path, monkeypatch):
+    png = b"\x89PNG\r\n\x1a\nimage"
+    app = create_app(
+        tmp_path, ai_enabled=True, resolve_user=lambda env: env.get("user")
+    )
+    try:
+        book = {"name": "b.xlsx", "data": base64.b64encode(small_workbook()).decode()}
+        _, raw, _ = request(app, "POST", "/api/projects", {"workbook": book})
+        created = json.loads(raw)
+        wait(app.store, created["task"]["id"])
+        owner = app.store.tasks[created["task"]["id"]]["owner"]
+        pid = created["project"]["id"]
+
+        def worker(task, root, event):
+            if task["operation"] == "describe_capture":
+                words = f"**Blue** in {task['options']['language']}"
+                return {"result": {"markdown": words, "model": "eyes"}}
+            (root / "capture-files").mkdir()
+            (root / "capture-files/0.png").write_bytes(png)
+            shot = {"sheet": "Sheet", "name": "one.png", "file": "0.png"}
+            return {"result": {"screenshots": [shot]}}
+
+        monkeypatch.setattr(app.store, "_worker", worker)
+        capture = app.store.submit(owner, pid, "capture", None, {})["id"]
+        assert wait(app.store, capture)["status"] == "succeeded"
+        options = {"captureTaskId": capture, "captureIndex": 0, "language": "en"}
+        described = app.store.submit(
+            owner, pid, "describe_capture", None, {}, options=options
+        )
+        assert wait(app.store, described["id"])["status"] == "succeeded"
+        for language, said in (("en", True), ("fr", False)):
+            chosen = {
+                "nodeIds": ["Sheet!A1"],
+                "captureIds": [f"{capture}:0"],
+                "language": language,
+            }
+            with app.store.lock:
+                snapshot = prepare_report(app.store, owner, pid, chosen)
+            root = app.store.project_path(owner, pid) / "tasks" / f"out-{language}"
+            root.mkdir()
+            document = (root / write_report(snapshot, root)["file"]).read_text("utf-8")
+            assert base64.b64encode(png).decode() in document
+            assert 'type="checkbox"' in document, "it can be seen at its own size"
+            assert ("<strong>Blue</strong> in en" in document) is said
+            assert ("eyes" in document) is said
     finally:
         app.close()
 

@@ -16,8 +16,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A formula that is not calculated says why in `notCalculated`, in the graph and in
   its samples, with the reason that `linexcel calc` gives.
 
+- In the report of `linexcel analyze`, a search by address finds the copied formula
+  that holds the cell: `Sales!J20` opens `Sales!J6:J45`. Search also reads the
+  labels of the cells.
+- The report of `linexcel serve` shows the stored formula and the canonical one when
+  they differ, the description a model made of a capture, the capture at its own
+  size, how many cells the workbook has and the limits of the analysis.
+- The graph of `linexcel analyze --json` gives the `numberFormat` of each cell, the
+  number behind a saved date in `cachedSerial`, and `meta.dateSystem`.
+
 ### Changed
 
+- **The report of `linexcel analyze` is the one of `linexcel serve`, for the whole
+  workbook.** The command, its options and the name of the file are the same:
+  `linexcel analyze book.xlsx` still writes `book_lineage.html`, one offline file.
+  What is in it changes:
+  - It opens on the table of discrepancies: the cells whose result differs from the
+    saved one, by how much, and where the difference starts. Cells that cannot be
+    calculated, or have no saved result, follow.
+  - The lineage comes next: the list of the nodes, the graph of the application
+    around the one you choose, and its record. The Back button of the browser goes
+    back through the nodes opened. Links to a node (`#node=...`) keep working.
+  - Then the sheets, the external workbooks and the coverage. All of it but the
+    lineage reads without JavaScript.
+  - Results are written in the number formats of the workbook.
+  - In French, the reason of a refused calculation is in French.
+  - The file is 250 to 400 KB smaller.
 - `linexcel analyze` and `linexcel.analyze()` read the index of `linexcel serve` and
   of the questions, and calculate with the evaluator of `linexcel calc`: one answer
   for a cell, wherever it is asked. The graph keeps its shape and the names of its
@@ -79,11 +103,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The dark theme and the Organic layout of the report of `linexcel analyze`, with the
+  Cytoscape viewer that had them. Callers of `save_html()`, `to_html()` and
+  `linexcel.viewer.render_html()` have nothing to change.
 - The option `--memory-retries` of `linexcel analyze`: the sample of cells it read
   after a memory failure is no longer needed, for `linexcel cell` reads any cell.
 
 ### Fixed
 
+- A date and time in a format that the report does not write itself keeps its time,
+  which the table of discrepancies dropped.
 - A reference that Excel lost is an error and nothing else. `#REF!A1`, left by a
   deleted sheet, is no longer taken for the cell `A1` of the sheet that holds the
   formula, in `trace`, `cell`, `serve` and the report. A formula with `Data!#REF!`,

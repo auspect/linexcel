@@ -81,7 +81,7 @@ the formulas with a label on sheets that read the others at least as often as th
 are read. It folds into a strip of
 tabs, as on a phone. The name of the workbook, in the header, opens the dialog
 that switches to another one or imports it.
-The separate standalone HTML report retains its Cytoscape renderer. Choose English or French in the interface, or
+The HTML report of `linexcel analyze` uses the same graph. Choose English or French in the interface, or
 open `/?lang=en`. This choice is independent of the AI documentation language.
 
 Large workbooks are indexed once on disk. The interactive path streams sparse
@@ -421,8 +421,8 @@ so it is opt-in and independent of `--ai-docs`.
 from linexcel import analyze
 
 result = analyze("workbook.xlsx")
-result                        # interactive graph in marimo / Jupyter
-result.save_html("out.html")  # standalone offline HTML viewer
+result                        # the report, in marimo / Jupyter
+result.save_html("out.html")  # standalone offline HTML report
 result.stats                  # {totalFormulas, totalNodes, ...}
 result.warnings               # list[str]
 ```
@@ -480,14 +480,14 @@ and [targeted analysis examples](https://auspect.github.io/linexcel/guide/cli/#t
 
 ## Features
 
-- **Sheet filtering.** Focus the interactive graph on one worksheet while retaining its directly connected cross-sheet neighbors.
+- **Sheet filtering.** Focus the graph on one worksheet while retaining its directly connected cross-sheet neighbors.
 - **Targeted analysis.** Trace selected output cells and their upstream dependencies with `--target` or `targets=`.
 - **Formula extraction** via [formualizer](https://pypi.org/project/formualizer/) (Rust engine)
 - **Stretched pattern grouping.** 1000 identical formulas become 1 node.
 - **Dependency graph.** Includes cells, ranges, defined names, VBA procedures, and Power Query queries.
 - **Power Query lineage.** Records each query with its M source, what it reads and the range it fills, so data from Get &amp; Transform is not a dead end.
 - **Step-by-step evaluation.** Evaluates each operator and function individually.
-- **Standalone HTML viewer.** Cytoscape.js is embedded, fully offline, keyboard-navigable, and light by default with a dark toggle.
+- **Standalone HTML report.** One offline file that opens on the cells whose result differs from the saved one, with the graph of the application embedded.
 - **Values you can check.** What the file stores and what linexcel recomputed appear side by side, each named and each stated when it is missing; a stretched formula is compared cell by cell over a sample spanning the whole group.
 - **Honest about what it cannot compute.** Volatile formulas (`TODAY`, `NOW`, `RAND`) are shown as *not recalculated* rather than compared against the clock, and a cell reading another workbook names that file, its path, and whether it was read.
 - **Dependencies you can supply.** `--refs-dir` resolves linked workbooks and reads the VBA of the add-ins a file calls into.
@@ -503,7 +503,7 @@ Shipped:
 
 - [x] Deterministic lineage: formula extraction, stretched-pattern grouping, dependency graph, VBA
 - [x] Step-by-step evaluation, with every value checked against the one stored in the file
-- [x] Standalone offline HTML viewer, in nine languages
+- [x] Standalone offline HTML report, in nine languages
 - [x] Workbook context and LibreOffice-rendered sheet screenshots
 - [x] AI documentation: any OpenAI-compatible endpoint, token accounting, spend ceiling
 - [x] Command-line interface, installable-free through `uvx`
@@ -538,8 +538,8 @@ for LLM tools is published at
 ## Sample output
 
 Every image below is captured from a real report by
-`scripts/capture_viewer.py`, so they cannot drift from the viewer without the
-`readme-shots` commit hook noticing.
+`scripts/capture_viewer.py`, so they cannot drift from the report without the
+commit hook noticing.
 The application images above come from `scripts/capture_app.py`, using the
 generated B2B commercial review fixture and real sheet captures. The current
 images use deterministic analysis without AI documentation.
@@ -552,7 +552,7 @@ checks also run in CI. Workbook sources and full validation reports stay local.
 Source formula, step-by-step evaluation, precedents and dependents. AI cards
 can be generated separately from that same deterministic dossier.
 
-![A node selected in the viewer](https://raw.githubusercontent.com/auspect/linexcel/main/imgs/viewer_node_documented.png)
+![A node selected in the report](https://raw.githubusercontent.com/auspect/linexcel/main/imgs/viewer_node_documented.png)
 
 ### Workbook summary
 
@@ -563,7 +563,7 @@ can be generated separately from that same deterministic dossier.
 Each sheet rendered whole, over a grid of its first cells, alongside its
 comments, frozen panes, merged ranges and hidden columns.
 
-![Sheet context tab](https://raw.githubusercontent.com/auspect/linexcel/main/imgs/viewer_sheets_context.png)
+![Sheet context](https://raw.githubusercontent.com/auspect/linexcel/main/imgs/viewer_sheets_context.png)
 
 ## Contributing
 

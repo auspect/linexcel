@@ -227,9 +227,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
     analyze = sub.add_parser(
         "analyze",
-        help="Analyze a workbook and write a standalone HTML viewer.",
+        help="Analyze a workbook and write a standalone HTML report.",
         description=(
-            "Analyze a workbook and write a standalone HTML viewer. "
+            "Analyze a workbook and write a standalone HTML report: the cells "
+            "whose result differs from the saved one, then the lineage. "
             "Deterministic only unless --ai-docs is passed."
         ),
     )
@@ -260,13 +261,13 @@ def _build_parser() -> argparse.ArgumentParser:
     analyze.add_argument(
         "--no-html",
         action="store_true",
-        help="Skip the HTML viewer (use with --json).",
+        help="Skip the HTML report (use with --json).",
     )
     analyze.add_argument(
         "--language",
         default="en",
         choices=LANGUAGES,
-        help="Viewer and AI prompt language (default: en).",
+        help="Report and AI prompt language (default: en).",
     )
     analyze.add_argument(
         "--refs-dir",

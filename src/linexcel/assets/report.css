@@ -17,9 +17,15 @@
 --ok-tint:color-mix(in srgb,var(--ok) 11%,var(--surface));
 --warn-tint:color-mix(in srgb,var(--warn) 11%,var(--surface));
 --danger-tint:color-mix(in srgb,var(--danger) 9%,var(--surface));
---ui:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
---mono:ui-monospace,'Cascadia Code','SF Mono',Menlo,Consolas,monospace;
-font:14px/1.5 var(--ui);
+/* The names of the application: the graph takes its colours and sizes from them */
+--font-ui:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+--font-mono:ui-monospace,'Cascadia Code','SF Mono',Menlo,Consolas,monospace;
+--fs-meta:12px;
+--fs-label:13px;
+--fs-body:14px;
+--r-xs:4px;
+--r-md:8px;
+font:14px/1.5 var(--font-ui);
 color:var(--ink);
 background:var(--canvas)}
 
@@ -40,6 +46,14 @@ header{border-color:var(--line-strong)}
 section:target{border-color:var(--accent);
 outline:1px solid var(--accent)}
 header>:last-child,section>:last-child{margin-bottom:0}
+/* What is said before anything else: an analysis cut short, values to check */
+.notice{margin:0 0 16px;
+padding:12px 16px;
+border-radius:8px;
+background:var(--warn-tint)}
+main>.notice{margin-bottom:24px}
+.notice :is(p,ul,pre){margin:4px 0}
+.notice pre{background:var(--surface)}
 
 /* Headings */
 h1,h2,h3{line-height:1.3;
@@ -75,12 +89,12 @@ color:var(--muted);
 margin:0 0 8px}
 
 /* Report header */
-h1+p{font:12px/1.5 var(--mono);
+h1+p{font:12px/1.5 var(--font-mono);
 color:var(--muted);
 margin-top:0}
 
 /* Formulas, identifiers, hashes */
-pre,code{font-family:var(--mono)}
+pre,code{font-family:var(--font-mono)}
 code{font-size:12px;
 overflow-wrap:anywhere}
 pre{font-size:12px;
@@ -106,7 +120,7 @@ padding:0}
 .verdict{display:inline-block;
 padding:2px 8px;
 border-radius:4px;
-font:600 12px/1.5 var(--ui);
+font:600 12px/1.5 var(--font-ui);
 background:var(--surface-2);
 color:var(--ink-2)}
 .verdict[data-verdict=different]{background:var(--warn-tint);
@@ -157,10 +171,10 @@ border-radius:7px 7px 0 0}
 table.discrepancies tbody tr{border-top:1px solid var(--line)}
 table.discrepancies :is(.saved,.calculated,.difference){text-align:right;
 white-space:nowrap}
-table.discrepancies :is(.label,.why){font:14px/1.5 var(--ui);
+table.discrepancies :is(.label,.why){font:14px/1.5 var(--font-ui);
 margin:0;
 color:var(--ink)}
-table.discrepancies th.label{font:600 12px/1.5 var(--ui);
+table.discrepancies th.label{font:600 12px/1.5 var(--font-ui);
 color:var(--muted)}
 table.discrepancies td.label{font-weight:600}
 table.discrepancies .name{display:none}
@@ -191,7 +205,7 @@ border-left:1px solid var(--line-strong)}
 .trace-label{font-weight:600;
 color:var(--ink)}
 .trace-value{margin-left:8px;
-font:600 12px/1.5 var(--mono);
+font:600 12px/1.5 var(--font-mono);
 font-variant-numeric:tabular-nums}
 
 /* The two values, side by side */
@@ -205,7 +219,7 @@ padding:16px}
 .value h3{font-size:13px;
 color:var(--muted);
 margin:0 0 8px}
-.number{font:600 18px/1.4 var(--mono);
+.number{font:600 18px/1.4 var(--font-mono);
 font-variant-numeric:tabular-nums;
 overflow-wrap:anywhere;
 margin-bottom:12px;
@@ -217,6 +231,67 @@ margin:4px 0 0}
 .values+p.muted{font-size:12px;
 margin:8px 0 0}
 .values+p.muted+h3{margin-top:16px}
+
+p.difference{font-size:13px;
+color:var(--ink-2)}
+p.difference strong{font:600 14px/1.5 var(--font-mono);
+font-variant-numeric:tabular-nums;
+color:var(--ink)}
+
+/* A formula: weight and tone tell its parts apart, no colour of a state */
+.tok-fn{font-weight:700;
+color:var(--ink)}
+.tok-ref{color:var(--ink)}
+.tok-str{color:var(--muted)}
+
+/* Prose of a model, set apart from the evidence */
+.ai{margin:16px 0;
+padding:4px 16px 8px;
+border:1px solid var(--line-strong);
+border-left-width:4px;
+border-radius:8px;
+overflow-wrap:break-word}
+.ai-title{font-size:12px;
+font-weight:600;
+color:var(--muted)}
+.ai :is(h4,h5,h6){margin:16px 0 4px;
+font-size:14px}
+.ai blockquote{margin:8px 0;
+padding:4px 12px;
+border-left:3px solid var(--line-strong);
+background:var(--surface-2)}
+.ai :is(ul,ol){margin:8px 0;
+padding-left:20px}
+.ai table{width:auto;
+table-layout:auto;
+margin:8px 0}
+.ai :is(td,th){overflow-wrap:normal}
+.ai td{font-family:inherit}
+.ai th:first-child{width:auto}
+
+/* A list without marks: links, samples, comments */
+.plain{list-style:none;
+margin:8px 0 16px;
+padding:0}
+.plain li{padding:4px 0;
+overflow-wrap:anywhere}
+
+/* An image fitted to the page; the box shows it at its own size */
+.shot{margin:8px 0 16px}
+.shot label{display:inline-flex;
+align-items:center;
+gap:6px;
+min-height:32px;
+font-size:13px;
+cursor:pointer}
+.shot input{margin:0;
+accent-color:var(--accent)}
+.frame{max-height:min(60vh,560px);
+overflow:auto;
+border:1px solid var(--line-strong);
+border-radius:8px}
+.frame img{display:block}
+.shot:has(:checked) img{max-width:none}
 
 /* Relation counts and notes under a subheading */
 section>h3+p{font-size:13px;
@@ -243,7 +318,7 @@ border-bottom:1px solid var(--line-strong)}
 th:first-child{width:32%;
 border-top-left-radius:6px}
 th:last-child{border-top-right-radius:6px}
-td{font:13px/1.5 var(--mono);
+td{font:13px/1.5 var(--font-mono);
 font-variant-numeric:tabular-nums;
 border-bottom:1px solid var(--line)}
 tbody tr:last-child td{border-bottom:0}
@@ -269,9 +344,158 @@ padding-right:12px}
 
 img{max-width:100%;
 height:auto}
-.table-scroll{overflow:auto}
+.table-scroll{overflow:auto;
+margin:8px 0 16px}
 a:focus-visible,summary:focus-visible,pre:focus-visible{outline:2px solid var(--accent);
 outline-offset:2px}
+
+:is(button,select,input[type=search],.frame,.table-scroll,h3):focus-visible{outline:2px solid var(--accent);
+outline-offset:2px}
+
+/* The report of a whole workbook (linexcel analyze) */
+.whole{max-width:1392px}
+header nav{display:flex;
+flex-wrap:wrap;
+gap:4px 20px;
+margin-top:16px;
+font-size:13px}
+.whole :is(button,select,input[type=search]){min-height:32px;
+padding:4px 10px;
+border:1px solid var(--line-strong);
+border-radius:6px;
+background:var(--surface);
+color:var(--ink);
+font:500 13px/1.4 var(--font-ui)}
+.whole button{cursor:pointer}
+.whole button:disabled{color:var(--muted);
+background:var(--surface-2);
+cursor:default}
+.whole :is(button,select):hover:enabled{border-color:var(--muted)}
+.whole button[aria-pressed=true]:enabled{background:var(--accent-tint);
+border-color:var(--accent)}
+.whole [hidden]{display:none}
+.tools{display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:8px;
+margin-bottom:12px;
+font-size:13px}
+.tools input{flex:1 1 220px;
+min-width:0}
+.tools select{max-width:200px}
+.depth{display:inline-flex;
+align-items:center;
+gap:4px}
+.depth span{color:var(--muted);
+margin-right:4px}
+.workbench{display:grid;
+grid-template-columns:268px minmax(0,1fr) 400px;
+height:clamp(480px,calc(100vh - 150px),860px);
+border:1px solid var(--line-strong);
+border-radius:8px;
+overflow:hidden}
+.node-index{overflow:auto;
+padding:8px;
+border-right:1px solid var(--line)}
+#shown{margin:0;
+padding:4px 8px;
+font-size:12px;
+color:var(--muted)}
+#clear-filters,#more-nodes{width:100%;
+margin:4px 0}
+#node-list{list-style:none;
+margin:0;
+padding:0}
+#node-list a{display:block;
+padding:6px 8px;
+border-radius:6px;
+text-decoration:none;
+overflow-wrap:anywhere}
+#node-list a:hover{background:var(--surface-2)}
+#node-list a[aria-current]{background:var(--accent-tint);
+box-shadow:inset 3px 0 0 var(--accent)}
+#node-list strong{font-size:13px;
+font-weight:600}
+#node-list small{display:block;
+font:12px/1.5 var(--font-mono);
+color:var(--muted)}
+#node-list .verdict{margin-top:2px}
+.stage{display:flex;
+flex-direction:column;
+min-width:0}
+#graph{flex:1;
+min-height:0;
+background:var(--canvas)}
+#graph:not(:has(*)){padding:16px}
+#graph-notice{margin:0;
+padding:6px 12px;
+border-top:1px solid var(--line);
+font-size:12px;
+color:var(--ink-2)}
+#record{overflow:auto;
+padding:16px;
+border-left:1px solid var(--line);
+overflow-wrap:anywhere}
+#record:focus{outline:none}
+#record .label{margin-bottom:4px}
+#record h3{margin:20px 0 4px}
+#record>.label+h3{margin:0 0 8px;
+font-size:16px}
+#record h3 code{font-size:13px;
+font-weight:400;
+color:var(--ink-2)}
+#record .values{margin-top:20px}
+#record .value{padding:12px}
+#record .value h3{margin:0 0 4px}
+#record .number{margin:0;
+padding:0;
+border:0;
+font-size:16px}
+#record :is(td,th){padding:6px 8px}
+#record .samples :is(td,th):first-child{width:24%}
+#record .samples [data-verdict=different]>*{background:var(--warn-tint)}
+.copies{display:flex;
+flex-wrap:wrap;
+gap:8px;
+padding-bottom:12px}
+.is-error .trace-value{color:var(--danger)}
+.offscreen{position:fixed;
+left:-9999px}
+.sheet summary small{margin-left:8px;
+font-weight:400;
+color:var(--muted)}
+.comments{white-space:pre-line}
+.grid{width:auto;
+table-layout:auto;
+margin:0;
+border:0}
+.grid :is(td,th){max-width:260px;
+padding:4px 8px;
+overflow:hidden;
+border-right:1px solid var(--line);
+text-overflow:ellipsis;
+white-space:nowrap}
+.grid th{width:auto;
+text-align:center}
+.grid .number-cell{text-align:right}
+.grid .is-hidden{font-style:italic;
+text-decoration:line-through}
+.table-scroll{border:1px solid var(--line);
+border-radius:8px}
+.totals{max-width:480px}
+.totals :is(td,th):last-child{text-align:right}
+@media(max-width:1100px){
+.workbench{display:flex;
+flex-direction:column;
+height:auto}
+.node-index{max-height:260px;
+border-right:0;
+border-bottom:1px solid var(--line)}
+#graph{flex:none;
+height:420px}
+#record{border-left:0;
+border-top:1px solid var(--line)}
+}
 
 /* The evidence JSON scrolls inside its frame, on screen only */
 @media screen{
@@ -319,7 +543,7 @@ table.discrepancies :is(.saved,.calculated,.difference){white-space:normal}
 table.discrepancies td>span:last-child{text-align:right}
 table.discrepancies .name{display:inline;
 flex:none;
-font:12px/1.5 var(--ui);
+font:12px/1.5 var(--font-ui);
 color:var(--muted)}
 table.discrepancies .why{display:block}
 table.discrepancies td.cell{align-items:center;

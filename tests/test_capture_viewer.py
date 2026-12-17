@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from linexcel.viewer import render_html
+
 
 @pytest.fixture
 def capture(monkeypatch, tmp_path):
@@ -27,7 +29,7 @@ def capture(monkeypatch, tmp_path):
     for shot in module.SHOTS:
         (images / shot.name).write_bytes(b"original image")
     report = tmp_path / "report.html"
-    report.write_text('  var GRAPH = {"nodes": [], "meta": {}};\n', encoding="utf-8")
+    report.write_text(render_html({"nodes": [], "edges": []}), encoding="utf-8")
     monkeypatch.setattr(module, "ROOT", tmp_path)
     monkeypatch.setattr(module, "IMAGES_DIR", images)
     monkeypatch.setattr(module, "MANIFEST", images / "manifest.json")
@@ -64,13 +66,16 @@ def test_content_records_actual_ai_presence(capture):
     module, report = capture
     assert not any(module.report_content(report).values())
     graph = {
-        "nodes": [{"doc": "A node card"}],
+        "nodes": [{"id": "a", "kind": "cell", "doc": "A node card"}],
+        "edges": [],
         "meta": {
             "workbookDoc": "Overview",
+            "workbookContext": {"sheets": [{"name": "Sales"}]},
+            "screenshots": {"Sales": ["data:image/png;base64,aW1hZ2U="]},
             "screenshotDocs": {"Sales": "Description"},
         },
     }
-    report.write_text("  var GRAPH = " + json.dumps(graph) + ";\n", encoding="utf-8")
+    report.write_text(render_html(graph), encoding="utf-8")
     assert all(module.report_content(report).values())
 
 

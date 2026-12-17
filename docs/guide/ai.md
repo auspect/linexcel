@@ -214,7 +214,7 @@ linexcel analyze book.xlsx --screenshots shots/ --vision-docs \
     --base-url http://localhost:11434/v1 --vision-model "<a vision model>"
 ```
 
-Each description appears under the image it describes, in the Sheets tab,
+Each description appears under the image it describes, in the Sheets part,
 badged *read from the screenshot* rather than as ordinary AI documentation, so
 the reader can tell a claim about pixels from a claim about the lineage.
 
@@ -373,7 +373,7 @@ a warning, so acceptance checks must compare their keys with the requested set.
 ## Language
 
 `language=` selects the system prompt sent to the model, and the same value
-drives the viewer interface. Nine are available; see
+drives the words of the report. Nine are available; see
 [Languages](languages.md).
 
 ```python

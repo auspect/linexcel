@@ -1,3 +1,5 @@
 frontend/** text eol=lf
 src/linexcel/assets/app-graph.js text eol=lf
 src/linexcel/assets/app-graph.css text eol=lf
+src/linexcel/assets/report-graph.js text eol=lf
+src/linexcel/assets/report-graph.css text eol=lf

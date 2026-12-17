@@ -36,11 +36,11 @@ See the [command line reference](guide/cli.md).
 
 | Goal | Start here |
 | --- | --- |
-| Explore one sheet in a large report | Use the [Graph sheet selector](guide/html.md#focus-on-a-worksheet); directly connected cross-sheet nodes remain visible. |
+| Explore one sheet in a large report | Choose it [above the graph](guide/html.md#focus-on-a-worksheet); the cells of other sheets that it reads or feeds remain visible. |
 | Explain a particular total | [Target its output cell](guide/quickstart.md#trace-specific-output-cells) and trace its upstream calculations. |
 | Find what an input feeds | [Look up nodes and their dependents](guide/quickstart.md#follow-inputs-and-assess-downstream-impact) in a whole-workbook analysis. |
 | Resolve linked workbook inputs | Pass `--refs-dir ./linked`; see [lineage coverage](guide/coverage.md#other-workbooks). |
-| Share findings without installing a viewer | Export a [standalone offline HTML report](guide/html.md). |
+| Share findings with someone who does not have linexcel | Export a [standalone offline HTML report](guide/html.md). |
 | Add explanations from your chosen model | Enable [optional AI documentation](guide/ai.md). |
 | Browse imported source cells | Open the embedded [Datasette data browser](guide/datasette.md) in `serve`. |
 | Read VBA in a workbook or add-in | Use [static VBA reading](guide/macros.md); inspect source and provenance without execution. |

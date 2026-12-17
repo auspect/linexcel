@@ -1,6 +1,6 @@
 # Languages
 
-`language=` drives both the AI system prompt and the viewer interface. Nine are
+`language=` drives both the AI system prompt and the words of the report. Nine are
 available:
 
 | Code | Language | Code | Language | Code | Language |

@@ -4,7 +4,7 @@ Minimal example, without backend or AI key:
 
     from linexcel import analyze
     result = analyze("my_workbook.xlsx")
-    result                      # interactive graph in marimo
+    result                      # the report, in marimo or Jupyter
     result.save_html("out.html")
     print(result.stats)
 
@@ -379,7 +379,7 @@ class LineageResult:
 
         By default each sheet is rendered whole, onto one image, and the result
         is a ``{sheet name: [png]}`` mapping, the shape :meth:`to_html` shows
-        under each sheet in its Sheets tab:
+        under each sheet:
 
             >>> result.save_html(                          # doctest: +SKIP
             ...     "report.html",
@@ -388,7 +388,7 @@ class LineageResult:
 
         ``per_sheet=False`` returns the flat ``list[Path]`` of print pages
         instead, laid out by the workbook's own page setup; the report then
-        shows them in a separate tab, since no page can be tied to a sheet.
+        shows them in a part of their own, since no page can be tied to a sheet.
         A mapping is also downgraded to that flat list when the renderer does
         not produce exactly one page per sheet, rather than filing images under
         sheets they may not belong to.
@@ -506,7 +506,7 @@ class LineageResult:
 
         The response is grounded in workbook-level deterministic lineage data.
         Pass it to :meth:`to_html` or :meth:`save_html` as ``workbook_doc`` to
-        display it in the viewer's separate overview tab.
+        give the report its overview.
 
         ``include_context`` adds :attr:`workbook_context` to the dossier: the
         sheet previews, cell comments, merged ranges, frozen panes and hidden
@@ -620,19 +620,21 @@ class LineageResult:
         screenshot_docs: dict[str, str] | None = None,
         language: str = "en",
     ) -> str:
-        """Standalone HTML document (Cytoscape), openable in a browser.
+        """The report, as one HTML document that needs no network.
 
-        If ``docs`` is provided (from :meth:`document`), AI documentation
-        for each node is embedded in the detail panel. If ``workbook_doc`` is
-        provided (from :meth:`document_workbook`), it is shown in a separate
-        overview tab. If ``screenshots`` is provided (paths or base64), they
-        are displayed in a preview tab, each under the description
-        ``screenshot_docs`` carries for it (from :meth:`describe_screenshots`).
+        It opens on the cells whose result differs from the saved one, then
+        shows the lineage of every node, the sheets and the coverage.
+
+        ``docs`` (from :meth:`document`) adds AI documentation to the record of
+        each node, and ``workbook_doc`` (from :meth:`document_workbook`) an
+        overview. ``screenshots`` (paths or base64) are shown under their sheet,
+        each with the description that ``screenshot_docs`` carries for it (from
+        :meth:`describe_screenshots`).
         """
         graph = self.graph
         meta = dict(graph.get("meta", {}))
-        # Result built without the source bytes: drop the sheet-preview tab
-        # rather than failing the whole export. Tested on the attribute rather
+        # Result built without the source bytes: leave the sheets out rather
+        # than failing the whole export. Tested on the attribute rather
         # than by catching RuntimeError, which would also swallow a genuine
         # extraction failure (WorkbookRenderError subclasses it).
         meta["workbookContext"] = (

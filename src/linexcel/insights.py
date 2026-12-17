@@ -110,7 +110,7 @@ def extract_workbook_context(
     """
     # Rich openpyxl worksheets materialize every formatted cell, including
     # empty ones. Large exports can have millions of them and only ten formulas.
-    # Keep the viewer's optional context bounded before allocating that tree.
+    # Keep the report's optional context bounded before allocating that tree.
     with zipfile.ZipFile(io.BytesIO(data)) as package:
         context_bytes = sum(
             part.file_size

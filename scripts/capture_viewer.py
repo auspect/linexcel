@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Capture the README screenshots from a generated linexcel report.
 
-The images in ``imgs/`` illustrate the viewer, so they go stale the moment
-``viewer.html``, ``viewer.py`` or ``i18n.py`` changes and nobody notices, leaving
-a README showing an interface the package no longer has. This script captures
-them from a real report, and records which sources they were captured from so
-the ``readme-shots`` prek hook can tell when they no longer match.
+The images in ``imgs/`` illustrate the report of ``linexcel analyze``, so they go
+stale the moment its sources change and nobody notices, leaving a README showing
+an interface the package no longer has. This script captures them from a real
+report, and records which sources they were captured from so the commit hook can
+tell when they no longer match.
 
-Each shot drives the interface the way a reader would, clicking tabs and
-searching for a node, rather than photographing the landing state four times:
+Each shot drives the page the way a reader would, opening a node or a sheet:
 
     uv run python scripts/capture_viewer.py            # recapture imgs/
     uv run python scripts/capture_viewer.py --check    # are they still current?
@@ -23,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -39,10 +39,11 @@ WATCHED_SOURCES = (
     Path("scripts/capture_viewer.py"),
     Path("validation_workbooks.py"),
     Path("src/linexcel/viewer.py"),
-    # The report itself. It left viewer.py for its own file, and it is what
-    # actually decides how a screenshot looks, so watching only the Python
-    # that loads it would watch the wrong thing.
-    Path("src/linexcel/assets/viewer.html"),
+    Path("src/linexcel/report_cells.py"),
+    Path("src/linexcel/report_table.py"),
+    Path("src/linexcel/assets/report.css"),
+    Path("src/linexcel/assets/report-graph.css"),
+    Path("src/linexcel/assets/report-graph.js"),
     Path("src/linexcel/i18n.py"),
 )
 
@@ -50,32 +51,27 @@ VIEWPORT_WIDTH, VIEWPORT_HEIGHT = 1440, 900
 #: Retina-density PNGs: the README is read on high-DPI displays and GitHub
 #: downscales, so capturing at 1x looks soft.
 SCALE = 2
-#: fcose has `animate: false`, but the layout still runs after boot.
-LAYOUT_SETTLE_MS = 2500
 
 
 @dataclass(frozen=True)
 class Shot:
-    """One README image and the interaction that sets the report up for it."""
+    """One README image and the state of the report that it shows."""
 
     name: str
     caption: str
-    #: Element ids to click, in order, before capturing.
-    clicks: tuple[str, ...] = ()
-    #: Text typed into the search box and submitted with Enter.
-    search: str | None = None
-    #: Capture this element rather than the viewport.
-    selector: str | None = None
-    #: Select a named source sheet, then optionally bring its render into view.
+    #: The part of the page brought to the top of the window.
+    target: str
+    #: The end of the address: a node to open.
+    address: str = ""
+    #: A sheet to open.
     sheet: str | None = None
-    show_render: bool = False
 
 
 SHOTS = (
     Shot(
         name="viewer_graph.png",
-        caption="Dependency graph, workbook-wide",
-        clicks=("lin-tab-graph", "lin-fit"),
+        caption="Lineage of the whole workbook, with the list of its nodes",
+        target="#explorer",
     ),
     Shot(
         # Summary!C10 (Net Commercial Contribution) combines Gross Profit, Net
@@ -85,20 +81,19 @@ SHOTS = (
         # Values and provenance align cleanly without locale comma ambiguity.
         name="viewer_node_documented.png",
         caption="Selected KPI: source formula, values, provenance and calculation steps",
-        clicks=("lin-tab-graph",),
-        search="Summary!C10",
+        target="#explorer",
+        address="#node=c%3ASummary%21C10",
     ),
     Shot(
         name="viewer_workbook_overview.png",
         caption="Workbook summary: rendered Summary sheet",
-        clicks=("lin-tab-sheets",),
+        target=".shot",
         sheet="Summary",
-        show_render=True,
     ),
     Shot(
         name="viewer_sheets_context.png",
-        caption="Sales sheet context: source rendering, metadata and comments",
-        clicks=("lin-tab-sheets",),
+        caption="Sales sheet context: metadata, comments and source rendering",
+        target="summary",
         sheet="Sales",
     ),
 )
@@ -120,7 +115,7 @@ def check() -> int:
     """Exit non-zero when the recorded sources no longer match the tree."""
     if not MANIFEST.exists():
         print(f"❌ {MANIFEST.relative_to(ROOT)} is missing — the README images have")
-        print("   never been captured from a known revision of the viewer.")
+        print("   never been captured from a known revision of the report.")
         print("   Run: uv run python scripts/capture_viewer.py")
         return 1
 
@@ -138,10 +133,10 @@ def check() -> int:
     ]
 
     if not stale and not missing and not changed:
-        print("✅ README screenshots match the current viewer.")
+        print("✅ README screenshots match the current report.")
         return 0
     if stale:
-        print("❌ The viewer changed since the README screenshots were captured:")
+        print("❌ The report changed since the README screenshots were captured:")
         for name in stale:
             print(f"     {name}")
     if missing:
@@ -215,18 +210,19 @@ def write_manifest(report: Path, content: dict | None = None) -> None:
 
 
 def report_content(report: Path) -> dict[str, bool]:
-    """Record AI presence from the exported graph without assuming a model run."""
-    _before, separator, after = report.read_text(encoding="utf-8").partition(
-        "  var GRAPH = "
+    """Record AI presence from the report without assuming a model run."""
+    page, separator, data = report.read_text(encoding="utf-8").partition(
+        '<script type="application/json" id="lineage-data">'
     )
     if not separator:
-        raise ValueError("Report does not contain the exported viewer graph")
-    graph, _end = json.JSONDecoder().raw_decode(after)
-    meta = graph.get("meta", {})
+        raise ValueError("Not a report of linexcel analyze")
+    nodes = json.JSONDecoder().raw_decode(data)[0]["nodes"]
+    prose = '<div class="ai">'
+    _before, _, images = page.partition('<section id="sheets">')
     return {
-        "aiNodeDocumentation": any(node.get("doc") for node in graph["nodes"]),
-        "aiWorkbookOverview": bool(meta.get("workbookDoc")),
-        "aiImageDescriptions": any(meta.get("screenshotDocs", {}).values()),
+        "aiNodeDocumentation": any(prose in node["record"] for node in nodes),
+        "aiWorkbookOverview": '<section id="overview">' in page,
+        "aiImageDescriptions": prose in images,
     }
 
 
@@ -269,19 +265,14 @@ def capture(report: Path) -> int:
             device_scale_factor=SCALE,
         )
         page.goto(report.resolve().as_uri())
-        page.wait_for_selector("#lin-cy canvas", timeout=30_000)
-        page.wait_for_timeout(LAYOUT_SETTLE_MS)
+        page.wait_for_selector("#graph .flow-card", timeout=30_000)
         for shot in SHOTS:
             target = Path(temporary) / shot.name
             if not apply_shot(page, shot):
-                print(f"   ❌ {shot.name} — the required tab or node is unavailable")
+                print(f"   ❌ {shot.name} — the required node or sheet is unavailable")
                 browser.close()
                 return 1
-            element = page.query_selector(shot.selector) if shot.selector else None
-            if element is not None:
-                element.screenshot(path=str(target))
-            else:
-                page.screenshot(path=str(target))
+            page.screenshot(path=str(target))
             print(f"   ✅ {shot.name} — {shot.caption}")
 
         browser.close()
@@ -301,55 +292,29 @@ def capture(report: Path) -> int:
 def apply_shot(page, shot: Shot) -> bool:
     """Drive the report into the state ``shot`` documents.
 
-    Returns ``False`` when a required tab or node is unavailable. The Visual
-    and Sheets tabs contain source evidence without requiring an AI provider.
+    Returns ``False`` when the node or the sheet it needs is not there.
     """
-    for element_id in shot.clicks:
-        button = page.query_selector(f"#{element_id}")
-        if button is None or button.get_attribute("hidden") is not None:
-            return False
-        button.click()
-        page.wait_for_timeout(400)
-
-    if shot.search:
-        search = page.query_selector("#lin-search")
-        if search is None:
-            return False
-        search.fill(shot.search)
-        search.press("Enter")
-        # The current viewer presents selectable results. Complete that user
-        # action before capturing the node panel, so the list cannot cover it.
-        # Older reports select directly and have no results popup.
-        results = page.query_selector("#lin-search-results")
-        if results is not None and results.is_visible():
-            match = results.query_selector("#lin-result-list button")
-            if match is None:
-                return False
-            match.click()
-        page.wait_for_timeout(1200)
-
+    hash_ = shot.address or "#explorer"
+    page.evaluate("address => { location.hash = address; }", hash_)
+    place = page.locator("main")
+    if shot.address:
+        page.wait_for_selector(".flow-card.focus", timeout=5_000)
     if shot.sheet:
-        button = page.locator("#lin-sheets-sidebar").get_by_role(
-            "button", name=f"📄 {shot.sheet}", exact=True
-        )
-        if button.count() != 1:
+        name = page.locator("summary", has_text=re.compile(rf"^{shot.sheet}\b"))
+        place = page.locator("details.sheet", has=name)
+        if place.count() != 1:
             return False
-        button.click()
-        preview = page.locator("#lin-sheet-details .lin-shot-viewer img").first
-        if preview.count() != 1:
-            return False
-        preview.scroll_into_view_if_needed()
-        page.wait_for_function(
-            "() => { const image = document.querySelector('#lin-sheet-details .lin-shot-viewer img'); return image && image.complete && image.naturalWidth > 0; }"
-        )
-        if shot.show_render:
-            page.locator("#lin-sheet-details .lin-shot-viewer").first.evaluate(
-                "element => element.scrollIntoView({block: 'start'})"
-            )
-        else:
-            page.locator(".lin-sheet-body").evaluate("element => element.scrollTop = 0")
-        page.wait_for_timeout(200)
-
+        place.evaluate("sheet => { sheet.open = true; }")
+    found = place.locator(shot.target).first
+    if not found.count():
+        return False
+    found.evaluate("part => part.scrollIntoView({block: 'start'})")
+    page.wait_for_function(
+        "() => [...document.images]"
+        ".every(image => !image.checkVisibility() || image.complete)"
+    )
+    page.evaluate("() => document.activeElement?.blur()")
+    page.wait_for_timeout(400)  # The graph is fitted in a later frame.
     return True
 
 
@@ -370,7 +335,7 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="verify the images match the current viewer, capture nothing",
+        help="verify the images match the current report, capture nothing",
     )
     parser.add_argument(
         "--accept",

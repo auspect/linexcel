@@ -3,7 +3,6 @@
 import pytest
 import test_app_captures_browser as capture_tests
 import test_app_viewer_regressions as serve_tests
-import test_viewer_browser as export_tests
 from graph_test_helpers import (
     close_graph_options,
     open_captures,
@@ -15,11 +14,8 @@ from graph_test_helpers import (
     open_workbook_ai,
 )
 
-from linexcel import viewer
-
 app = serve_tests.app
-browser = export_tests.browser
-report = export_tests.report
+browser = serve_tests.browser
 
 
 def test_serve_compact_primary_commands_and_one_row_depth(app):
@@ -40,7 +36,6 @@ def test_serve_compact_primary_commands_and_one_row_depth(app):
     assert page.locator(".react-flow__minimap").count() == 0
     assert page.locator(".react-flow__controls-zoomin").is_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    export_tests.capture(page, f"serve-compact-{page.viewport_size['width']}")
     assert not errors
 
 
@@ -96,50 +91,11 @@ def test_serve_workbook_and_macro_guidance_are_distinct(app):
         "e => e._flow.getNodes().map(n=>n.data.title).join(' ')"
     )
     assert page.locator("#graph-recalculate").is_hidden()
-    export_tests.capture(page, f"serve-vba-{page.viewport_size['width']}")
     assert all(
         body["operation"] == "build_graph"
         for endpoint, body in requests
         if endpoint.endswith("/tasks")
     )
-    assert not errors
-
-
-def search_one(page, label):
-    page.locator("#lin-search").fill(label)
-    page.locator("#lin-search").press("Enter")
-    page.locator("#lin-search-results button.lin-result").filter(has_text=label).click()
-    page.wait_for_function(
-        "label => document.querySelector('#lin-panel h2')?.textContent === label",
-        arg=label,
-    )
-    page.wait_for_function("!cy.animated()")
-
-
-@pytest.mark.parametrize("size", [(1440, 900)])
-def test_export_new_cell_resets_reader_and_history_restores_it(report, size):
-    graph = export_tests.filtered_graph()
-    for node in graph["nodes"]:
-        node["doc"] = "\n\n".join(
-            f"Long documentation paragraph {i}." for i in range(100)
-        )
-    page, errors = report(graph, width=size[0], height=size[1])
-    search_one(page, "Input")
-    panel = page.locator("#lin-panel")
-    panel.evaluate("e => { e.scrollTop=420; }")
-    old_scroll = panel.evaluate("e => e.scrollTop")
-    assert old_scroll > 300
-    camera = page.evaluate("({zoom:cy.zoom(),pan:cy.pan()})")
-    search_one(page, "Output")
-    assert panel.evaluate("e => e.scrollTop") == 0
-    assert panel.locator(".lin-nav").first.evaluate(
-        "e => e.getBoundingClientRect().top"
-    ) < panel.locator(".lin-ai-box").first.evaluate(
-        "e => e.getBoundingClientRect().top"
-    )
-    page.locator("#lin-history-back").click()
-    assert panel.evaluate("e => e.scrollTop") == pytest.approx(old_scroll, abs=1)
-    assert page.evaluate("({zoom:cy.zoom(),pan:cy.pan()})") == camera
     assert not errors
 
 
@@ -220,9 +176,6 @@ def test_macro_options_keep_static_scope_in_both_languages(app, suffix, language
         const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;
       })""")
     options.scroll_into_view_if_needed()
-    export_tests.capture(
-        page, f"macro-options-{suffix}-{language}-{page.viewport_size['width']}"
-    )
     assert all(
         body["operation"] == "build_graph"
         for endpoint, body in requests
@@ -307,63 +260,6 @@ def test_macro_graph_dynamic_guidance_covers_literal_empty_and_hierarchy(app, la
 
 
 @pytest.mark.parametrize("size", [(1440, 900)])
-def test_export_dense_selection_has_a_direct_local_exploration(report, size):
-    graph = {
-        "nodes": [{"id": "hub", "kind": "cell", "label": "Hub", "sheet": "S"}]
-        + [
-            {"id": f"n{i:03}", "kind": "input", "label": f"Input {i:03}", "sheet": "S"}
-            for i in range(95)
-        ],
-        "edges": [
-            {"id": f"e{i}", "source": f"n{i:03}", "target": "hub", "kind": "ref"}
-            for i in range(95)
-        ],
-    }
-    page, errors = report(graph, width=size[0], height=size[1])
-    assert page.evaluate("cy.nodes().length") == 96
-    search_one(page, "Hub")
-    page.evaluate("window.localExplorationFrame = null")
-    page.locator("#lin-explore-selection").click()
-    page.wait_for_function("""() => {
-        const nodes = cy.nodes(':visible');
-        const status = document.querySelector('#lin-explore-status');
-        if (nodes.length <= 1 || nodes.length > 13 || cy.animated()
-                || !status?.getClientRects().length
-                || !cy.getElementById('hub').selected()) return false;
-        const frame = JSON.stringify({ids: nodes.map(n=>n.id()).sort(),
-            bounds: nodes.renderedBoundingBox(), zoom: cy.zoom(), pan: cy.pan()});
-        const stable = window.localExplorationFrame === frame;
-        window.localExplorationFrame = frame;
-        return stable;
-    }""")
-    export_tests.capture(page, f"export-dense-local-{size[0]}")
-    visible = page.evaluate("cy.nodes(':visible').length")
-    assert 1 < visible <= 13
-    assert page.locator("#lin-explore-status").is_visible()
-    assert page.evaluate("cy.getElementById('hub').selected()")
-    assert page.evaluate(
-        "cy.nodes(':visible').every(n=>"
-        "Number(n.style('font-size').replace('px',''))*cy.zoom() >= 9)"
-    )
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    assert not errors
-
-
-def test_export_hover_clears_when_pointer_leaves_the_canvas(report):
-    page, errors = report(export_tests.filtered_graph())
-    coords = page.evaluate("""() => {
-      const b=document.querySelector('#lin-cy').getBoundingClientRect(),
-        p=cy.getElementById('c').renderedPosition();
-      return {x:b.x+p.x,y:b.y+p.y};
-    }""")
-    page.mouse.move(coords["x"], coords["y"])
-    page.wait_for_function("cy.getElementById('c').hasClass('hovered')")
-    page.mouse.move(10, 10)
-    page.wait_for_function("cy.nodes('.hovered').length === 0")
-    assert not errors
-
-
-@pytest.mark.parametrize("size", [(1440, 900)])
 def test_local_pixel_result_does_not_claim_model_generation(browser, size):
     page = browser.new_page(viewport={"width": size[0], "height": size[1]})
     capture = capture_tests._capture("image", result=capture_tests._images("Data"))
@@ -416,163 +312,6 @@ def test_local_pixel_result_does_not_claim_model_generation(browser, size):
         assert "Total : 0" in root.locator(".token-usage").inner_text()
         assert root.locator(".ai-review-policy").count() == 0
         root.scroll_into_view_if_needed()
-        export_tests.capture(page, f"local-pixels-{size[0]}")
-        assert not errors
-    finally:
-        page.close()
-
-
-@pytest.mark.parametrize("missing_js", [False, True])
-@pytest.mark.parametrize("size", [(1440, 900)])
-def test_export_empty_and_missing_renderer_keep_other_views_usable(
-    browser, tmp_path, monkeypatch, missing_js, size
-):
-    if missing_js:
-        monkeypatch.setattr(viewer, "_inline_scripts", lambda: "")
-    graph = {
-        "nodes": [],
-        "edges": [],
-        "meta": {
-            "workbookDoc": "Workbook evidence remains available.",
-            "stats": {"totalFormulas": 0, "totalNodes": 0, "totalEdges": 0},
-        },
-    }
-    html = viewer.render_html(graph, language="en")
-    path = tmp_path / "fallback.html"
-    path.write_text(html, encoding="utf-8")
-    page = browser.new_page(viewport={"width": size[0], "height": size[1]})
-    errors = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    try:
-        page.goto(path.as_uri())
-        page.locator(".lin-fallback" if missing_js else ".lin-emptygraph").wait_for()
-        assert page.locator("#lin-tools").is_hidden()
-        assert page.locator("#lin-search").is_disabled()
-        assert page.locator("#lin-panel").is_hidden()
-        page.locator("#lin-tab-overview").click()
-        assert page.locator("#lin-overview-main").is_visible()
-        assert (
-            "Workbook evidence remains available."
-            in page.locator("#lin-overview-main").inner_text()
-        )
-        page.locator("#lin-tab-graph").click()
-        export_tests.capture(page, f"export-fallback-{missing_js}-{size[0]}")
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        assert not errors
-    finally:
-        page.close()
-
-
-@pytest.mark.parametrize("size", [(1440, 900)])
-def test_export_query_with_zero_formulas_has_source_and_unopened_external_notice(
-    report, size
-):
-    graph = {
-        "nodes": [
-            {
-                "id": "q",
-                "kind": "query",
-                "label": "Import source",
-                "code": 'let Source = File.Contents("data.csv") in Source',
-                "sources": [
-                    {"kind": "file", "target": "data.csv", "function": "File.Contents"}
-                ],
-            }
-        ],
-        "edges": [],
-        "meta": {
-            "stats": {
-                "totalFormulas": 0,
-                "totalNodes": 1,
-                "totalEdges": 0,
-                "queries": 1,
-            }
-        },
-    }
-    page, errors = report(graph, width=size[0], height=size[1])
-    search_one(page, "Import source")
-    text = page.locator("#lin-panel").inner_text()
-    assert 'File.Contents("data.csv")' in text
-    assert "Not loaded onto a sheet" in text
-    assert "not read by linexcel" in text
-    assert page.locator("#lin-tools").is_visible()
-    export_tests.capture(page, f"export-query-{size[0]}")
-    assert not errors
-
-
-@pytest.mark.parametrize("size", [(1440, 900)])
-def test_missing_renderer_list_pages_searches_and_follows_source_links(
-    browser, tmp_path, monkeypatch, size
-):
-    monkeypatch.setattr(viewer, "_inline_scripts", lambda: "")
-    graph = {
-        "nodes": [
-            {"id": f"n{i:03}", "kind": "input", "label": f"Item {i:03}", "value": i}
-            for i in range(100)
-        ]
-        + [
-            {
-                "id": "sum",
-                "kind": "cell",
-                "label": "Total",
-                "formula": "=SUM(A1:A100)",
-                "sourceFormula": "=SUM(A1:A100)",
-                "value": 4950,
-                "cachedValue": 4900,
-                "valueSource": "engine",
-                "cachedAgreement": "differ",
-            }
-        ],
-        "edges": [
-            {"id": f"e{i:03}", "source": f"n{i:03}", "target": "sum", "kind": "ref"}
-            for i in range(100)
-        ],
-        "meta": {"stats": {"totalFormulas": 1, "totalNodes": 101, "totalEdges": 100}},
-    }
-    path = tmp_path / "missing-renderer.html"
-    path.write_text(viewer.render_html(graph, language="en"), encoding="utf-8")
-    page = browser.new_page(viewport={"width": size[0], "height": size[1]})
-    errors = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    try:
-        page.goto(path.as_uri())
-        assert page.evaluate("typeof cytoscape === 'undefined'")
-        assert page.locator(".lin-fallback-list button").count() == 50
-        page.locator(".lin-fallback-pages").get_by_role(
-            "button", name="Next", exact=True
-        ).click()
-        assert (
-            page.locator(".lin-fallback-list button").first.inner_text() == "Item 050"
-        )
-        assert page.locator("#lin-fallback-status").inner_text() == "51–100 / 101"
-        page.locator(".lin-fallback-pages").get_by_role(
-            "button", name="Next", exact=True
-        ).click()
-        assert page.locator(".lin-fallback-list button").count() == 1
-        page.locator(".lin-fallback-list button").click()
-        panel = page.locator("#lin-panel")
-        assert panel.locator("h2").inner_text() == "Total"
-        assert "=SUM(A1:A100)" in panel.inner_text()
-        assert "4950" in panel.inner_text() and "4900" in panel.inner_text()
-        assert panel.locator("#lin-fit-neighbors").is_hidden()
-        assert panel.locator(".lin-nav button").count() == 50
-        panel.get_by_role("button", name="Show more", exact=True).click()
-        assert panel.locator(".lin-nav button").count() == 100
-        panel.get_by_role("button", name="Item 099", exact=True).click()
-        assert panel.locator("h2").inner_text() == "Item 099"
-        panel.get_by_role("button", name="Total", exact=True).click()
-        assert panel.locator("h2").inner_text() == "Total"
-        panel.get_by_role("button", name="Close", exact=True).click()
-        assert panel.is_hidden()
-        search = page.locator("#lin-fallback-search")
-        search.fill("Item 073")
-        assert page.locator(".lin-fallback-list button").count() == 1
-        search.press("Tab")
-        page.locator(".lin-fallback-list button").focus()
-        page.keyboard.press("Enter")
-        assert panel.locator("h2").inner_text() == "Item 073"
-        export_tests.capture(page, f"export-missing-renderer-reader-{size[0]}")
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
     finally:
         page.close()
