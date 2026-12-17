@@ -43,6 +43,7 @@ class ExternalSources:
     def load(self, filename):
         from linexcel.lazy_store import (
             WorkbookIndex,
+            _index_rows,
             _read_source,
             _schema,
             file_sha256,
@@ -67,6 +68,7 @@ class ExternalSources:
         self.books[filename] = (index, {}, {}, {}, "")
         _schema(index.db)
         metadata, names, links = _read_source(source, index)
+        _index_rows(index.db)
         record = index, metadata, names, links, file_sha256(source)
         self.books[filename] = record
         return record

@@ -40,6 +40,6 @@ One JSON line: `items`, at most 25 and 16 KiB. `--limit 200` saves pages.
 
 ## Errors
 
-`ok` false: run `error.retry`; if null, follow `error.message`. The first question indexes the file, a minute per 100,000 formulas: run a long retry in the background.
+`ok` false: run `error.retry`; if null, follow `error.message`. The first question indexes the file, 5 to 30 seconds per 100,000 formulas: run a long retry in the background.
 
 If there are linexcel MCP tools, call them instead, except for `macros`: same names and options.

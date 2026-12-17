@@ -81,10 +81,10 @@ SLOW_ANALYSIS = f"""
 import time
 import linexcel.lazy as lazy
 _signature = lazy._pattern_signature
-def _slow(node, nodes):
+def _slow(node, *known):
     if node.get("sheet") != "First":
         time.sleep({STEP})
-    return _signature(node, nodes)
+    return _signature(node, *known)
 lazy._pattern_signature = _slow
 """
 

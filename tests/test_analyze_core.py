@@ -227,8 +227,9 @@ def test_at_the_default_time_limit_no_empty_report_is_written(
     written = {tmp_path / "long_lineage.html", tmp_path / "graph.json"}
     argv = ["analyze", "long.xlsx", "--json", "graph.json", "--data-dir", "data"]
     with monkeypatch.context() as late:
-        # The build has 84 of the 120 seconds: they are gone when it starts.
-        late.setattr(file_index, "wall_clock", lambda: time.time() - 80)
+        # All but four of the seconds of the build are gone when it starts.
+        gone = 120 * file_index._INDEX_SHARE - 4
+        late.setattr(file_index, "wall_clock", lambda: time.time() - gone)
         assert main([*argv, "--diagnostics", "why.json"]) == 3
     said = capsys.readouterr()
     assert not any(path.exists() for path in written)

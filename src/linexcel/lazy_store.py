@@ -31,13 +31,6 @@ from xml.etree import ElementTree as ET
 from openpyxl.formula.translate import Translator
 from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format, is_timedelta_format
 from openpyxl.utils.cell import coordinate_to_tuple
-from openpyxl.utils.datetime import (
-    CALENDAR_MAC_1904,
-    CALENDAR_WINDOWS_1900,
-    from_excel,
-    from_ISO8601,
-    to_excel,
-)
 
 from linexcel.cell_grid import (
     GRID_COLUMNS,
@@ -47,9 +40,22 @@ from linexcel.cell_grid import (
     cell_id,
     sqlite_real,
 )
+from linexcel.cell_reader import (
+    FormulaStage,
+    SheetCells,
+    SourceCells,
+    raise_storage_failure,
+)
 from linexcel.formula_scope import local_tokens
-from linexcel.formula_source import cell_source_fields
-from linexcel.refs import a1, parse_ref, quote_sheet, split_sheet_prefix
+from linexcel.formula_source import cell_source_fields, decode_xstring
+from linexcel.refs import (
+    MAX_COL,
+    MAX_ROW,
+    a1,
+    parse_ref,
+    quote_sheet,
+    split_sheet_prefix,
+)
 from linexcel.structured_refs import formula_tokens
 
 #: Schema 6 rebuilds dependency edges with lexical LET and LAMBDA bindings.
@@ -107,29 +113,13 @@ _NODE_KEYS = (
 )
 _SHORT_KEYS = {key: chr(65 + i) for i, key in enumerate(_NODE_KEYS)}
 _LONG_KEYS = {short: key for key, short in _SHORT_KEYS.items()}
-_XSTRING_ESCAPE = re.compile(r"_x([0-9A-Fa-f]{4})_")
-
-
-def _decode_xstring(value: str) -> str:
-    """Decode OOXML ST_Xstring once, preserving escaped literal spellings.
-
-    For example ``_x005F_x0041_`` means the literal ``_x0041_``, not ``A``.
-    UTF-16 surrogate pairs encode one Unicode character; an unpaired surrogate
-    is invalid source data, not a replacement character or a readable value.
-    """
-    if "_x" not in value:
-        return value
-    decoded = _XSTRING_ESCAPE.sub(lambda match: chr(int(match[1], 16)), value)
-    if any(0xD800 <= ord(character) <= 0xDFFF for character in decoded):
-        decoded = decoded.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
-    return decoded
 
 
 def _dump(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def _pack(node):
+def packed_fields(node):
     # Per-cell native compression and short field names avoid writing several
     # gigabytes of repeated schema, aliases and saved values for a large sheet.
     packed = {}
@@ -150,7 +140,11 @@ def _pack(node):
         ):
             continue
         packed[_SHORT_KEYS.get(key, key)] = value
-    return zlib.compress(_dump(packed).encode(), level=1)
+    return packed
+
+
+def _pack(node):
+    return zlib.compress(_dump(packed_fields(node)).encode(), level=1)
 
 
 def _unpack(data):
@@ -237,13 +231,20 @@ class ImportBudget:
     #: A reserve too cautious protects nothing, since the analysis has a
     #: safety net, and leaves the budget unused: at 0.81 ms (1.25 x 0.65)
     #: the energy model stopped reading with 29 to 40 % of its budget left.
-    #: Measured: 0.30 ms on a generated workbook of 150,000 formulas (45.3 s);
-    #: 0.41 to 0.52 ms on the public energy model, 0.46 ms on the generated
-    #: financial model (17 November); 0.27 ms on 1,000 formulas only.
-    READ_RESERVE_FORMULA_SECONDS = 0.30e-3
+    #: Measured on 17 December 2026: 34 to 40 µs for copies of one formula on
+    #: generated workbooks of 10,000 to a million formulas.
+    READ_RESERVE_FORMULA_SECONDS = 0.035e-3
+    #: Time to write the node of a formula that is not analyzed, and the room
+    #: it takes in the index, which the formulas read still have to find: 26
+    #: to 36 µs and 1,100 to 1,280 bytes were measured. The margin for a slower
+    #: machine is in ``FINAL_SECONDS_PER_FORMULA``, kept for the same formulas.
+    WRITE_FORMULA_SECONDS = 0.035e-3
+    UNWRITTEN_FORMULA_BYTES = 1_200
     #: Cautious analysis time of one formula, for a proposed budget that
-    #: could not measure the import's own rate: 1.5 times about 0.43 ms.
-    FORMULA_SECONDS = 0.65e-3
+    #: could not measure the import's own rate: 1.5 times about 0.16 ms,
+    #: measured on a public model of 163,000 formulas and on formulas that
+    #: all differ.
+    FORMULA_SECONDS = 0.25e-3
     #: Cautious description time of one saved value, for the decision to
     #: describe regions and for proposals: 1.5 times about 3.6 µs, measured
     #: on the public election table (64 s).
@@ -253,13 +254,12 @@ class ImportBudget:
     #: ``FINAL_SECONDS_PER_FORMULA``). Measured on the corpus: 0.07 to 0.40 s
     #: after the last phase, 1.2 to 2.2 s with the worker's start and exit.
     FINAL_SECONDS = 5.0
-    #: The end of an import grows with its formulas (marking those not
-    #: analyzed, links, the region decision, counts, the graph page): from
-    #: the deadline to the task's end, 1.2 s for 150,000 formulas, 3.3 s for
-    #: 450,000, and past the 5 s for 1,000,000, which timed out (generated
-    #: workbooks, 17 November): about 7.5 µs a formula, 7.6 s for a million
-    #: once the margin let it finish. The final margin keeps more than
-    #: twice that, 20 µs a formula read, when it exceeds ``FINAL_SECONDS``.
+    #: The end of an import grows with its formulas: the indexes of their
+    #: nodes, links, the region decision, counts and the copy to the disk take
+    #: 12 to 14 µs a formula on generated workbooks, 26 on a public model whose
+    #: formulas read many ranges. The final margin keeps this when it exceeds
+    #: ``FINAL_SECONDS``. At 30 µs, 700,000 copies were refused in 50 seconds
+    #: and took 32; at 15, half a core overran its time.
     FINAL_SECONDS_PER_FORMULA = 20e-6
     #: Fewest formulas analyzed, and saved values described in regions, for
     #: a proposal to use the rate measured on the import itself.
@@ -298,6 +298,9 @@ class ImportBudget:
         #: Formulas read so far, set by the reader: the final margin grows
         #: with them.
         self.formulas_seen = 0
+        #: Formulas read whose nodes are not written yet. An analysis that
+        #: stops still writes them, with their values: the time for it is kept.
+        self.unwritten = 0
 
     def final_margin(self, formulas: float) -> float:
         """Seconds kept at the end of a task that read ``formulas``."""
@@ -330,6 +333,10 @@ class ImportBudget:
         analysis at its fastest, so that only an analysis that cannot fit
         at all stops the reading; the safety net covers a slower one."""
         return self.reserve_seconds * formulas
+
+    def writing(self) -> float:
+        """Seconds to write the formulas read, should none be analyzed."""
+        return self.WRITE_FORMULA_SECONDS * self.unwritten
 
     def start_reading(self) -> None:
         self.started = self.clock()
@@ -392,7 +399,8 @@ class ImportBudget:
             if self.started is not None and self.task_started is not None
             else 0.0
         )
-        reading_bound = startup + phases["reading"] + self.reserve(formulas) + final
+        kept = max(self.reserve(formulas), self.WRITE_FORMULA_SECONDS * formulas)
+        reading_bound = startup + phases["reading"] + kept + final
         seconds = math.ceil(max(needed, reading_bound) / 60) * 60
         if self.seconds:
             seconds = max(seconds, math.ceil(self.seconds) + 60)
@@ -434,12 +442,12 @@ class ImportBudget:
         end = self._end()
         if end is not None:
             now = self.clock()
-            if now + self.reserve(formulas) >= end:
+            if now + max(self.reserve(formulas), self.writing()) >= end:
                 if self.stopped is None:
                     self.stopped = now
                 return "time_budget"
         if self.max_bytes is not None:
-            size = 0
+            size = self.UNWRITTEN_FORMULA_BYTES * self.unwritten
             for suffix in ("", "-journal"):
                 try:
                     size += os.stat(str(index_path) + suffix).st_size
@@ -455,7 +463,7 @@ class ImportBudget:
         if end is None:
             return False
         now = self.clock()
-        if now < end:
+        if now + self.writing() < end:
             return False
         if self.analysis_stopped is None:
             self.analysis_stopped = now
@@ -697,6 +705,36 @@ def _stream_elements(archive, member: str, tag: str):
             stack.pop()
 
 
+def _number_formats(archive, member: str) -> list[str]:
+    """The number format of each cell style, in order.
+
+    Read in passing: the styles of a worked-over file are megabytes of XML, and
+    some forty times that once parsed, which nothing else needs.
+    """
+    custom: dict[int, str] = {}
+    styles: list[int] = []
+    with archive.open(member) as source:
+        stack = []
+        for event, element in ET.iterparse(source, events=("start", "end")):
+            if event == "start":
+                stack.append(element)
+                continue
+            stack.pop()
+            if len(stack) < 2:
+                continue
+            place = [parent.tag.rsplit("}", 1)[-1] for parent in stack[1:]]
+            place.append(element.tag.rsplit("}", 1)[-1])
+            if place == ["numFmts", "numFmt"]:
+                code = element.get("formatCode", "General")
+                custom[int(element.attrib["numFmtId"])] = code
+            elif place == ["cellXfs", "xf"]:
+                styles.append(int(element.get("numFmtId", "0")))
+            stack[-1].remove(element)
+    return [
+        custom.get(number, BUILTIN_FORMATS.get(number, "General")) for number in styles
+    ]
+
+
 #: SQL: a blank kept because a formula names it; takes where the import ended.
 _REFERENCED_BLANK = "kind='input' AND search_value IS NULL AND seq>?"
 
@@ -782,6 +820,9 @@ class WorkbookIndex(Mapping):
                 raise IndexSchemaError(found[0] if found else None)
         self._meta: dict[str, Any] | None = None
         self._writer: GridWriter | None = None
+        #: Formulas read and not yet analyzed, during an import.
+        self.stage: FormulaStage | None = None
+        self._last_seq: int | None = None
         self._grid: GridReader | None = None
         self._layout: tuple[int, list[str]] | None = None
         self._selected_rects: dict[str, list[tuple[int, int, int, int]]] = {}
@@ -926,20 +967,48 @@ class WorkbookIndex(Mapping):
                 end = self.db.execute("SELECT max(seq) FROM nodes").fetchone()[0]
             end = int(end or 0)
             known = set(order)
-            for (sheet,) in self.db.execute(
-                f"SELECT DISTINCT sheet FROM nodes WHERE {_CELL_KINDS} AND seq<=? "
-                "AND sheet IS NOT NULL",
-                (end,),
+            # The import names every sheet it read a cell of. Reading them all
+            # again costs a second for a million nodes: only for a sheet that
+            # it did not name.
+            if any(
+                sheet not in known
+                and self.db.execute(
+                    f"SELECT 1 FROM nodes WHERE sheet=? AND {_CELL_KINDS} "
+                    "AND seq<=? LIMIT 1",
+                    (sheet, end),
+                ).fetchone()
+                for sheet in self._distinct("sheet")
             ):
-                if sheet not in known:
-                    order.append(sheet)
-                    known.add(sheet)
+                for (sheet,) in self.db.execute(
+                    f"SELECT DISTINCT sheet FROM nodes WHERE {_CELL_KINDS} "
+                    "AND seq<=? AND sheet IS NOT NULL",
+                    (end,),
+                ).fetchall():
+                    if sheet not in known:
+                        order.append(sheet)
+                        known.add(sheet)
             for sheet in self.grid.sheets:
                 if sheet not in known:
                     order.append(sheet)
                     known.add(sheet)
             self._layout = end, order
         return self._layout
+
+    def _distinct(self, column):
+        """The values of a column of ``nodes`` that starts an index.
+
+        SQLite reads every row for a DISTINCT; this looks each value up.
+        """
+        value = None
+        while True:
+            value = self.db.execute(
+                f"SELECT min({column}) FROM nodes"
+                + ("" if value is None else f" WHERE {column}>?"),
+                () if value is None else (value,),
+            ).fetchone()[0]
+            if value is None:
+                return
+            yield value
 
     def _import_order(
         self, *, data=False, sheet=None, where="", args=(), grid=True, accept=None
@@ -960,10 +1029,12 @@ class WorkbookIndex(Mapping):
         end, order = self._layout_info()
         by_sheet, sheet_args = ("AND sheet IS ? ", (sheet,)) if sheet else ("", ())
         extra = f"AND ({where}) " if where else ""
+        others = [kind for kind in self._distinct("kind") if kind not in _CELL_KIND_SET]
+        marks = ",".join("?" * len(others))
         for row in self.db.execute(
-            f"SELECT {columns} FROM nodes WHERE seq<=? AND NOT {_CELL_KINDS} "
+            f"SELECT {columns} FROM nodes WHERE kind IN ({marks}) AND seq<=? "
             f"{by_sheet}{extra}ORDER BY seq",
-            (end, *sheet_args, *args),
+            (*others, end, *sheet_args, *args),
         ):
             yield "node", row
         for name in order:
@@ -1034,17 +1105,21 @@ class WorkbookIndex(Mapping):
 
     def __contains__(self, key):
         return (
-            self.db.execute("SELECT 1 FROM nodes WHERE id=?", (key,)).fetchone()
-            is not None
+            self.has_node(key)
+            or (self.stage is not None and self.stage.get(key) is not None)
             or self._grid_cell(key) is not None
         )
 
     def __getitem__(self, key):
+        if self.stage is not None and key in self.stage.unsent:
+            self.stage.flush()
         row = self.db.execute(
             "SELECT data,pattern_id FROM nodes WHERE id=?", (key,)
         ).fetchone()
         if row is not None:
             return self._decode(row)
+        if self.stage is not None and (node := self.stage.get(key)) is not None:
+            return self._finish(node, None)
         found = self._grid_cell(key)
         if found is None:
             raise KeyError(key)
@@ -1187,16 +1262,75 @@ class WorkbookIndex(Mapping):
         if self._writer is not None:
             self._writer.discard(sheet)
 
+    @property
+    def grid_writer(self) -> GridWriter:
+        assert self._writer is not None
+        return self._writer
+
+    def begin_stage(self, cells):
+        """Keep plain formulas aside until their sources are known."""
+        if self._writer is not None:
+            self.stage = FormulaStage(self, cells)
+
+    def finish_stage(self):
+        stage, self.stage = self.stage, None
+        if stage is not None:
+            stage.close()
+
+    def has_node(self, node_id) -> bool:
+        """Whether a node of its own has this id; a grid cell has none."""
+        return (
+            self.db.execute("SELECT 1 FROM nodes WHERE id=?", (node_id,)).fetchone()
+            is not None
+        )
+
+    def add_formulas(self, rows) -> None:
+        """Write the nodes of staged formulas, under the numbers they took."""
+        self.db.executemany(
+            "INSERT INTO nodes(seq,id,kind,sheet,row,col,data,pattern_id,formula,"
+            "search_value) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+
+    @property
+    def unwritten(self) -> int:
+        """The formulas read whose nodes are still to write."""
+        return self.stage.waiting if self.stage is not None else 0
+
+    # Nodes are numbered in reading order, staged formulas included: their
+    # numbers are taken before their nodes are written.
+
+    @property
+    def last_seq(self) -> int:
+        if self._last_seq is None:
+            self._last_seq = self.db.execute(
+                "SELECT coalesce(max(seq),0) FROM nodes"
+            ).fetchone()[0]
+        return self._last_seq
+
+    def take_seq(self) -> int:
+        self._last_seq = self.last_seq + 1
+        return self._last_seq
+
+    def discard_after(self, seq):
+        """Forget every node and formula numbered after ``seq``."""
+        if self.stage is not None:
+            self.stage.discard(seq)
+        self.db.execute("DELETE FROM nodes WHERE seq>?", (seq,))
+        self._last_seq = seq
+
     def finish_grid(self):
         """Write the grids and record where the reader's nodes end."""
         writer, self._writer = self._writer, None
         if writer is None:
             return
         writer.close()
-        end = self.db.execute("SELECT coalesce(max(seq),0) FROM nodes").fetchone()[0]
         self.db.executemany(
             "INSERT OR REPLACE INTO metadata VALUES (?,?)",
-            [("gridImportEnd", str(end)), ("gridSheetOrder", json.dumps(writer.order))],
+            [
+                ("gridImportEnd", str(self.last_seq)),
+                ("gridSheetOrder", json.dumps(writer.order)),
+            ],
         )
         self._grid = None
         self._layout = None
@@ -1206,6 +1340,13 @@ class WorkbookIndex(Mapping):
         if writer is not None:
             if not only_if_absent and writer.offer(node):
                 return
+            if (
+                self.stage is not None
+                and node.get("kind") in _CELL_KIND_SET
+                and type(node.get("row")) is int
+                and type(node.get("column")) is int
+            ):
+                self.stage.release(node)
         elif (
             node.get("kind") in {"input", "array_result"}
             and node.get("sheet") in self.grid.sheets
@@ -1247,14 +1388,17 @@ class WorkbookIndex(Mapping):
                 "data=excluded.data,pattern_id=excluded.pattern_id,kind=excluded.kind"
             )
         )
+        seq = self.last_seq + 1
+        known = self.has_node(node["id"])
         self.db.execute(
             sql
             + (
-                " INTO nodes(id,kind,sheet,row,col,data,pattern_id,formula,search_val"
-                "ue) VALUES (?,?,?,?,?,?,?,?,?)"
+                " INTO nodes(seq,id,kind,sheet,row,col,data,pattern_id,formula,"
+                "search_value) VALUES (?,?,?,?,?,?,?,?,?,?)"
             )
             + suffix,
             (
+                seq,
                 node["id"],
                 node["kind"],
                 node.get("sheet"),
@@ -1266,6 +1410,8 @@ class WorkbookIndex(Mapping):
                 str(node["value"]) if node.get("value") is not None else None,
             ),
         )
+        if not known:  # Else it was ignored, or an update.
+            self._last_seq = seq
 
     def range_members(self, sheet, bounds, *, kind=None):
         r1, c1, r2, c2 = bounds
@@ -2140,7 +2286,7 @@ class WorkbookIndex(Mapping):
             r1, c1, r2, c2 = bounds
             sql += " AND row BETWEEN ? AND ? AND col BETWEEN ? AND ?"
             args += [r1, r2, c1, c2]
-        return self.db.execute(sql + " ORDER BY row,col", args).fetchall()
+        return self.db.execute(sql + " ORDER BY row,col", args)
 
     def literal_values(self, sheet, bounds, *, rows=None):
         """``(row, col, saved value, type)`` of the literal cells in bounds.
@@ -2434,20 +2580,24 @@ def _subtract(rect, other):
 
 
 def _schema(db):
+    """The tables of an index being built, in a file that a failure discards.
+
+    Nothing is ever rolled back to, so no journal is kept, and nobody else
+    opens the file, so it is locked once instead of at each statement.
+    """
+    db.executescript("""
+        PRAGMA journal_mode=OFF;
+        PRAGMA synchronous=OFF;
+        PRAGMA locking_mode=EXCLUSIVE;
+    """)
     db.executescript(GRID_SCHEMA)
     db.executescript("""
-        PRAGMA journal_mode=DELETE;
-        PRAGMA synchronous=NORMAL;
         CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE nodes(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,
             kind TEXT NOT NULL,sheet TEXT,row INTEGER,col INTEGER,
             data BLOB NOT NULL,pattern_id TEXT,formula TEXT,search_value TEXT);
-        CREATE INDEX nodes_position ON nodes(sheet,row,col);
-        CREATE INDEX nodes_kind ON nodes(kind,seq);
-        CREATE INDEX nodes_pattern ON nodes(pattern_id,row,col);
         CREATE TABLE edges(source TEXT NOT NULL,target TEXT NOT NULL,
             PRIMARY KEY(source,target)) WITHOUT ROWID;
-        CREATE INDEX edges_target ON edges(target);
         CREATE TABLE patterns(id TEXT PRIMARY KEY,sheet TEXT NOT NULL,
             member_count INTEGER NOT NULL,data TEXT NOT NULL);
         CREATE TABLE strings(id INTEGER PRIMARY KEY,value TEXT NOT NULL);
@@ -2469,6 +2619,25 @@ def _schema(db):
     """)
 
 
+def _index_rows(db) -> None:
+    """Build the indexes of ``nodes`` and ``edges``, once their rows are there.
+
+    Sorted at once, they cost a fraction of what keeping them while a million
+    rows arrive does. An import looks a node up by its id before that, which
+    the table's own constraint serves.
+    """
+    # A sort fills as much memory as the page cache may hold, beside it.
+    db.executescript("""
+        PRAGMA cache_size=-2048;
+        PRAGMA shrink_memory;
+        CREATE INDEX nodes_position ON nodes(sheet,row,col);
+        CREATE INDEX nodes_kind ON nodes(kind,seq);
+        CREATE INDEX nodes_pattern ON nodes(pattern_id,row,col);
+        CREATE INDEX edges_target ON edges(target);
+        PRAGMA cache_size=-8192;
+    """)
+
+
 def _read_in_transaction(db) -> None:
     """Commit what the import has read so far and read on inside a transaction.
 
@@ -2485,7 +2654,7 @@ def _read_in_transaction(db) -> None:
 
 def _read_source(path, store, budget=None):
     """Index literals and formula text in one forward XML pass per sheet."""
-    from linexcel.lazy import _INPUT_ERROR_KINDS, _id, _json, _name_literal
+    from linexcel.lazy import _id, _name_literal
 
     db = store.db
     source_digest = file_sha256(path)
@@ -2500,7 +2669,6 @@ def _read_source(path, store, budget=None):
         rels = _relationships(archive, "xl/workbook.xml")
         prop = workbook.find("{*}workbookPr")
         epoch1904 = prop is not None and prop.get("date1904", "0") in {"1", "true"}
-        epoch = CALENDAR_MAC_1904 if epoch1904 else CALENDAR_WINDOWS_1900
         store.begin_grid(epoch1904=epoch1904)
         formats = ["General"]
         style_part = next(
@@ -2513,18 +2681,7 @@ def _read_source(path, store, budget=None):
         )
         if style_part in archive.namelist():
             try:
-                root = ET.fromstring(archive.read(style_part))
-                custom = {
-                    int(e.attrib["numFmtId"]): e.get("formatCode", "General")
-                    for e in root.findall("{*}numFmts/{*}numFmt")
-                }
-                formats = [
-                    custom.get(
-                        int(e.get("numFmtId", "0")),
-                        BUILTIN_FORMATS.get(int(e.get("numFmtId", "0")), "General"),
-                    )
-                    for e in root.findall("{*}cellXfs/{*}xf")
-                ] or ["General"]
+                formats = _number_formats(archive, style_part) or formats
             except (
                 ET.ParseError,
                 ValueError,
@@ -2571,7 +2728,6 @@ def _read_source(path, store, budget=None):
         )
         strings_declared = any(v[0].endswith("/sharedStrings") for v in rels.values())
         strings_present = string_part in archive.namelist()
-        missing_strings = 0
         if strings_present:
             try:
                 for index, element in enumerate(
@@ -2583,7 +2739,7 @@ def _read_source(path, store, budget=None):
                         for e in element.findall("{*}t") + element.findall("{*}r/{*}t")
                     )
                     try:
-                        value = _decode_xstring(value)
+                        value = decode_xstring(value)
                     except UnicodeError as exc:
                         diagnostics.append(
                             {
@@ -2687,6 +2843,33 @@ def _read_source(path, store, budget=None):
         # Bytes of worksheet XML read when time stopped the reading, if it did.
         bytes_read, formulas_read, stopped_at = 0, 0, None
         rolled_back = (0, 0)
+        cells = SourceCells(
+            store,
+            sha256=source_digest,
+            epoch1904=epoch1904,
+            formats=formats,
+            format_kinds=format_kinds,
+            strings_present=strings_present,
+        )
+        store.begin_stage(cells)
+        read: set[str] = set()
+        local_names: dict[str, str] = {}
+
+        def count(sheet, taken, source):
+            """One more cell of ``sheet``; every 10,000, see whether to go on."""
+            sheet[taken] += 1
+            if (sheet["formulas"] + sheet["inputs"]) % 10000:
+                return
+            _read_in_transaction(db)
+            # The reserve protects the sheets read whole; this sheet's own
+            # formulas are analyzed as far as time allows. The final margin
+            # counts them all.
+            if budget:
+                budget.formulas_seen = formulas_read + sheet["formulas"]
+                budget.unwritten = store.unwritten
+                if stop := budget.exhausted(store.path, formulas_read):
+                    raise _ImportStopError(stop, source.tell())
+
         if budget:
             budget.start_reading()
         for sheet, size in zip(sheets, sizes):
@@ -2694,10 +2877,10 @@ def _read_source(path, store, budget=None):
             column_number = 0
             previous_address = None
             row_hidden = False
-            hidden_columns = []
             if budget:
                 # The final margin grows with the formulas read.
                 budget.formulas_seen = formulas_read
+                budget.unwritten = store.unwritten
             stop = budget.exhausted(store.path, formulas_read) if budget else None
             if stop:
                 if stop == "time_budget" and stopped_at is None:
@@ -2706,9 +2889,17 @@ def _read_source(path, store, budget=None):
                 sheet.pop("part", None)
                 continue
             _read_in_transaction(db)
-            first_seq = db.execute("SELECT coalesce(max(seq),0) FROM nodes").fetchone()[
-                0
-            ]
+            first_seq = store.last_seq
+            # A name given to two sheets makes their cells replace each other.
+            plain = store.stage is not None and sheet["name"] not in read
+            read.add(sheet["name"])
+            if store.stage is not None:
+                shape = store.stage.open_sheet(
+                    sheet["name"], sheet["part"], sheet["state"]
+                )
+            else:
+                shape = SheetCells(0, sheet["name"], sheet["part"], sheet["state"])
+            cells.enter(shape)
             try:
                 if not sheet["part"]:
                     raise ValueError("Worksheet relationship is missing")
@@ -2716,7 +2907,10 @@ def _read_source(path, store, budget=None):
                 with archive.open(sheet["part"]) as source:
                     stack = []
                     for event, element in ET.iterparse(source, events=("start", "end")):
-                        tag = element.tag.rsplit("}", 1)[-1]
+                        tag = local_names.get(element.tag)
+                        if tag is None:
+                            tag = element.tag.rsplit("}", 1)[-1]
+                            local_names[element.tag] = tag
                         if event == "start":
                             stack.append(element)
                             if tag == "filterColumn":
@@ -2745,11 +2939,9 @@ def _read_source(path, store, budget=None):
                                 "true",
                             }:
                                 try:
-                                    hidden_columns.append(
-                                        (
-                                            int(element.get("min")),
-                                            int(element.get("max")),
-                                        )
+                                    shape.hide_columns(
+                                        int(element.get("min")),
+                                        int(element.get("max")),
                                     )
                                 except (ValueError, TypeError):
                                     diagnostics.append(
@@ -2774,6 +2966,17 @@ def _read_source(path, store, budget=None):
                                 previous_address = address
                             except (ValueError, TypeError, KeyError):
                                 address = None
+                            taken = (
+                                cells.take(element, row_number, row_hidden)
+                                if plain
+                                else None
+                            )
+                            if taken is not None:
+                                count(sheet, taken, source)
+                                stack[-2].remove(element)
+                                element.clear()
+                                stack.pop()
+                                continue
                             # Excel often persists millions of formatting-only
                             # cells. They are absent inputs, so detach immediately
                             # without coordinate/style/date allocation or SQL.
@@ -2882,6 +3085,7 @@ def _read_source(path, store, budget=None):
                                                 formula,
                                             ),
                                         )
+                                        cells.new_master(shared_id)
                                     else:
                                         shared = db.execute(
                                             "SELECT origin,formula FROM shared "
@@ -2963,197 +3167,26 @@ def _read_source(path, store, budget=None):
                                     if not formula_element.text:
                                         formula = "=<array/data-table>"
                                         canonical_origin = "unresolved"
-                            cell_type = element.get("t", "n")
-                            if cell_type not in {
-                                "n",
-                                "s",
-                                "str",
-                                "inlineStr",
-                                "b",
-                                "d",
-                                "e",
-                            }:
-                                problems.append(
-                                    f"Unsupported stored cell type: {cell_type}"
-                                )
-                            raw = element.findtext("{*}v")
-                            if raw == "" and cell_type not in {"str", "inlineStr"}:
-                                raw = None
-                            number_format = (
-                                formats[style]
-                                if 0 <= style < len(formats)
-                                else "General"
+                            node = cells.node(
+                                element,
+                                address,
+                                row,
+                                column_number,
+                                formula,
+                                problems,
+                                row_hidden=row_hidden,
+                                canonical_origin=canonical_origin,
+                                shared_master=shared_master,
+                                translation_status=translation_status,
+                                translated_formula=translated_formula,
                             )
-                            value = None
-                            comparison = None
-                            try:
-                                if cell_type == "inlineStr":
-                                    text_element = element.find("{*}is")
-                                    value = (
-                                        ""
-                                        if text_element is None
-                                        else "".join(
-                                            e.text or ""
-                                            for e in text_element.findall("{*}t")
-                                            + text_element.findall("{*}r/{*}t")
-                                        )
-                                    )
-                                    value = _decode_xstring(value)
-                                elif cell_type == "s":
-                                    if raw is None:
-                                        raise ValueError(
-                                            "Shared-string index is missing"
-                                        )
-                                    hit = db.execute(
-                                        "SELECT value FROM strings WHERE id=?",
-                                        (int(raw),),
-                                    ).fetchone()
-                                    if hit is None:
-                                        if not strings_present:
-                                            missing_strings += 1
-                                        raise ValueError(f"Missing shared string {raw}")
-                                    value = hit[0]
-                                elif cell_type in {"str", "e"}:
-                                    value = (
-                                        raw
-                                        if raw is not None
-                                        else ""
-                                        if cell_type == "str" and formula is None
-                                        else None
-                                    )
-                                    if cell_type == "str" and value is not None:
-                                        value = _decode_xstring(value)
-                                elif cell_type == "b" and raw is not None:
-                                    if raw not in {"0", "1"}:
-                                        raise ValueError(
-                                            "Boolean cell value must be 0 or 1"
-                                        )
-                                    value = raw == "1"
-                                elif cell_type == "d" and raw is not None:
-                                    value = from_ISO8601(raw)
-                                    comparison = to_excel(value, epoch)
-                                elif raw is not None:
-                                    value = (
-                                        float(raw)
-                                        if any(t in raw for t in ".eE")
-                                        else int(raw)
-                                    )
-                                    if isinstance(value, float) and not math.isfinite(
-                                        value
-                                    ):
-                                        raise ValueError(
-                                            "Non-finite stored numeric value"
-                                        )
-                                    comparison = value
-                                    if (
-                                        style < len(format_kinds)
-                                        and format_kinds[style][0]
-                                    ):
-                                        if not (not epoch1904 and 60 <= value < 61):
-                                            value = from_excel(
-                                                value,
-                                                epoch,
-                                                timedelta=format_kinds[style][1],
-                                            )
-                                if (
-                                    cell_type == "e"
-                                    and formula is None
-                                    and value not in _INPUT_ERROR_KINDS
-                                ):
-                                    problems.append(
-                                        "Unknown Excel error input is not "
-                                        "supported for recalculation."
-                                    )
-                            except Exception as exc:
-                                problems.append(
-                                    "Stored cell value is unreadable: "
-                                    f"{type(exc).__name__}: {exc}"
-                                )
-                                value = None
-                                comparison = None
-                            if (
-                                formula is not None
-                                or value is not None
-                                or cell_type in {"inlineStr", "s", "str"}
-                                or problems
-                            ):
-                                node = {
-                                    "id": _id(sheet["name"], address),
-                                    "kind": "cell" if formula is not None else "input",
-                                    "sheet": sheet["name"],
-                                    "cell": address,
-                                    "row": row,
-                                    "column": column_number,
-                                    "formula": formula,
-                                    **cell_source_fields(
-                                        element,
-                                        workbook_sha256=source_digest,
-                                        worksheet_part=sheet["part"],
-                                        sheet=sheet["name"],
-                                        cell=address,
-                                        canonical_formula=formula,
-                                        canonical_origin=canonical_origin,
-                                        shared_master=shared_master,
-                                        translation_status=translation_status,
-                                        translated_formula=translated_formula,
-                                        unreadable_value=any(
-                                            p.startswith(
-                                                "Stored cell value is unreadable:"
-                                            )
-                                            for p in problems
-                                        ),
-                                    ),
-                                    "numberFormat": number_format,
-                                    "sourceDataType": "f"
-                                    if formula is not None
-                                    else cell_type,
-                                    "context": {
-                                        "sheetState": sheet["state"],
-                                        "rowHidden": row_hidden,
-                                        "columnHidden": any(
-                                            first <= column_number <= last
-                                            for first, last in hidden_columns
-                                        ),
-                                    },
-                                    "value": _json(value),
-                                    "cached_value": _json(value),
-                                    "cachedValueKind": "error"
-                                    if cell_type == "e"
-                                    else "scalar",
-                                    "cached_comparison_value": comparison
-                                    if comparison is not None
-                                    else _json(value),
-                                    "cache_status": "unknown"
-                                    if formula is not None and value is None
-                                    else "saved",
-                                    "provenance": "saved_cache"
-                                    if formula is not None
-                                    else "saved_input",
-                                    "dependencies": [],
-                                    "diagnostics": problems
-                                    if formula is None
-                                    else [*problems, NOT_ANALYZED],
-                                }
+                            if node is not None:
+                                if formula is not None:
+                                    node["diagnostics"].append(NOT_ANALYZED)
                                 store.put(node)
-                                sheet[
-                                    "formulas" if formula is not None else "inputs"
-                                ] += 1
-                                if (sheet["formulas"] + sheet["inputs"]) % 10000 == 0:
-                                    _read_in_transaction(db)
-                                    # The reserve protects the sheets read
-                                    # whole; this sheet's own formulas are
-                                    # analyzed as far as time allows. The
-                                    # final margin counts them all.
-                                    if budget:
-                                        budget.formulas_seen = (
-                                            formulas_read + sheet["formulas"]
-                                        )
-                                    if budget and (
-                                        stop := budget.exhausted(
-                                            store.path, formulas_read
-                                        )
-                                    ):
-                                        raise _ImportStopError(stop, source.tell())
+                                taken = "formulas" if formula is not None else "inputs"
+                            if taken is not None:
+                                count(sheet, taken, source)
                             stack[-2].remove(element)
                             element.clear()
                         elif tag == "mergeCell":
@@ -3228,7 +3261,7 @@ def _read_source(path, store, budget=None):
                 # of it can be mistaken for the whole sheet.
                 name = sheet["name"]
                 store.discard_grid_sheet(name)
-                db.execute("DELETE FROM nodes WHERE seq>?", (first_seq,))
+                store.discard_after(first_seq)
                 for table in (
                     "shared",
                     "arrays",
@@ -3254,9 +3287,10 @@ def _read_source(path, store, budget=None):
                 formulas_read += sheet["formulas"]
             if budget:
                 budget.formulas_seen = formulas_read
+                budget.unwritten = store.unwritten
             sheet.pop("part", None)
             db.commit()
-        if not strings_present and (strings_declared or missing_strings):
+        if not strings_present and (strings_declared or cells.missing_strings):
             # Without the part every text cell is unreadable, never empty. A
             # cell says so; the workbook must too, or the index reads as
             # complete (critical review F17).
@@ -3265,7 +3299,7 @@ def _read_source(path, store, budget=None):
                 {
                     "part": string_part,
                     "message": f"Shared-string part{declared} is missing: "
-                    f"{missing_strings} text cell(s) are unreadable, never empty "
+                    f"{cells.missing_strings} text cell(s) are unreadable, never empty "
                     "values.",
                 }
             )
@@ -3345,6 +3379,54 @@ def _reads_unknown(node) -> bool:
     )
 
 
+def _array_cells(db):
+    """Whether a cell can be in a declared array or data table, at little cost.
+
+    ``True`` still has to be checked; ``False`` is certain.
+    """
+    areas = {
+        sheet: db.execute(
+            "SELECT r1,c1,r2,c2 FROM arrays WHERE sheet=?", (sheet,)
+        ).fetchall()
+        if count <= 64
+        else [(1, 1, MAX_ROW, MAX_COL)]
+        for sheet, count in db.execute(
+            "SELECT sheet,count(*) FROM arrays GROUP BY sheet"
+        ).fetchall()
+    }
+
+    def inside(sheet, row, col):
+        return any(
+            r1 <= row <= r2 and c1 <= col <= c2
+            for r1, c1, r2, c2 in areas.get(sheet, ())
+        )
+
+    return inside
+
+
+def _unanalyzed(db, stage, after):
+    """The next ``(seq, record, staged formula)`` to analyze, in reading order.
+
+    Names, and the cells that could not be staged, have a record; every plain
+    formula is staged. The formulas of supplied workbooks come after them all.
+    """
+    staged = stage.after(after)
+    records = db.execute(
+        "SELECT seq,data FROM nodes WHERE seq>? AND seq<=? "
+        "AND kind IN ('cell','name') ORDER BY seq LIMIT ?",
+        (after, staged[-1].seq if staged else _LATE, stage.BATCH),
+    ).fetchall()
+    if len(records) == stage.BATCH:
+        staged = [item for item in staged if item.seq < records[-1][0]]
+    return sorted(
+        [
+            *((seq, data, None) for seq, data in records),
+            *((item.seq, None, item) for item in staged),
+        ],
+        key=lambda item: item[0],
+    )
+
+
 def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=None):
     """Extract each formula's sources, in reading order, within ``budget``.
 
@@ -3365,6 +3447,15 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
 
     unknown: dict[str, Any] = {"formulas": 0, "first": []}
     metadata["unknownReads"] = unknown
+    stage = store.stage
+    stage.seal()
+    in_array = _array_cells(db)
+    tables = [
+        n for (n,) in db.execute("SELECT DISTINCT name_key FROM table_definitions")
+    ]
+    # A name or a table spelt like a cell would make two copies of a formula
+    # read different things: no formula is then taken for a copy.
+    copied = not any(parse_ref(name) for name in (*(n for _, n in names), *tables))
     with tempfile.TemporaryDirectory(
         prefix="linexcel-refs-", dir=store.path.parent
     ) as temporary:
@@ -3444,14 +3535,20 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                     only_if_absent=True,
                 )
                 for member in members:
-                    db.execute(
-                        "INSERT OR IGNORE INTO edges VALUES (?,?)", (member, nid)
-                    )
+                    stage.edge(member, nid)
                 return nid
             from linexcel.structured_refs import resolve_table_reference
 
-            table_selection = resolve_table_reference(
-                store, text, sheet, source_node.get("row"), source_node.get("column")
+            table_selection = (
+                resolve_table_reference(
+                    store,
+                    text,
+                    sheet,
+                    source_node.get("row"),
+                    source_node.get("column"),
+                )
+                if tables or "[" in text
+                else None
             )
             if table_selection is not None:
                 table = table_selection.table
@@ -3472,7 +3569,11 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                 and (table_selection is not None or "[" not in text)
             ):
                 nid = rect.to_a1()
-                if nid in store:
+                if (
+                    stage.holds(rect.sheet, rect.r1, rect.c1)
+                    if rect.ncells == 1
+                    else nid in store
+                ):
                     return nid
                 if rect.ncells == 1:
                     node = {
@@ -3516,9 +3617,7 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                     node["diagnostics"].append(SHEET_INCOMPLETE)
                 store.put(node, only_if_absent=True)
                 for member in node["dependencies"]:
-                    db.execute(
-                        "INSERT OR IGNORE INTO edges VALUES (?,?)", (member, nid)
-                    )
+                    stage.edge(member, nid)
                 return nid
             nid = f"unresolved:{sheet or '*'}:{text}"
             store.put(
@@ -3534,30 +3633,43 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
             )
             return nid
 
+        def bind(text, sheet):
+            dependency(text, sheet, {})
+
         try:
             # New blank/range nodes have no formulas. A keyset cursor stays bounded
             # and remains valid across commits and node updates.
-            last = 0
+            last = batches = 0
             stopped = False
             while not stopped:
-                batch = db.execute(
-                    (
-                        "SELECT seq,data FROM nodes WHERE seq>? "
-                        "AND kind IN ('cell','name') "
-                        "ORDER BY seq LIMIT 512"
-                    ),
-                    (last,),
-                ).fetchall()
+                batch = _unanalyzed(db, stage, last)
                 if not batch:
                     break
-                for seq, data in batch:
-                    if budget is not None and budget.analysis_exhausted():
-                        stopped = True
-                        break
+                for seq, data, staged in batch:
+                    if budget is not None:
+                        budget.unwritten = stage.waiting
+                        if budget.analysis_exhausted():
+                            stopped = True
+                            break
                     last = seq
-                    node = _unpack(data)
+                    parsed, local = [], None
+                    if staged is None:
+                        node = _unpack(data)
+                    else:
+                        stage.waiting -= 1
+                        if (
+                            copied
+                            and not in_array(
+                                stage.sheets[staged.sheet].name, staged.row, staged.col
+                            )
+                            and stage.write_copy(staged, bind)
+                        ):
+                            continue
+                        node = stage.node(staged)
                     node["diagnostics"] = _without_not_analyzed(node["diagnostics"])
-                    if node["kind"] == "cell":
+                    if node["kind"] == "cell" and in_array(
+                        node["sheet"], node["row"], node["column"]
+                    ):
                         region = db.execute(
                             (
                                 "SELECT 1 FROM arrays WHERE sheet=? "
@@ -3579,7 +3691,8 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                                 "result region."
                             )
                     try:
-                        tokens = formula_tokens(node["formula"])
+                        parsed = formula_tokens(node["formula"])
+                        tokens = list(parsed)
                         local = _index_local_tokens(tokens, node)
                         if any(
                             t.type == "FUNC"
@@ -3612,10 +3725,7 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                                     raise ValueError(message)
                                 if member not in node["dependencies"]:
                                     node["dependencies"].append(member)
-                                db.execute(
-                                    "INSERT OR IGNORE INTO edges VALUES (?,?)",
-                                    (member, node["id"]),
-                                )
+                                stage.edge(member, node["id"])
                                 return resolved, expression
 
                             try:
@@ -3707,6 +3817,7 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                                 try:
                                     dep = dependency(reference, node.get("sheet"), node)
                                 except Exception as exc:
+                                    raise_storage_failure(exc)
                                     # Each reference is extracted on its own: a
                                     # failure names that reference and keeps the
                                     # later ones. The diagnostic still refuses
@@ -3740,15 +3851,15 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                                 )
                                 if dep not in node["dependencies"]:
                                     node["dependencies"].append(dep)
-                                db.execute(
-                                    "INSERT OR IGNORE INTO edges VALUES (?,?)",
-                                    (dep, node["id"]),
-                                )
+                                stage.edge(dep, node["id"])
                     except Exception as exc:
+                        raise_storage_failure(exc)
                         node["diagnostics"].append(f"{UNPARSED}: {exc}")
                     if node["kind"] == "cell":
-                        signature, tokens, reason = _pattern_signature(node, store)
-                        identity = ["copied-r1c1-v1", node["sheet"], tokens]
+                        signature, spelling, reason = _pattern_signature(
+                            node, store, parsed, local or set()
+                        )
+                        identity = ["copied-r1c1-v1", node["sheet"], spelling]
                         if reason:
                             identity += ["isolated", node["id"], node["formula"]]
                         key = (
@@ -3765,22 +3876,33 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                             "representativeId": node["id"],
                             "representativeFormula": node["formula"],
                         }
-                        db.execute(
-                            (
-                                "INSERT INTO patterns VALUES (?,?,1,?) "
-                                "ON CONFLICT(id) DO UPDATE SET "
-                                "member_count=member_count+1"
-                            ),
-                            (key, node["sheet"], _dump(group)),
-                        )
+                        stage.count_member(group)
                     if _reads_unknown(node) and not node.get("external"):
                         unknown["formulas"] += 1
                         if len(unknown["first"]) < 3:
                             unknown["first"].append(node["id"])
-                    store.put(node)
-                db.commit()
+                    if staged is None:
+                        store.put(node)
+                    else:
+                        stage.write(staged, node, group, parsed, local)
+                stage.flush()
+                batches += 1
+                if batches % 8 == 0:
+                    _read_in_transaction(db)
             if stopped:
+                # Their values stay, and say that their sources are unknown.
+                written_to = last
+                while left := stage.after(written_to):
+                    for staged in left:
+                        stage.waiting -= 1
+                        stage.write_unanalyzed(staged)
+                    stage.flush()
+                    _read_in_transaction(db)
+                    written_to = left[-1].seq
                 _not_analyzed(store, metadata, last)
+            store.finish_stage()
+            db.commit()
+            _index_rows(db)
             # Arrays can include saved literal-looking cells. Mark them in the
             # index so target closures refuse cached array results consistently.
             for sheet, r1, c1, r2, c2 in db.execute("SELECT * FROM arrays"):
@@ -3869,6 +3991,7 @@ def build_index(
                     "diagnostics": [],
                     "macroOnly": True,
                 }
+                _index_rows(store.db)
                 timings: dict[str, Any] = {
                     "bytesRead": 0,
                     "bytesTotal": 0,
@@ -4038,6 +4161,10 @@ def build_index(
                 (str(SCHEMA_VERSION),),
             )
             store.db.commit()
+        # Nothing is synchronized while the file is built, since a failure
+        # discards it: it must be on the disk before it replaces another.
+        with temp_path.open("r+b") as built:
+            os.fsync(built.fileno())
         os.replace(temp_path, index_path)
     finally:
         temp_path.unlink(missing_ok=True)
