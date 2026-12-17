@@ -445,3 +445,45 @@ def test_a_name_for_a_place_in_another_workbook(tmp_path, supplied, text, value)
         assert result["status"] == "unsupported"
     else:
         assert result.get("linkCache") == (None if supplied else ["Rates.xlsx"])
+
+
+def test_stale_cells_behind_a_link_are_flagged_without_reading_it_all_again(
+    tmp_path, monkeypatch
+):
+    """A chain of 300 cells behind a link. What is read is counted, not timed."""
+    from linexcel.lazy import evaluate_node
+
+    cells = {"A1": "='[1]Data'!B1", "B1": "=1+1"}
+    cells |= {f"A{row}": f"=A{row - 1}+1" for row in range(2, 301)}
+    cells["C1"] = "=A300+B1"
+    data = linked_workbook(cells, [_link("Rates.xlsx", "Data", KEPT)])
+    read, original = [], WorkbookIndex.__getitem__
+
+    def counted(store, node_id):
+        read.append(node_id)
+        return original(store, node_id)
+
+    monkeypatch.setattr(WorkbookIndex, "__getitem__", counted)
+
+    def calculate(name, stale):
+        path, index = tmp_path / f"{name}.xlsx", tmp_path / f"{name}.sqlite"
+        content = data
+        for cell in stale:
+            content = _saved(content, cell, 99_999)
+        path.write_bytes(content)
+        build_index(path, index)
+        read.clear()
+        result = evaluate_node(path, "S!C1", index_path=index)
+        return result, len(read)
+
+    result, once = calculate("right", [])
+    assert result["value"] == 308 and result["differences"]["total"] == 0
+    stale = [f"A{row}" for row in range(282, 301)]
+    result, again = calculate("stale", [*stale, "B1"])
+    found = {
+        cell["nodeId"]: cell.get("linkCache") for cell in result["differences"]["cells"]
+    }
+    # B1 differs too, but reads no link.
+    assert found == {f"S!{cell}": ["Rates.xlsx"] for cell in stale} | {"S!B1": None}
+    # Each of the 20 reads itself once more, and not the chain below it.
+    assert again - once < 300

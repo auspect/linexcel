@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--seconds`, `--storage-mb` and `--data-dir`, as the other commands do.
 - A formula that is not calculated says why in `notCalculated`, in the graph and in
   its samples, with the reason that `linexcel calc` gives.
+- `linexcel.analyze()` gives a `RuntimeWarning` when a limit stops the analysis
+  before it has anything to show. The result has no nodes, as before; the warning
+  names the limit and the `ExecutionPolicy` that allows more, with the other values
+  the caller had set.
 
 - In the report of `linexcel analyze`, a search by address finds the copied formula
   that holds the cell: `Sales!J20` opens `Sales!J6:J45`. Search also reads the
