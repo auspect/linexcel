@@ -187,6 +187,7 @@ class _Report:
         self.omissions: list[dict[str, Any]] = []
         self.kept: list[_Group] = []
         self._owner: dict[str, str] = {}
+        self._first: dict[str, Rect] = {}
         self._reached: set[str] | None = None
         self._named: dict[str, str] = {}
         self._extents: dict[str, Cell] = {}
@@ -216,6 +217,7 @@ class _Report:
                 group.first = self._samples(group)[0]
                 group.id = group.name
                 self.kept.append(group)
+                self._first[group.id] = Rect(sheet, *group.first, *group.first)
             if left := groups[kept:]:
                 self._leave_out(sheet, left, kept < self.limits.nodes_per_sheet)
             for group in groups:
@@ -388,14 +390,15 @@ class _Report:
         cells: dict[str, list[Cell]] = defaultdict(list)
         areas: dict[str, list[Bounds]] = defaultdict(list)
         outside: dict[str, list[tuple[Rect, str, dict[str, Any]]]] = defaultdict(list)
+        order = _Order(self, group)
         # Here, in the order of the file; its values come last.
         self.nodes[group.id] = {"id": group.id, "kind": "cell", "label": group.id}
         spans: list[tuple[str | None, str, str | None]] = []
         for kind, source, owner in chain(self._read_by(group), _drained(spans)):
             if kind == "cell" and owner in self._owner:
-                self._link(self._owner[owner], group.id)
+                order.formula(self._owner[owner])
             elif kind == "name":
-                self._link(self._name(source), group.id, "name")
+                order.named(source, self._name(source), "name")
             elif kind in {None, "input", "array_result"} and not _foreign(source):
                 sheet, cell = _located(source)
                 cells[sheet].append(cell)
@@ -410,9 +413,9 @@ class _Report:
                 elif group.count > 1 and (rect := _written_place(source, node)):
                     outside[rect.sheet or ""].append((rect, source, node))
                 else:
-                    self._link(self._outside(source, node), group.id)
+                    order.named(source, self._outside(source, node))
         for written in self._unresolved_in(group):
-            self._link(self._outside(written, {}), group.id)
+            order.named(written, self._outside(written, {}))
         along = self._along(group)
         for sheet in dict.fromkeys([*cells, *areas]):
             # What is copied down reads each column apart, as it is written.
@@ -424,7 +427,8 @@ class _Report:
                 singles = _runs([cell[:2] for cell in alone], along)
             places, approximate = self._few([*singles, *wide], group, sheet)
             for place in places:
-                self._reads(Rect(sheet, *place), group.id, approximate=approximate)
+                rect = Rect(sheet, *place)
+                order.area(rect, self._within(rect), approximate)
         for sheet, found in outside.items():
             named = {(r.r1, r.c1, r.r2, r.c2): (name, node) for r, name, node in found}
             lone = [place[:2] for place in named if place[:2] == place[2:]]
@@ -432,8 +436,10 @@ class _Report:
             places, approximate = self._few([*_runs(lone, along), *wide], group, sheet)
             for place in places:
                 name, node = named.get(place) or found[0][1:]
-                outer = self._outside(name, node, Rect(sheet, *place))
-                self._link(outer, group.id, approximate=approximate)
+                rect = Rect(sheet, *place)
+                order.area(rect, [self._outside(name, node, rect)], approximate)
+        for source, kind, approximate in order.sources():
+            self._link(source, group.id, kind, approximate)
 
     def _unresolved_in(self, group: _Group) -> list[str]:
         """The references that the index has no node for, as they are written."""
@@ -497,18 +503,25 @@ class _Report:
         approximate: bool = False,
     ) -> None:
         """Link a place of this workbook to what reads it, or what writes there."""
-
-        def link(other: str) -> None:
+        for other in self._within(rect):
             pair = (reader, other) if write else (other, reader)
             self._link(*pair, kind, approximate)
 
+    def _within(self, rect: Rect) -> list[str]:
+        """The nodes of a place: its formulas row by row, then the rest of it."""
         last_row, last_column = self._extent(rect.sheet)
         rect = rect.clipped(last_row, last_column) or rect
         owners, formulas = self._formulas_in(rect)
-        for owner in sorted(owners):
-            link(owner)
-        if formulas < rect.ncells:
-            link(self._input(rect))
+        found = sorted(owners, key=self._reading_order)
+        return found + ([self._input(rect)] if formulas < rect.ncells else [])
+
+    def place_of(self, node_id: str) -> Rect | None:
+        """The first cell of a formula, if it has a node of its own."""
+        return self._first.get(node_id)
+
+    def _reading_order(self, node_id: str) -> tuple[bool, int, int, str]:
+        place = self._first.get(node_id)
+        return (False, place.r1, place.c1, "") if place else (True, 0, 0, node_id)
 
     def _formulas_in(self, rect: Rect) -> tuple[set[str], int]:
         key = (rect.sheet, (rect.r1, rect.c1, rect.r2, rect.c2))
@@ -1245,6 +1258,9 @@ class _Report:
                     "sheets": [
                         {
                             "name": sheet["name"],
+                            "rows": self._extent(sheet["name"])[0],
+                            "cols": self._extent(sheet["name"])[1],
+                            "formulaCells": sheet["formulas"],
                             "formulas": sheet["formulas"],
                             "inputs": sheet["inputs"],
                         }
@@ -1338,6 +1354,80 @@ class _Report:
                 else ""
             )
         )
+
+
+# The order of what a formula reads ------------------------------------------
+
+
+class _Order:
+    """What a formula reads, in the order it names it, as its first cell does.
+
+    The index gives sources in any order.
+    """
+
+    def __init__(self, report: _Report, group: _Group):
+        self._report = report
+        self._found: list[tuple[tuple, int, str, str, bool]] = []
+        self._ids: dict[str, int] = {}
+        self._areas: list[tuple[Rect, int]] = []
+        store = report.store
+        node = report._cell(group.sheet, group.first)
+        pending = [(name, n) for n, name in enumerate(node.get("dependencies", ()))]
+        for name, rank in pending:
+            self._ids.setdefault(name, rank)
+            kind, _, pattern = store.source_of(name)
+            if kind == "cell" and pattern in report._owner:
+                self._ids.setdefault(report._owner[pattern], rank)
+            if kind == "sheet_span":
+                pending += [(member, rank) for member in store[name]["dependencies"]]
+            elif kind != "name":
+                found = store.get(name) or {}
+                if found.get("kind") == "range" and not found.get("external"):
+                    place = Rect(found["sheet"], *found["bounds"])
+                else:
+                    place = _written_place(name, found) or parse_ref(name)
+                if place is not None:
+                    self._areas.append((place, rank))
+
+    def _rank(self, rect: Rect) -> int:
+        """That of the first reference to a place, or to its row or column.
+
+        The other copies of a formula read beside what the first one reads.
+        """
+        last = len(self._ids)
+        ranks = {
+            (
+                rect.r1 > place.r2 or place.r1 > rect.r2,
+                rect.c1 > place.c2 or place.c1 > rect.c2,
+            ): rank
+            for place, rank in reversed(self._areas)
+            if place.sheet == rect.sheet
+        }
+        for apart in ((False, False), (True, False), (False, True)):
+            if apart in ranks:
+                return ranks[apart]
+        return last
+
+    def formula(self, owner: str) -> None:
+        rank, cell = self._ids.get(owner), (0, 0)
+        if place := self._report.place_of(owner):
+            cell = place.r1, place.c1
+            rank = self._rank(place) if rank is None else rank
+        rank = len(self._ids) if rank is None else rank
+        self._found.append(((rank, *cell), len(self._found), owner, "dep", False))
+
+    def named(self, name: str, source: str, kind: str = "dep") -> None:
+        key = self._ids.get(name, len(self._ids)), 0, 0
+        self._found.append((key, len(self._found), source, kind, False))
+
+    def area(self, rect: Rect, sources: list[str], approximate: bool) -> None:
+        key = self._rank(rect), rect.r1, rect.c1
+        for source in sources:
+            self._found.append((key, len(self._found), source, "dep", approximate))
+
+    def sources(self) -> Iterator[tuple[str, str, bool]]:
+        for _, _, source, kind, approximate in sorted(self._found):
+            yield source, kind, approximate
 
 
 # Places ---------------------------------------------------------------------

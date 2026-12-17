@@ -255,3 +255,52 @@ def test_a_result_resting_on_kept_values_names_their_workbook(
         assert not errors
     finally:
         page.close()
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_a_stale_total_beside_a_link_is_shown_as_one(browser, tmp_path, language):
+    """In its card, and among the discrepancies: a link does not excuse it."""
+    from test_kept_links import model
+
+    from linexcel import ExecutionPolicy
+    from linexcel.analyzer import analyze_workbook
+
+    graph = analyze_workbook(model(), execution=ExecutionPolicy(isolated=False))
+    page, errors = open_values(browser, tmp_path, language, graph=graph["graph"])
+    text = UI_STRINGS[language]
+    try:
+        panel = select(page, "c:S!C16", fallback=False)
+        assert panel.locator(".lin-verdict").inner_text() == text["value_mismatch"]
+        assert panel.locator(".lin-vcard.is-diff").count() == 1
+        assert "Rates.xlsx" in panel.text_content()
+        page.locator("#lin-panel .lin-close").click()
+        page.click("#lin-diffs-only")
+        shown = page.evaluate(
+            "() => document.querySelector('#lin-cy')._cyreg.cy"
+            ".nodes(':visible').map(n => n.id())"
+        )
+        assert shown == ["c:S!C16"]
+        assert not errors
+    finally:
+        page.close()
+
+
+def test_a_formula_that_is_not_calculated_says_why(browser, tmp_path):
+    from test_external import _link, linked_workbook
+
+    from linexcel import ExecutionPolicy
+    from linexcel.analyzer import analyze_workbook
+
+    data = linked_workbook(
+        {"A1": "='[1]Data'!Z9", "A2": "=A1*2"}, [_link("Rates.xlsx", "Data")]
+    )
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    page, errors = open_values(browser, tmp_path, "en", graph=graph)
+    try:
+        panel = select(page, "c:S!A2", fallback=False)
+        hints = panel.locator(".lin-hint").all_inner_texts()
+        (said,) = [hint for hint in hints if "not supplied: Rates.xlsx" in hint]
+        assert said.startswith(UI_STRINGS["en"]["value_not_recalc"])
+        assert not errors
+    finally:
+        page.close()

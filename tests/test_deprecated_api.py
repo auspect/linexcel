@@ -87,7 +87,10 @@ def test_the_old_limits_are_accepted(entry, name, instead):
             execution=ExecutionPolicy(isolated=False),
             **{name: 1_000},
         )
-    assert instead in told(record, name)
+    said = told(record, name)
+    assert instead in said
+    # The two that bound nothing any more say it.
+    assert ("no longer does anything" in said) == (name != "max_cells_per_sheet")
     graph = found["graph"] if entry is analyze_workbook else found.graph
     assert {n["addr"]: n["value"] for n in graph["nodes"] if n["kind"] == "cell"} == {
         "B1": 6,

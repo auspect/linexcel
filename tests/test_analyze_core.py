@@ -7,6 +7,8 @@ and ``calc`` for each cell of its graph.
 import io
 import json
 import runpy
+import shlex
+import time
 from pathlib import Path
 
 import formualizer as fz
@@ -205,6 +207,62 @@ def test_following_the_retries_of_analyze_ends_in_a_report(
     assert execution["status"] == "completed" and execution["error"] is None
 
 
+def test_at_the_default_time_limit_no_empty_report_is_written(
+    tmp_path, monkeypatch, capsys
+):
+    """One long sheet, of which the time allowed reads nothing.
+
+    As for the other commands: status 3, what stopped it, and a command that
+    gets further, which here ends.
+    """
+    from linexcel import file_index
+
+    book = Workbook()
+    for row in range(1, 30):
+        book.active.cell(row, 1, row)
+        book.active.cell(row, 2, f"=A{row}*2")
+    book.save(tmp_path / "long.xlsx")
+    monkeypatch.chdir(tmp_path)
+    written = {tmp_path / "long_lineage.html", tmp_path / "graph.json"}
+    argv = ["analyze", "long.xlsx", "--json", "graph.json", "--data-dir", "data"]
+    with monkeypatch.context() as late:
+        # The build has 84 of the 120 seconds: they are gone when it starts.
+        late.setattr(file_index, "wall_clock", lambda: time.time() - 80)
+        assert main([*argv, "--diagnostics", "why.json"]) == 3
+    said = capsys.readouterr()
+    assert not any(path.exists() for path in written)
+    assert "--seconds is 120 s" in said.err and "No report was written" in said.err
+    assert said.out == "" and "Nodes:" not in said.err
+    (retry,) = [line for line in said.err.splitlines() if line.startswith("retry: ")]
+    known = json.loads((tmp_path / "why.json").read_text("utf-8"))
+    assert known["status"] == "timed_out"
+    program, *again = shlex.split(retry.removeprefix("retry: "))
+    assert (program, known["error"]["retry"]) == ("linexcel", [program, *again])
+    assert main(again) == 0
+    assert all(path.exists() for path in written)
+    graph = json.loads((tmp_path / "graph.json").read_text("utf-8"))
+    assert graph["meta"]["stats"]["totalFormulas"] == 29
+
+
+@pytest.mark.parametrize("seconds, said", [(100, "about 143 s"), (2_600, "more than")])
+def test_the_time_advised_is_that_of_the_command_not_of_its_index(seconds, said):
+    """A report leaves its index seven tenths of the time."""
+    from types import SimpleNamespace
+
+    from linexcel.file_index import FileIndexes, Stop
+
+    files = FileIndexes(Request("analyze", "book.xlsx"))
+    files.share = 0.7
+    estimate = {"seconds": seconds, "beyondMaximum": False}
+    index = SimpleNamespace(
+        stopped=Stop("--seconds", 84),
+        store=SimpleNamespace(meta={"importEstimate": estimate}),
+        snapshot=None,
+    )
+    error = files.incomplete(index)
+    assert said in str(error) and error.retry.seconds > 1_000
+
+
 def test_what_a_limit_left_out_of_the_index_is_said_in_the_report(
     agent,  # noqa: F811
     monkeypatch,
@@ -349,3 +407,77 @@ def test_each_step_is_what_the_engine_gives_for_its_expression(book):
                 wrong.append((node["label"], expression, value, found))
     assert not wrong
     assert compared > {"sales": 15, "stress": 25}[book]
+
+
+def test_sources_come_in_the_order_the_formula_reads_them():
+    book = Workbook()
+    sheet, other = book.active, book.create_sheet("Other")
+    sheet.title = "S"
+    for row in range(1, 21):
+        sheet.cell(row, 1, row)
+        sheet.cell(row, 3, f"=A{row}*{row}+{row}")
+        other.cell(row, 1, row)
+    book.defined_names.add(DefinedName("Rate", attr_text="Other!$A$9"))
+    sheet["E1"] = "=SUM(C5:C14)"
+    sheet["E2"] = "=A11+C3+Rate+A2+SUM(C9:C11)+Other!A3+C1"
+    for row in range(1, 12):
+        sheet.cell(row, 7, f"=C{row}+A{row}+Other!A{row}")
+    stream = io.BytesIO()
+    book.save(stream)
+    graph = analyze_workbook(
+        stream.getvalue(), execution=ExecutionPolicy(isolated=False)
+    )["graph"]
+
+    def sources(target):
+        return [e["source"] for e in graph["edges"] if e["target"] == target]
+
+    assert sources("c:S!E1") == [f"c:S!C{n}" for n in range(5, 15)]
+    assert sources("c:S!E2") == [
+        *("i:S!A11", "c:S!C3", "n:Rate", "i:S!A2"),
+        *("c:S!C9", "c:S!C10", "c:S!C11", "i:Other!A3", "c:S!C1"),
+    ]
+    # What the other copies read is beside what the first one does.
+    copied = [f"c:S!C{n}" for n in range(1, 12)]
+    assert sources("g:S!G1#11") == [*copied, "i:S!A1:A11", "i:Other!A1:A11"]
+
+
+def test_the_overview_knows_the_size_and_the_formulas_of_each_sheet():
+    from linexcel.aidoc import build_workbook_dossier
+
+    root = Path(__file__).parents[1]
+    built = runpy.run_path(str(root / "validation_workbooks.py"))
+    data = built["build_sales_workbook"]()
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    sheets = {
+        sheet["name"]: (*sheet["dimensions"].values(), sheet["formula_cells"])
+        for sheet in build_workbook_dossier(graph)["sheets"]
+    }
+    book = load_workbook(io.BytesIO(data))
+    assert sheets == {
+        sheet.title: (
+            max(c.row for r in sheet.iter_rows() for c in r if c.value is not None),
+            max(c.column for r in sheet.iter_rows() for c in r if c.value is not None),
+            sum(c.data_type == "f" for r in sheet.iter_rows() for c in r),
+        )
+        for sheet in book.worksheets
+    }
+    assert sum(formulas for *_, formulas in sheets.values()) == 50
+
+
+def test_a_step_reads_the_result_of_the_formula_it_names():
+    """``C6*RebateRate`` read 0 for a C6 that is a formula, beside a right total."""
+    root = Path(__file__).parents[1]
+    built = runpy.run_path(str(root / "validation_workbooks.py"))
+    data = built["build_sales_workbook"]()
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    shown = {
+        step["expr"]: step["value"]
+        for node in graph["nodes"]
+        if node["id"] in {"c:Summary!C8", "c:Summary!C9", "c:Summary!C10"}
+        for step in _steps(node["steps"])
+    }
+    assert shown["C6 * RebateRate"] == pytest.approx(46_897.9)
+    assert shown["C8 * Assumptions!$D$8"] == pytest.approx(60_034)
+    assert shown["C8 - C6 * RebateRate"] == pytest.approx(876_702.1)
+    assert shown["C8 / C6"] == pytest.approx(923_600 / 1_339_940)
+    assert shown["SUM(Sales!$J$6:$J$45)"] == pytest.approx(1_339_940)

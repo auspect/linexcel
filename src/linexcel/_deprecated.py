@@ -18,10 +18,10 @@ from typing import Any
 _CELLS_PER_SHEET, _DENSE_CELLS, _CHAIN_DEPTH = 64_000_000, 20_000_000, 24
 _LIMITS = {
     "max_cells_per_sheet": "use max_nodes_per_sheet to draw fewer formulas",
-    "max_chain_depth": "it has no effect: a formula is followed however far its "
-    "sources go, within ExecutionPolicy(seconds=...)",
-    "max_dense_cells": "it has no effect: one reader takes every workbook, within "
-    "ExecutionPolicy(memory_mb=...)",
+    "max_chain_depth": "it no longer does anything, for a formula is followed however "
+    "far its sources go, within ExecutionPolicy(seconds=...)",
+    "max_dense_cells": "it no longer does anything, for one reader takes workbooks of "
+    "any size, within ExecutionPolicy(memory_mb=...)",
 }
 
 

@@ -468,11 +468,11 @@ result = analyze("workbook.xlsx", targets=["Summary!B4"])
 result.save_html("summary.html")
 ```
 
-Targeted analysis traces the output's static upstream dependencies, including
-those on other sheets, without requesting global recalculation. It is useful
-when only a few results matter in a large workbook. It does not guarantee that
-only those cells are loaded; dynamic references such as `INDIRECT` and `OFFSET`
-can also reach dependencies missing from the graph. Check the report's warnings.
+Targeted analysis keeps what the output depends on, on any sheet, and calculates
+nothing else. It is useful when only a few results matter in a large workbook,
+though the whole workbook is still read once. `INDIRECT` and `OFFSET` are followed
+when the file says where they lead; the report names the references it could not
+follow.
 
 See [filtering and investigation](https://auspect.github.io/linexcel/guide/html/#focus-on-a-worksheet)
 and [targeted analysis examples](https://auspect.github.io/linexcel/guide/cli/#trace-only-the-outputs-you-need).

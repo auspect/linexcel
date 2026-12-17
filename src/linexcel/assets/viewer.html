@@ -3097,7 +3097,10 @@
     // the displayed value *is* the stored one, and a second identical column
     // would claim a corroboration that never happened.
     var stored = !!STORED_SOURCES[src];
-    var comparable = hasValue && hasCached && src === 'engine';
+    // A result that rests on another workbook is compared by Python, as any
+    // other: a stale total is no less stale for it.
+    var linked = (src === 'external' || src === 'external-cache') && !!o.cachedAgreement;
+    var comparable = hasValue && hasCached && (src === 'engine' || linked);
     return {
       source: src, shown: shown, hasValue: hasValue, engineRead: engineRead,
       file: stored ? shown : cached,
@@ -3181,6 +3184,8 @@
       sv.appendChild(el('p', 'lin-hint', _t('value_external_cache_desc', { books: kept.join(', ') })));
     else if (src && !(rows.length && main.source === 'engine'))
       sv.appendChild(el('p', 'lin-hint', _t(src.descKey)));
+    if (n.notCalculated)
+      sv.appendChild(el('p', 'lin-hint', _t('value_not_recalc') + ' · ' + n.notCalculated));
     // Only one column carries a figure: name the reason rather than let the
     // reader take the empty half for a bug or for a disagreement.
     if (!rows.length && !comparable.length && main.source === 'engine')

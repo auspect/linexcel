@@ -17,6 +17,7 @@ from test_external import _link, linked_workbook, workbook
 
 from linexcel import ExecutionPolicy, lazy_batch
 from linexcel.analyzer import analyze_workbook
+from linexcel.execution import add_coverage
 from linexcel.lazy import _evaluate_index
 from linexcel.lazy_store import WorkbookIndex, build_index
 
@@ -262,6 +263,42 @@ def test_the_report_says_which_workbook_the_kept_values_stand_for():
     # What lies behind the link is still not known.
     assert graph["meta"]["analysisCoverage"]["dependencyCompleteness"] == "incomplete"
     assert graph["meta"]["stats"]["externalWorkbooksRead"] == 0
+
+
+def model():
+    """Two linked rates under 24 of 25 formulas, and a total saved long ago."""
+    cells = {"A1": "='[1]Data'!B1/100", "A2": "='[1]Data'!B2/100"}
+    for row in range(3, 14):
+        cells[f"B{row}"] = row * 100
+        cells[f"C{row}"] = f"=B{row}*(1+$A$1)"
+    for row in range(3, 13):
+        cells[f"D{row}"] = f"=C{row}*$A$2"
+    cells |= {"C16": "=SUM(C3:C13)-SUM(D3:D12)", "E1": "=1+1"}
+    data = linked_workbook(cells, [_link("Rates.xlsx", "Data", KEPT)])
+    return _saved(data, "C16", 12_345)
+
+
+def test_one_link_does_not_hide_a_stale_total(agent):
+    graph = analyze_workbook(model(), "model.xlsx")["graph"]
+    add_coverage(graph)
+    formulas = [n for n in graph["nodes"] if n["kind"] in {"cell", "group"}]
+    assert sum(node["count"] for node in formulas) == 25
+    assert not any("notCalculated" in node for node in formulas)
+    assert all(node["steps"] for node in formulas)
+    total = next(node for node in formulas if node["addr"] == "C16")
+    right = sum(row * 107 for row in range(3, 14))
+    right -= sum(row * 107 * 0.05 for row in range(3, 13))
+    assert total["value"] == pytest.approx(right)
+    assert (total["cachedValue"], total["cachedAgreement"]) == (12_345, "differ")
+    assert total["linkCache"] == ["Rates.xlsx"]
+    (said,) = [w for w in graph["meta"]["warnings"] if "differs from file" in w]
+    assert "S!C16" in said and "12345" in said
+    assert len(graph["meta"]["coverage"]["categories"]["divergent"]["nodeIds"]) == 1
+    (agent.folder / "model.xlsx").write_bytes(model())
+    (item,) = agent.run("calc", "model.xlsx", "S!C16")["items"]
+    assert item["comparison"] == "different"
+    (item,) = agent.run("risks", "model.xlsx", "--kind", "stale")["items"]
+    assert item["id"] == "S!C16"
 
 
 def test_many_running_totals_load_each_kept_cell_once(tmp_path, monkeypatch):

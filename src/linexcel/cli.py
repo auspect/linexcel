@@ -643,6 +643,9 @@ def _run_analyze(args: argparse.Namespace, argv: list[str]) -> int:
         print(f"Diagnostics: {args.diagnostics}", file=sys.stderr)
     if execution["status"] == "cancelled":
         return int(Exit.CANCELLED)
+    if error is not None and not graph["nodes"]:
+        print("No report was written: it would be empty.", file=sys.stderr)
+        return int(error.exit)
     if error is not None:
         args.ai_docs = False
         args.vision_docs = False
