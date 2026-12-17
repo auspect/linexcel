@@ -209,3 +209,24 @@ def test_a_row_says_whose_kept_values_its_result_rests_on(export, language):
         assert "keeps no value" not in refused
     else:
         assert "This file keeps no value of its Z9" in refused
+
+
+def test_a_cell_met_on_the_way_says_so_too_if_it_rests_on_kept_values(export):
+    """Both differ and were met while calculating A4; only one reads the link."""
+    from test_external import _link, linked_workbook
+    from test_kept_links import _saved
+
+    cells = {
+        "A1": "='[1]Data'!B1*2",
+        "A2": "=SUM(A1:A1)+1",
+        "A3": "=1+1",
+        "A4": "=A2+A3",
+    }
+    raw = linked_workbook(cells, [_link("Rates.xlsx", "Data", {"B1": 7})])
+    raw = _saved(_saved(raw, "A2", 99), "A3", 98)
+    _, rows, _ = export(raw, ["S!A4"], ["S!A4"])
+    said = "Calculated from the values Excel kept of Rates.xlsx, not supplied."
+    met = "Found while calculating S!A4."
+    assert said in row_of(rows, "S!A4") and met not in row_of(rows, "S!A4")
+    assert said in row_of(rows, "S!A2") and met in row_of(rows, "S!A2")
+    assert said not in row_of(rows, "S!A3") and met in row_of(rows, "S!A3")

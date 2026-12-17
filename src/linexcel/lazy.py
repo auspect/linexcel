@@ -1444,6 +1444,19 @@ def _evaluate_index(
         if isinstance(normalized, list)
         else "scalar"
     )
+
+    def rests_on(nid: str) -> dict[str, Any]:
+        """The same ``linkCache`` for a cell that the calculation read."""
+        books, seen, pending = set(), {nid}, [nid] if kept else []
+        while pending:
+            for dep in reachable_deps[pending.pop()]:
+                if dep not in seen:
+                    seen.add(dep)
+                    pending.append(dep)
+                    if nodes[dep].get("linkCache"):
+                        books.add(nodes[dep]["sourceFile"])
+        return {"linkCache": sorted(books)} if books else {}
+
     if readings is None and not result["volatile"]:
         result["differences"] = _differences(
             node_id,
@@ -1451,6 +1464,6 @@ def _evaluate_index(
             observed,
             reachable_deps,
             bfs_order,
-            lambda nid: make_step(nid) | differing[nid],
+            lambda nid: make_step(nid) | differing[nid] | rests_on(nid),
         )
     return result
