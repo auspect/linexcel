@@ -319,15 +319,16 @@ def moved_rows(agent, old, new):
 
 
 @pytest.fixture
-def inside(agent, capsysbinary):
+def inside(agent, capsysbinary, monkeypatch):
     """``agent`` in this process, where a limit of the module can be changed."""
+
+    monkeypatch.chdir(agent.folder)
 
     class Inside:
         folder = agent.folder
 
-        def run(self, op, old, new, *argv):
-            books = (str(agent.folder / name) for name in (old, new))
-            assert main([op, *books, *map(str, argv), *agent.data]) == 0
+        def run(self, *argv):
+            assert main([*map(str, argv), *agent.data]) == 0
             return json.loads(capsysbinary.readouterr().out)
 
     return Inside()
