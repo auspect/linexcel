@@ -26,7 +26,7 @@ result.save_html("audit.html")
 linexcel analyze book.xlsx --seconds 600 --memory-mb 4096 -v
 ```
 
-Building the index takes up to seven tenths of the time, and the report the
+Building the index takes up to four fifths of the time, and the report the
 rest: first the lineage, then the results, then the breakdown of each formula.
 What time leaves out is counted in the report, never passed off as complete.
 A command keeps its index for the next ones. A Python call builds its own and

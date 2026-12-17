@@ -66,7 +66,7 @@ screenshots and export are not counted in them.
 A command that a limit stopped says which one, its value and what to run next:
 
 ```text
-linexcel: The index had 84 s of it. The time allowed ran out: --seconds is 120 s.
+linexcel: The index had 96 s of it. The time allowed ran out: --seconds is 120 s.
 What was read is kept, but a build starts from the beginning: allow it about 240 s,
 with a tool that waits as long or in the background.
 retry: linexcel analyze workbook.xlsx --json graph.json --seconds 3600
