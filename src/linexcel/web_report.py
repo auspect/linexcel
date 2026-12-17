@@ -3,23 +3,35 @@
 from __future__ import annotations
 
 import base64
-import html
 import json
 import re
 import time
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
+from typing import Any
 
+from linexcel.discrepancies import discrepancy_rows
+from linexcel.excel_presentation import plain_text
 from linexcel.lazy_store import (
     INDEX_FILENAME,
     WorkbookIndex,
     file_sha256,
     graph_neighborhood,
 )
+from linexcel.report_table import (
+    calculated_text,
+    discrepancy_table,
+    refusals,
+    saved_text,
+    verdict_pill,
+)
+from linexcel.report_table import escape as _escape
 
 MAX_TARGETS = 20
 MAX_CAPTURES = 20
+#: Known discrepancies listed besides the chosen cells.
+MAX_FOUND = 30
 MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 NODE_FIELDS = (
@@ -42,6 +54,7 @@ NODE_FIELDS = (
     "reference",
     "bounds",
     "cell_count",
+    "numberFormat",
 )
 
 
@@ -155,13 +168,13 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
         task = max(candidates, key=lambda t: (t["createdAt"], t["id"]))
         return {key: task[key] for key in ("id", "createdAt", "status")}
 
-    records = []
+    records: list[dict[str, Any]] = []
     evidence_bytes = 0
     with WorkbookIndex(project / INDEX_FILENAME) as index:
         meta = index.meta
         for node_id in options["nodeIds"]:
             if node_id not in index:
-                raise APIError(404, "Cellule sélectionnée introuvable")
+                raise APIError(404, f"Cellule sélectionnée introuvable : {node_id}")
             neighborhood = graph_neighborhood(project / INDEX_FILENAME, node_id)
             nodes = {n["id"]: n for n in neighborhood["nodes"]}
             counts = {}
@@ -210,6 +223,18 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
             evidence_bytes += len(json.dumps(records[-1], ensure_ascii=False).encode())
             if evidence_bytes > MAX_SNAPSHOT_BYTES:
                 raise APIError(413, "Preuves trop volumineuses ; réduisez la sélection")
+        chosen = {
+            record["node"]["id"]: (record["calculation"] or {}).get("result")
+            for record in records
+        }
+        rows, rows_omitted = discrepancy_rows(
+            index,
+            list(chosen.items()),
+            store._mismatches(owner, project_id),
+            lambda node_id: (latest("evaluate", node_id) or {}).get("result"),
+            language=options["language"],
+            limit=MAX_FOUND,
+        )
     captures = []
     total_bytes = 0
     for capture_id in options["captureIds"]:
@@ -242,7 +267,7 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
             }
         )
     snapshot = {
-        "reportVersion": 1,
+        "reportVersion": 2,
         "createdAt": time.time(),
         "scope": options,
         "project": {
@@ -251,6 +276,8 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
         "sourceSha256": meta.get("sha256"),
         "nodeCount": meta.get("nodeCount"),
         "limitations": meta.get("limits", []),
+        "rows": rows,
+        "rowsOmitted": rows_omitted,
         "records": records,
         "captures": captures,
     }
@@ -264,16 +291,8 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
 _CSS = (Path(__file__).parent / "assets" / "report.css").read_text("utf-8")
 
 
-def _escape(value) -> str:
-    return html.escape(str(value), quote=True)
-
-
-def _value(value) -> str:
-    return _escape(json.dumps(value, ensure_ascii=False, allow_nan=False))
-
-
 def _when(timestamp) -> str:
-    return datetime.fromtimestamp(timestamp, UTC).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(timestamp, UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _prose(markdown: str) -> str:
@@ -365,7 +384,14 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
             + _escape(snapshot["project"]["filename"])
             + " · "
             + _when(snapshot["createdAt"])
-            + "</p><p>"
+            + "</p></header>"
+            + discrepancy_table(snapshot["rows"], snapshot["rowsOmitted"], anchors, tr)
+        )
+        rows = {row["id"]: row for row in snapshot["rows"]}
+        coverage = (
+            "<section><h2>"
+            + tr("Ce que couvre ce rapport", "What this report covers")
+            + "</h2><p>"
             + tr(
                 "Sélection explicite de cellules, avec un voisinage limité à "
                 "200 nœuds et un niveau par cellule. Les preuves détaillées "
@@ -376,14 +402,15 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 "additional precedents from recorded calculation steps, with "
                 "their own coverage and pagination.",
             )
-            + '</p><nav aria-label="'
-            + tr("Cellules sélectionnées", "Selected cells")
-            + '"><ul>'
-        )
-        for node_id, anchor in anchors.items():
-            emit('<li><a href="#' + anchor + '">' + _escape(node_id) + "</a></li>")
-        emit(
-            "</ul></nav><details><summary>"
+            + "</p><p>"
+            + tr(
+                "Le cache, le résultat moteur et la documentation IA sont "
+                "des preuves distinctes. Un résultat moteur n’est pas une "
+                "certification Excel.",
+                "The cache, engine result and AI documentation are separate "
+                "evidence. An engine result is not Excel certification.",
+            )
+            + "</p><details><summary>"
             + tr("Identité des sources", "Source identity")
             + "</summary><p>SHA-256: <code>"
             + _escape(snapshot.get("sourceSha256"))
@@ -391,12 +418,12 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
             + tr("Révision", "Revision")
             + ": <code>"
             + _escape(snapshot["project"]["revision"])
-            + "</code></p></details></header>"
+            + "</code></p></details></section>"
         )
         for record in snapshot["records"]:
             node = record["node"]
+            row = rows[node["id"]]
             calculation = record["calculation"]
-            result = calculation["result"] if calculation else {}
             formula = node.get("sourceFormula")
             if not formula:
                 formula = node.get("canonicalFormula") or node.get("formula")
@@ -409,8 +436,12 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 '<section id="'
                 + anchors[node["id"]]
                 + '"><h2>'
+                + (_escape(row["label"]) + " " if row["label"] else "")
+                + "<code>"
                 + _escape(node["id"])
-                + "</h2>"
+                + "</code></h2><p>"
+                + verdict_pill(row["verdict"], tr)
+                + "</p>"
             )
             if formula:
                 emit(
@@ -425,9 +456,7 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 + (
                     tr("Plage de cellules", "Cell range")
                     if non_scalar
-                    else _value(
-                        node.get("value") if literal else node.get("cachedValue")
-                    )
+                    else saved_text(row, tr)
                 )
                 + '</div><p class="muted">'
                 + (
@@ -448,26 +477,15 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 + "</h3>"
             )
             if calculation:
-                status = result.get("status", "unknown")
                 emit(
                     '<div class="number">'
-                    + (
-                        _value(result.get("value"))
-                        if status == "completed"
-                        else tr("Résultat indisponible", "Result unavailable")
-                    )
-                    + "</div><p>"
-                    + _escape(status)
-                    + '</p><p class="muted">'
+                    + calculated_text(row, tr)
+                    + '</div><p class="muted">'
                     + _when(calculation["createdAt"])
-                    + "</p><p>"
-                    + tr("Opération", "Operation")
-                    + ": <code>"
-                    + _escape(calculation["id"])
-                    + "</code></p>"
+                    + "</p>"
                 )
-                for diagnostic in result.get("diagnostics", []):
-                    emit("<p>" + _escape(diagnostic) + "</p>")
+                for note in refusals(row, tr):
+                    emit("<p>" + note + "</p>")
             else:
                 emit(
                     "<p>"
@@ -487,17 +505,7 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                     + _when(attempt["createdAt"])
                     + "</p>"
                 )
-            emit(
-                '</div></div><p class="muted">'
-                + tr(
-                    "Le cache, le résultat moteur et la documentation IA sont "
-                    "des preuves distinctes. Un résultat moteur n’est pas une "
-                    "certification Excel.",
-                    "The cache, engine result and AI documentation are separate "
-                    "evidence. An engine result is not Excel certification.",
-                )
-                + "</p>"
-            )
+            emit("</div></div>")
             context = {n["id"]: n for n in record["context"]}
             for direction, label in (
                 ("sources", tr("Sources directes", "Direct sources")),
@@ -538,7 +546,7 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                         detail = other.get("sourceFormula") or other.get("formula")
                         if detail is None:
                             detail = (
-                                other.get("value")
+                                plain_text(other.get("value"))
                                 if other.get("kind") == "input"
                                 else tr(
                                     "Plage / valeur non scalaire",
@@ -581,7 +589,7 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 for member in range_record["members"]:
                     detail = member.get("sourceFormula") or member.get("formula")
                     if detail is None:
-                        detail = member.get("value")
+                        detail = plain_text(member.get("value"))
                     emit(
                         "<tr><td>"
                         + _escape(member["id"])
@@ -591,12 +599,13 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                     )
                 emit("</tbody></table></details>")
             doc = record["documentation"]
-            emit(
+            documentation = (
                 "<h3>"
                 + tr("Documentation IA enregistrée", "Saved AI documentation")
                 + "</h3>"
             )
             if doc:
+                emit(documentation)
                 content = doc["result"]
                 emit(
                     '<p class="muted">'
@@ -626,20 +635,11 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 )
                 for warning in content.get("warnings", []):
                     emit('<p class="muted">' + _escape(warning) + "</p>")
-            else:
-                emit(
-                    "<p>"
-                    + tr(
-                        "Aucune documentation enregistrée dans cette langue "
-                        "pour cette révision.",
-                        "No documentation saved in this language for this revision.",
-                    )
-                    + "</p>"
-                )
             attempt = record.get("documentationAttempt")
             if attempt and (not doc or attempt["id"] != doc["id"]):
                 emit(
-                    "<p>"
+                    ("" if doc else documentation)
+                    + "<p>"
                     + tr(
                         "Dernière tentative de documentation : ",
                         "Latest documentation attempt: ",
@@ -687,11 +687,11 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                 while chunk := source.read(3 * 16384):
                     emit(base64.b64encode(chunk).decode("ascii"))
             emit('"><p>SHA-256: <code>' + shot["sha256"] + "</code></p></section>")
-        emit("</main></body></html>")
+        emit(coverage + "</main></body></html>")
     return {
         "format": "html",
         "file": output.name,
-        "reportVersion": 1,
+        "reportVersion": 2,
         "sha256": file_sha256(output),
         "bytes": output.stat().st_size,
         "revision": snapshot["project"]["revision"],

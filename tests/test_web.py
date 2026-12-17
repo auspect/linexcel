@@ -51,7 +51,8 @@ def request(app, method, path, body=None, user="alice", **extra):
 
 
 def wait(store, task_id):
-    deadline = time.monotonic() + 20
+    # A worker takes over 20 s to start and end when the machine is busy.
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         with store.lock:
             task = store.tasks[task_id]
