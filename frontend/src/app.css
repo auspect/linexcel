@@ -48,6 +48,7 @@
   --m-expand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9'/%3E%3C/svg%3E");
   --m-panel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'%3E%3Crect x='2' y='3' width='12' height='10' rx='1.5'/%3E%3Cpath d='M10 3v10'/%3E%3C/svg%3E");
   --m-index: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M2.5 4.5h11M2.5 8h11M2.5 11.5h7'/%3E%3C/svg%3E");
+  --m-report: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 2h6l3 3v9h-9zM6 7.5h4M6 10.5h4'/%3E%3C/svg%3E");
   --m-sliders: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6'/%3E%3Ccircle cx='10' cy='5' r='1.5'/%3E%3Ccircle cx='6' cy='11' r='1.5'/%3E%3C/svg%3E");
 }
 
@@ -276,6 +277,8 @@ header.top {
 .stats .badge + .badge::before { content: "·"; margin: 0 8px; }
 .library-navigation { margin-left: auto; }
 .header-actions { flex: none; flex-wrap: nowrap; }
+/* The report in progress: its count follows the investigation. */
+#report-open { min-height: var(--h-md); padding: 4px 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .project-utilities { position: relative; }
 .project-utilities > summary { list-style: none; }
 .project-utilities > summary::-webkit-details-marker { display: none; }
@@ -749,7 +752,12 @@ dialog::backdrop { background: rgb(20 36 31 / 0.35); }
 .dialog-close { float: right; }
 .report-selection { display: grid; gap: 10px; }
 .report-selection label { margin: 0; }
-.report-selection textarea { min-height: 100px; }
+#report-cells { display: grid; margin: 0; padding: 0; list-style: none; }
+#report-cells:empty { display: none; }
+#report-cells li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#report-cells code { color: var(--ink-2); }
+.report-add-row { display: flex; gap: 8px; margin-top: 4px; }
+.report-add-row input { flex: 1; min-width: 0; }
 .report-selection fieldset { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .report-selection fieldset label { display: flex; align-items: start; gap: 8px; min-height: 44px; padding: 8px 0; overflow-wrap: anywhere; }
 .report-selection fieldset input { flex: none; margin-top: 4px; }
@@ -854,6 +862,7 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   .rail-row,
   .project,
   #workbook-switch,
+  #report-open,
   .tabs > button,
   .rail-strip .tabs > button,
   input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])),
@@ -876,6 +885,9 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   #settings-open, .workspace-active .project-utilities > summary { width: var(--tap); padding: 0; font-size: 0; gap: 0; }
   #settings-open::before, .project-utilities > summary::after { content: ""; width: 16px; height: 16px; background: currentColor; mask: var(--m-sliders) center / contain no-repeat; }
   .project-utilities > summary::after { mask: radial-gradient(circle 1.6px, #000 98%, transparent) 0 0 / 33.3% 100%; }
+  #report-open { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; }
+  #report-open::before { content: ""; width: 16px; height: 16px; background: currentColor; mask: var(--m-report) center / contain no-repeat; }
+  .report-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #ui-language { width: 44px; padding: 0; background-image: none; text-align: center; text-align-last: center; }
   .library-search-trigger:not(:has(> *)) { width: var(--tap); padding: 0; gap: 0; font-size: 0; }
   .library-search-trigger::before { content: ""; width: 16px; height: 16px; background: var(--i-search) center / contain no-repeat; }
@@ -915,7 +927,9 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   .graph-reader-heading .formula { max-height: 62px; margin: 6px 0; }
   .graph-reader-tabs { padding: 0 12px 6px; }
   .graph-reader-body { padding: 8px 12px 12px; }
-  .graph-reader-footer { display: none; }
+  .graph-reader-footer { padding: 4px 12px; }
+  .graph-reader-footer > #graph-add-report { flex: 1; }
+  #view-graph:not(.list-reading) #graph-copy { display: none; }
   .inspector-decomposition > .help { display: none; }
   .step-columns, .step-card > summary { grid-template-columns: minmax(90px, 1fr) minmax(0, 1fr) minmax(60px, auto); gap: 6px; }
   .step-card .step-cache, .step-columns > span:nth-child(3) { display: none; }
@@ -926,7 +940,6 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   #view-graph.list-reading .cell-list { display: none; }
   #view-graph[data-mode="list"] .graph-toolbar { display: none; }
   #view-graph.list-reading .node-return { display: flex; flex: none; align-self: start; margin: 6px 8px; }
-  .list-reading .graph-reader-footer { display: flex; }
   .react-flow__minimap { width: 100px; height: 74px; }
   #graph-breadcrumbs button { max-width: 172px; }
   .react-flow .react-flow__panel.graph-status-panel,

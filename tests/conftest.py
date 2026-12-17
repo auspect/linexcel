@@ -105,9 +105,6 @@ def build_rail_workbook():
     Summary!B3 keeps a stale saved value, Model!B4 a saved error and Summary!B5
     no saved value at all; no other sheet reads Summary.
     """
-    import re
-    import zipfile
-
     from openpyxl import Workbook
 
     book = Workbook()
@@ -123,11 +120,29 @@ def build_rail_workbook():
     summary["A2"], summary["B2"] = "Net revenue", "=Model!B2"
     summary["A3"], summary["B3"] = "EBITDA", "=Model!B2-Model!B3"
     summary["A5"], summary["B5"] = "Forecast", "=Model!B2*2"
+    return with_saved_results(
+        book,
+        {
+            "Model": {"B2": "350", "B3": "140", "B4": "#DIV/0!"},
+            "Summary": {"B2": "350", "B3": "999"},
+        },
+    )
+
+
+def with_saved_results(book, saved):
+    """The bytes of an openpyxl workbook, with the results Excel would have saved.
+
+    ``saved`` maps a sheet to ``{cell: text of its result}``; openpyxl itself
+    writes formulas without any.
+    """
+    import re
+    import zipfile
+
     raw = io.BytesIO()
     book.save(raw)
-    saved = {
-        "xl/worksheets/sheet2.xml": {"B2": "350", "B3": "140", "B4": "#DIV/0!"},
-        "xl/worksheets/sheet3.xml": {"B2": "350", "B3": "999"},
+    parts = {
+        f"xl/worksheets/sheet{book.sheetnames.index(sheet) + 1}.xml": cells
+        for sheet, cells in saved.items()
     }
     output = io.BytesIO()
     with (
@@ -135,9 +150,11 @@ def build_rail_workbook():
         zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target,
     ):
         for name in source.namelist():
-            text = source.read(name).decode() if name in saved else source.read(name)
-            for cell, value in saved.get(name, {}).items():
-                kind = ' t="e"' if value.startswith("#") else ""
+            text = source.read(name).decode() if name in parts else source.read(name)
+            for cell, value in parts.get(name, {}).items():
+                number = re.fullmatch(r"-?[0-9.]+", value)
+                kind = "" if number else "e" if value.startswith("#") else "str"
+                kind = f' t="{kind}"' if kind else ""
                 text, count = re.subn(
                     rf'<c r="{cell}"([^>]*)>(<f>.*?</f>)<v ?/>',
                     lambda m, c=cell, k=kind, v=value: (
@@ -148,3 +165,65 @@ def build_rail_workbook():
                 assert count == 1, (name, cell)
             target.writestr(name, text)
     return output.getvalue()
+
+
+def build_discrepancy_workbook():
+    """A board pack whose saved results are right, stale, missing or refused.
+
+    ``Board!B4`` keeps a stale 12,345,678 where the model gives 18,574,925.91,
+    and ``Board!B7`` was saved from it, so both differ; what they read does not.
+    """
+    import datetime
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    board = book.active
+    board.title = "Board"
+    inputs, cash = book.create_sheet("Inputs"), book.create_sheet("Cash")
+    inputs.append(["Quarter", "Revenue", "Costs"])
+    for row in [
+        ("Q1", 17000000.11, 12000000),
+        ("Q2", 17500000.13, 12500000.5),
+        ("Q3", 18000000.12, 13000000.25),
+        ("Q4", 18228469.13, 14653542.83),
+    ]:
+        inputs.append(row)
+    cash["A2"], cash["B2"] = "Opening cash", 0
+    cash["A3"], cash["B3"] = "Net cash flow", "=SUM(Inputs!B2:B5)-SUM(Inputs!C2:C5)"
+    cash["A4"], cash["B4"] = "Ending cash", "=B2+B3"
+    board["A1"] = "Consolidated model: the figures of the board pack for the year"
+    board["B2"] = "FY26 plan"
+    rows = [
+        ("Net revenue", "=SUM(Inputs!B2:B5)", "$#,##0.00"),
+        ("Ending cash balance", "=Cash!B4", "$#,##0"),
+        ("Free cash flow", "=Cash!B3", "$#,##0"),
+        ("Cash change vs opening", "=B4-Cash!B2", "$#,##0.00"),
+        ("Cash margin", "=B4/B3", "0.0%"),
+        ("Prior-year baseline", "=[PriorYear.xlsx]Summary!C12", "General"),
+        ("Dormant segment margin", "=1/0", "General"),
+        ("Days since close", "=TODAY()-DATE(2026,1,1)", "0"),
+        ("Closing date", "=DATE(2026,12,31)", "yyyy-mm-dd"),
+        ("Funding status", '=IF(B4>15000000,"Funded","Short")', "General"),
+        ("Cash loss if delayed", "=Cash!B2-B4", "$#,##0"),
+    ]
+    for row, (label, formula, number_format) in enumerate(rows, 3):
+        board.cell(row, 1, label)
+        board.cell(row, 2, formula).number_format = number_format
+    inputs["E1"] = datetime.date(2026, 9, 30)
+    inputs["E1"].number_format = "yyyy-mm-dd"
+    return with_saved_results(
+        book,
+        {
+            "Cash": {"B3": "18574925.91", "B4": "18574925.91"},
+            "Board": {
+                "B3": "70728469.49",
+                "B4": "12345678",
+                "B6": "18574925.91",
+                "B7": "0.17455",
+                "B11": "46022",
+                "B12": "Short",
+                "B13": "-18574925.91",
+            },
+        },
+    )

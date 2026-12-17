@@ -2,12 +2,34 @@
 
 ## Selected investigation from the local application
 
-In `linexcel serve`, select the cells needed to explain a finding and request
-an HTML report. Each report contains 1–20 selected nodes and optionally up to
-20 saved captures (64 MiB before embedding). It includes the source formula,
-saved value, latest available calculation and its date, existing documentation
+In `linexcel serve`, choose **Add to report** on the cells needed to explain a
+finding. The **Report (N)** button of the header counts them; it opens the list
+and generates the HTML report. Open a cell in **Lineage** to calculate it before
+you export: a cell that was never calculated is listed as such. Each report
+contains 1–20 selected nodes and optionally up to 20 saved captures (64 MiB
+before embedding). It includes the source formula, saved value, latest available calculation and its date, existing documentation
 in the selected language, direct relationships and declared omissions. Export
 does not start new calculations or AI requests.
+
+The report opens on a table of discrepancies. Each row gives a cell, its label,
+the expected value (saved in the file), the value Linexcel computed, the
+difference and a verdict, with numbers displayed in the format of the workbook.
+Below the values, one sentence says where the difference starts: at this cell, when
+nothing it reads differs, or at a cell further up. Open the sentence to follow what
+the cell reads, source by source.
+
+- **Differs from the cache**: the calculation does not give the saved result. The
+  saved result is out of date, or Excel calculates the formula differently; the
+  report does not say which.
+- **Cannot be calculated**, **No saved value**, **Not calculated** and **Volatile
+  formula**: there is nothing to compare, and the row says why.
+- **Matches the cache**: both results agree. The row still names a stale cell that
+  this result depends on.
+
+Besides the chosen cells, the table lists up to 30 other discrepancies already known
+for this version of the workbook: cells calculated earlier, and cells that a
+calculation read. It says how many it leaves out. Cells that were never calculated
+are not checked. A trace shows at most 40 cells over 6 levels and marks where it stops.
 
 Each target has at most 200 nodes of immediate context and at most 200 indexed
 range members across its included ranges. Counts distinguish represented
