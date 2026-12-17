@@ -7,7 +7,8 @@ tests hold the index to what the full way writes, and count how often it is take
 """
 
 import sqlite3
-import tracemalloc
+import subprocess
+import sys
 import zipfile
 import zlib
 from itertools import zip_longest
@@ -345,51 +346,69 @@ def test_more_copies_take_no_more_analyses(tmp_path, monkeypatch, array, sheet):
     assert readings(3_000) == readings(1_000)
 
 
+PEAKS = """
+import sys, tracemalloc
+from pathlib import Path
+from linexcel.lazy_store import build_index
+
+for path in map(Path, sys.argv[1:]):
+    tracemalloc.start()
+    build_index(path, path.with_suffix(".sqlite"))
+    print(tracemalloc.get_traced_memory()[1])
+    tracemalloc.stop()
+"""
+
+
+def python_memory(*paths):
+    """The Python memory at its peak while each workbook is indexed, in order.
+
+    In a process of its own: the count would take in coverage, and whatever an
+    earlier test left running. The first workbook loads modules and caches.
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", PEAKS, *map(str, paths)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stderr
+    return [int(line) for line in done.stdout.split()][1:]
+
+
 def test_the_import_holds_no_formula_in_memory(tmp_path):
-    """Sixteen thousand more formulas add less than a byte each, twice over.
+    """Sixteen thousand more formulas add less than 16 bytes each.
 
     They used to be listed, all at once, to find the data regions: a hundred
     megabytes for a million formulas.
     """
 
-    def peak(count):
+    def book(count):
         rows = {
             row: [cell(row, 1, value=row), cell(row, 2, f"A{row}*2", row)]
             for row in range(1, count + 1)
         }
-        path = write_book(tmp_path / f"{count}.xlsx", {"S": rows})
-        del rows
-        tracemalloc.start()
-        build_index(path, tmp_path / f"{count}.sqlite")
-        _, most = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-        return most
+        return write_book(tmp_path / f"{count}.xlsx", {"S": rows})
 
-    peak(100)  # Modules and caches are loaded once.
-    grown = peak(20_000) - peak(4_000)
+    few, many = python_memory(book(100), book(4_000), book(20_000))
+    grown = many - few
     assert grown < 16_000 * 16, f"{grown / 16_000:.0f} bytes a formula"
 
 
 def test_the_styles_of_a_workbook_are_not_kept_in_memory(tmp_path):
     """A cell needs one number format; the rest of the part is read in passing."""
 
-    def peak(count):
+    def book(count):
         xf = '<xf numFmtId="14" fontId="1"><alignment horizontal="center"/></xf>'
-        path = write_book(
+        return write_book(
             tmp_path / f"{count}.xlsx",
             {"S": {1: [cell(1, 1, value=45_000, style=str(count - 1))]}},
             styles=f"<cellXfs>{xf * count}</cellXfs>",
         )
-        tracemalloc.start()
-        build_index(path, tmp_path / f"{count}.sqlite")
-        _, most = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
-        with WorkbookIndex(tmp_path / f"{count}.sqlite") as store:
-            assert store["S!A1"]["value"] == "2023-03-15T00:00:00"
-        return most
 
-    peak(10)  # Modules and caches are loaded once.
-    grown = peak(22_000) - peak(2_000)
+    few, many = python_memory(book(10), book(2_000), book(22_000))
+    with WorkbookIndex(tmp_path / "22000.sqlite") as store:
+        assert store["S!A1"]["value"] == "2023-03-15T00:00:00"
+    grown = many - few
     assert grown < 20_000 * 100, f"{grown / 20_000:.0f} bytes a style"
 
 
