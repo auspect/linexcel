@@ -9,7 +9,7 @@
     "src/linexcel/assets/report.css": "f469855942d0227f982c426ffcf8f56d9e35def28be689a9662c085bd77a4e42",
     "src/linexcel/assets/report-graph.css": "66301dad1b918f34d85b784b636b7a57166abb2788436d05e27617d0b1290b68",
     "src/linexcel/assets/report-graph.js": "43589063aa71f43e3464e80a2dd7ca5b000ee336c9b9365145fb5bea1b3a69a5",
-    "src/linexcel/i18n.py": "3a6ea46b6442ebf7db671b0766c12d3da9fdcb49f7142326375c54c421eed2dc"
+    "src/linexcel/i18n.py": "fc6e6ea8bd39adf5b5871b58a25c2a4d3fdf8799e113aa673e6be52c05d3cecb"
   },
   "images": {
     "viewer_graph.png": "Lineage of the whole workbook, with the list of its nodes",
@@ -36,5 +36,6 @@
     "aiNodeDocumentation": false,
     "aiWorkbookOverview": false,
     "aiImageDescriptions": false
-  }
+  },
+  "accepted_without_recapture": "2026-12-17"
 }

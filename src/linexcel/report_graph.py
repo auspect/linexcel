@@ -90,9 +90,6 @@ class Limits:
 
     nodes: int = DEFAULT_NODES
     nodes_per_sheet: int = MAX_NODES_PER_SHEET
-    #: Of each sheet, row by row, those whose formulas are drawn: an option of
-    #: the Python API that linexcel 2.0 removes.
-    cells_per_sheet: int | None = None
     #: ``False`` shows saved values only.
     calculate: bool = True
     #: Asked between two calculations: results first, then their parts.
@@ -133,8 +130,7 @@ def run(
         Limits(
             DEFAULT_NODES if asked[0] is None else asked[0],
             MAX_NODES_PER_SHEET if asked[1] is None else asked[1],
-            question.get("cellsPerSheet"),
-            not question.get("savedOnly"),
+            True,
             out_of_time,
             steps_over,
         ),
@@ -202,8 +198,6 @@ class _Report:
         """The formulas that get a node of their own, the most copied first."""
         by_sheet: dict[str, list[_Group]] = defaultdict(list)
         groups = self._groups()
-        if self.limits.cells_per_sheet is not None:
-            groups = self._among_first_cells(groups, self.limits.cells_per_sheet)
         for group in groups:
             by_sheet[group.sheet].append(group)
         for groups in by_sheet.values():
@@ -287,52 +281,6 @@ class _Report:
             group.cells.sort()
             group.first = group.cells[0]
             yield group
-
-    def _among_first_cells(
-        self, groups: Iterable[_Group], most: int
-    ) -> Iterator[_Group]:
-        """The formulas among the first cells of their sheet, row by row.
-
-        What targets read is wherever it is: it is counted, and taken whole.
-        """
-        left: Counter[str] = Counter()
-        counted: Counter[str] = Counter()
-        for group in groups:
-            cells = group.cells or list(self.store.copies(group.pattern))
-            if self.targets:
-                counted[group.sheet] += len(cells)
-                if counted[group.sheet] > most:
-                    raise ValueError(
-                        f"Sheet '{group.sheet}' has more than max_cells_per_sheet="
-                        f"{most:,} formulas that the targets read: raise the limit to "
-                        "keep the complete traced lineage"
-                    )
-                yield group
-                continue
-            rows, rest = divmod(most, self._extent(group.sheet)[1])
-            within = [c for c in cells if c <= (rows, 1 << 14) or c <= (rows + 1, rest)]
-            left[group.sheet] += len(cells) - len(within)
-            if within:
-                patterns = self._patterns_of(group)
-                kept = _Group(
-                    group.sheet, len(within), within[0], group.r1c1, cells=within
-                )
-                self._alone[id(kept)] = patterns
-                yield kept
-        for sheet, cells in left.items():
-            if cells:
-                self.warnings.append(
-                    f"Sheet '{sheet}': {cells} formulas lie past its first {most:,} "
-                    "cells (max_cells_per_sheet) and are missing from the lineage"
-                )
-                self.omissions.append(
-                    {
-                        "phase": "extraction",
-                        "reason": "cell_limit",
-                        "sheet": sheet,
-                        "omittedFormulaCount": cells,
-                    }
-                )
 
     def _patterns_of(self, group: _Group) -> list[str]:
         return [group.pattern] if group.pattern else self._alone[id(group)]
@@ -1260,11 +1208,6 @@ class _Report:
                 "analysisLimits": {
                     "nodes": self.limits.nodes,
                     "nodesPerSheet": self.limits.nodes_per_sheet,
-                    **(
-                        {}
-                        if self.limits.cells_per_sheet is None
-                        else {"cellsPerSheet": self.limits.cells_per_sheet}
-                    ),
                 },
                 "stats": {
                     "sheets": [

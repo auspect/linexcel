@@ -92,18 +92,20 @@ linked to one area around them, marked as approximate. `linexcel trace` and
 `None` keeps the default, `0` is a real ceiling, and an invalid value fails before
 the source file is read. Time and memory have [limits of their own](execution.md).
 
-## Names that linexcel 2.0 removes
+## Names that linexcel 2.0 removed
 
-They still work, with a `DeprecationWarning` that names what to use instead.
+linexcel 1.x warned about these and promised to remove them in 2.0. The changelog
+of 2.0.0 lists the other changes that 2.0 makes to the Python API and to the graph.
 
-| Deprecated | Use instead | Until then |
-| --- | --- | --- |
-| `result.engine` | The values of `result.nodes`, or `linexcel calc` for one cell | A live formualizer workbook after `ExecutionPolicy(isolated=False)`, `None` otherwise. What `calc` refuses is `#N/A` in it. |
-| `ExecutionPolicy(memory_retries=...)` | `ExecutionPolicy(memory_mb=...)` | When the calculations take too much memory, up to two smaller graphs are tried, with saved values only. |
-| `max_cells_per_sheet` | `max_nodes_per_sheet` | Only the formulas among the first cells of each sheet are drawn, row by row. |
-| `max_chain_depth` | `ExecutionPolicy(seconds=...)` | Accepted, without effect: sources are followed however far they go. |
-| `max_dense_cells` | `ExecutionPolicy(memory_mb=...)` | Accepted, without effect: one reader takes workbooks of any size. |
-| `linexcel.analyzer.inspect_workbook(data)` | `linexcel inspect` | What the headers of the file declare. |
+| Removed | Use instead |
+| --- | --- |
+| `result.engine` | The values of `result.nodes`, or `linexcel calc` for one cell |
+| `ExecutionPolicy(memory_retries=...)` | `ExecutionPolicy(memory_mb=...)` |
+| `max_cells_per_sheet` | `max_nodes_per_sheet` |
+| `max_chain_depth` | `ExecutionPolicy(seconds=...)`: sources are followed however far they go |
+| `max_dense_cells` | `ExecutionPolicy(memory_mb=...)`: one reader takes workbooks of any size |
+| `linexcel.analyzer.inspect_workbook(data)` | `linexcel inspect` |
+| `linexcel.i18n.ui_payload()` | `linexcel.i18n.Translator(language).ui(key)` |
 
 ## JSON export
 

@@ -13,9 +13,6 @@ from typing import Any
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-from linexcel._deprecated import (
-    inspect_workbook,  # noqa: F401  (deprecated, removed in 2.0)
-)
 from linexcel.refs import parse_ref
 
 #: Names and relations of a workbook of thousands of sheets fit many times over.

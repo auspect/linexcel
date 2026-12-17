@@ -7,15 +7,112 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.24.0] — 2026-12-17
+## [2.0.0] — 2026-12-17
 
-`linexcel analyze` now writes the report of `linexcel serve`, for the whole
-workbook, and builds it from the index that the other commands use: one answer for
-a cell wherever it is asked, and an index that builds two to ten times faster. The
-Cytoscape viewer of the old HTML report is gone, with its dark theme and Organic
-layout. **If you opened `book_lineage.html` for its dark theme or its Organic
-layout, or read the `meta.execution` fields of the graph, or passed
-`--memory-retries`, read Changed and Removed.**
+**Breaking changes in 2.0.** `linexcel analyze` now writes the report of
+`linexcel serve`, for the whole workbook, built from the index that the other
+commands use. What a 1.x user must know first:
+
+- The Cytoscape viewer of the old HTML report is gone, with its dark theme and its
+  Organic layout. The file keeps its name and its command, `book_lineage.html`, but
+  it is a new page: a script that read its markup, or the scripts it embedded, finds
+  something else.
+- The names that 1.x deprecated, and promised to remove in 2.0, are removed:
+  `LineageResult.engine`, `ExecutionPolicy(memory_retries=...)`,
+  `max_cells_per_sheet`, `max_chain_depth` and `max_dense_cells` of
+  `linexcel.analyze()`, `linexcel.analyzer.inspect_workbook()` and
+  `linexcel.i18n.ui_payload()`. The second argument of `LineageResult(...)`,
+  `engine`, is gone too.
+- The old analysis is gone with them, with no deprecation: the Python modules
+  `linexcel.loader`, `graph`, `resolver`, `sweep`, `tables`, `recovery`, `progress`
+  and `excel_compat`, and the public names of 14 other modules.
+- The option `--memory-retries` of `linexcel analyze` is refused.
+- The graph JSON loses fields: twelve of `meta.execution`, three of
+  `meta.analysisLimits`, `rawXmlValue` in the provenance of typed values, and
+  several fields of the report of a `.xlam` add-in. Each has its replacement, or
+  none, under Removed.
+
+The commands of 1.23, `linexcel analyze` and its other options, `linexcel.analyze()`,
+`save_html()`, `to_html()` and `linexcel.viewer.render_html()` are otherwise as they
+were. The index schema is still 6: a project that 1.23 imported is not reimported.
+
+### Removed
+
+- The Cytoscape viewer of the report of `linexcel analyze`, with its dark theme and its
+  Organic layout. The report has the colours of the application, light only, and
+  the layout of its graph. Callers of `save_html()`, `to_html()` and
+  `linexcel.viewer.render_html()` have nothing to change: they get the new report.
+- The seven Python names that 1.x deprecated, with their tests and the module
+  `linexcel._deprecated` that held them:
+  - `LineageResult.engine`, and the second argument of `LineageResult(...)`, which
+    was its engine: read the values of `result.nodes`, or run `linexcel calc`.
+    `ExecutionPolicy(isolated=False)` still analyzes in this process, and no longer
+    builds a live formualizer workbook.
+  - `ExecutionPolicy(memory_retries=...)`: allow more with `memory_mb`. An analysis
+    that runs out of memory gives its error and an empty graph, not a smaller graph
+    with the saved values.
+  - `max_cells_per_sheet` of `linexcel.analyze()`: use `max_nodes_per_sheet`. The
+    `cellsPerSheet` it wrote to `meta.analysisLimits` goes with it.
+  - `max_chain_depth` and `max_dense_cells` of `linexcel.analyze()`: use the limits of
+    `ExecutionPolicy`. They no longer bound anything, for the reader they bounded is
+    gone.
+  - `linexcel.analyzer.inspect_workbook()`: run `linexcel inspect`.
+  - `linexcel.i18n.ui_payload()`: use `linexcel.i18n.Translator(language).ui(key)`.
+- The option `--memory-retries` of `linexcel analyze`: the command now refuses it as an
+  unknown option. The sample of cells it read after a memory failure is no longer
+  needed, for `linexcel cell` reads any cell.
+- Python modules of the old analysis: `linexcel.loader` (`load_cached_values`,
+  `CachedValues`, `declared_cells`: read `result.nodes`, or run `linexcel cell`),
+  `linexcel.graph`, `sweep` and `tables` (use `linexcel.analyze()` and read
+  `result.graph`), `linexcel.resolver` and `excel_compat` (run `linexcel calc`),
+  `linexcel.recovery` (`linexcel cell`) and `linexcel.progress` (use
+  `linexcel.analyze(verbose=True)`, or `linexcel analyze -v`).
+- Public names of 14 modules that still exist, defined in 1.23 and not any more:
+  - `linexcel.cell_labels.enrich_graph_labels`: read `cellLabels` in `result.nodes`.
+  - `linexcel.formula_source.enrich_graph_sources`: read `formulaProvenance` in
+    `result.nodes`.
+  - `linexcel.decompose`: `GUARD_FUNCTIONS`, `SCRATCH_SENTINEL`, `SCRATCH_SHEET`;
+    read `steps` in `result.nodes`.
+  - `linexcel.engine`: `EngineSession`, `boot_engine` and its limits (`TRACE_MAX_*`,
+    `SCAN_CHUNK_*`, `PARALLEL_EVALUATION`, `CHAIN_LAYERS_WARNING`): run
+    `linexcel calc`. `linexcel.visibility.batch_visibility_resolver` goes the same
+    way.
+  - `linexcel.execution`: `run_isolated`, `DIAGNOSTIC_BYTES`: use
+    `linexcel.analyze(execution=ExecutionPolicy(...))`.
+  - `linexcel.external`: `read_workbook_values`, `resolve_books`,
+    `MAX_EXTERNAL_CELLS`, and the `path`, `resolved`, `value` and `values` of
+    `ExternalBook`: use `linexcel.analyze(refs_dir=...)`, or run `linexcel links`.
+  - `linexcel.limits.limit_or_default`: use `linexcel.limits.validate_limits`.
+  - `linexcel.macros.analyze_macro_addin`: use `linexcel.analyze()`, or
+    `linexcel.read_macros()` for the source.
+  - `linexcel.refs.stretch_ref` and `linexcel.structured_refs`
+    (`batch_table_resolver`, `member_rectangles`, `MAX_ROW_RUNS`): run
+    `linexcel trace`, which follows each cell of a copied formula.
+  - `linexcel.report_table`: `Translate`, `count`: nothing replaces them.
+  - `linexcel.rewrite.qualify_sheet`: compare formulas with
+    `linexcel.rewrite.canonical_r1c1`.
+  - `linexcel.structure`: `Structure`, `read_structure`, `count_formulas`,
+    `estimate_seconds`, `sheet_bytes`, `MAX_NODES_PER_SHEET`: run `linexcel inspect`.
+  - The limits that `linexcel.analyzer` re-exported (`MAX_CELLS_PER_SHEET`,
+    `MAX_CHAIN_DEPTH`, `MAX_DENSE_CELLS`, `MAX_SCRATCH_EVALS`,
+    `CHAIN_LAYERS_WARNING`) are gone with the readers they bounded.
+- Twelve fields of `meta.execution` in the graph of `linexcel analyze --json`:
+  `failure`, `diagnostic`, `diagnosticTruncated`, `exitCode`, `operation`,
+  `engineAvailable` and `attempts` (read `error`, which names the limit and gives
+  the command to run next, and `status`); `phase`, `completedPhases` and
+  `phaseMetrics` (read `phaseSeconds`); `memoryLimitMiB` (read `memoryBudgetMiB`);
+  and `recovery`, which goes with `--memory-retries`.
+- `meta.analysisLimits.cellsPerSheet`, `denseCells` and `recoveryDepth`: read
+  `nodes` and `nodesPerSheet`. `meta.engineCapabilities.definedNames` and
+  `meta.sourceEvidence` are gone too.
+- `rawXmlValue` in `sourceValueProvenance`, both in the typed values of a range and in
+  `nodes[].sourceValueProvenance` of a single input cell: the index no longer stores the
+  XML spelling of a value. The provenance is the sheet plus the value; read `value`.
+- Fields of the report of a `.xlam` add-in (`linexcel analyze Addin.xlam --json`):
+  of its nodes `name`, `value`, `provenance`, `diagnostics`, `dependencies`,
+  `reference` and `referenceType`; of `meta.analysisCoverage`, `worksheetCells` and
+  `evaluation`. The ids of the references it could not resolve changed from
+  `vba-ref:<hash>` to `x:VBA:<file>:implicit_active_workbook:<sheet>!<cell>`.
 
 ### Changed
 
@@ -61,7 +158,7 @@ layout, or read the `meta.execution` fields of the graph, or passed
     followed.
   - `meta.execution` has the `error` that stopped the analysis, with the command to
     run next, and `phaseSeconds`. They replace `failure`, `diagnostic`, `operation`,
-    `attempts` and `phaseMetrics`, which are gone, with no deprecation.
+    `attempts` and `phaseMetrics`, which are gone (see Removed).
 - Building the index of a workbook is two to ten times faster, in `linexcel index`,
   `linexcel analyze`, the other commands and `linexcel serve`, and its content is the
   same. One formula copied a million times is indexed in 48 seconds instead of
@@ -112,38 +209,6 @@ layout, or read the `meta.execution` fields of the graph, or passed
   size, how many cells the workbook has and the limits of the analysis.
 - The graph of `linexcel analyze --json` gives the `numberFormat` of each cell, the
   number behind a saved date in `cachedSerial`, and `meta.dateSystem`.
-
-### Deprecated
-
-- Seven names of the Python API still work and give a `DeprecationWarning` that names
-  what to use instead. linexcel 2.0 will remove them:
-  - `LineageResult.engine`: read the values of `result.nodes`, or run
-    `linexcel calc`.
-  - `ExecutionPolicy(memory_retries=...)`: allow more with `memory_mb`. It now gives
-    a smaller graph with the saved values when the calculations take too much memory.
-  - `max_cells_per_sheet` of `linexcel.analyze()`: use `max_nodes_per_sheet`.
-  - `max_chain_depth` and `max_dense_cells` of `linexcel.analyze()`: use the limits
-    of `ExecutionPolicy`. They are accepted but no longer do anything, as their
-    warning says, for the reader they bounded is gone.
-  - `linexcel.analyzer.inspect_workbook()`: run `linexcel inspect`.
-  - `linexcel.i18n.ui_payload()`: use `linexcel.i18n.Translator`. The name stays
-    until 2.0.
-
-### Removed
-
-- The Cytoscape viewer of the report of `linexcel analyze`, with its dark theme and
-  its Organic layout. The report has the colours of the application, light only, and
-  the layout of its graph. Callers of `save_html()`, `to_html()` and
-  `linexcel.viewer.render_html()` have nothing to change: they get the new report.
-  A script that read the old file's own markup or the scripts it embedded finds
-  something else.
-- The option `--memory-retries` of `linexcel analyze`, with no deprecation: the
-  command now refuses it as an unknown option. The sample of cells it read after a
-  memory failure is no longer needed, for `linexcel cell` reads any cell.
-  `ExecutionPolicy(memory_retries=...)` is deprecated, as above.
-- `linexcel.loader`, which `docs/api` documented, and the modules that the analysis
-  no longer uses (`linexcel.graph`, `resolver`, `sweep`, `tables`, `recovery`,
-  `progress`, `excel_compat`), with no deprecation.
 
 ### Fixed
 
