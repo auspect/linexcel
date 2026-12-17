@@ -774,7 +774,28 @@ class FileIndexes:
         return replace(self.request.rebuilding(), workbook=self.workbook)
 
     def damaged(self, exc: Exception) -> QueryError:
-        """The index cannot be read: opening one checks its first page only."""
+        """The index cannot be read: opening one checks its first page only.
+
+        Only what SQLite calls damage is: another build would not help a disk
+        that is full or fails.
+        """
+        name = getattr(exc, "sqlite_errorname", None) or "SQLITE_CORRUPT"
+        if name == "SQLITE_FULL":
+            return self._error(
+                Code.INTERNAL,
+                f"No space is left to sort what is read of {self.workbook}: {exc}. "
+                f"Free some on the disks of {tempfile.gettempdir()} and "
+                f"{self.data_dir}, then run this again.",
+                "index",
+            )
+        if not name.startswith(("SQLITE_CORRUPT", "SQLITE_NOTADB", "SQLITE_ERROR")):
+            return self._error(
+                Code.INTERNAL,
+                f"The index of {self.workbook} cannot be read: {exc} ({name}). Check "
+                f"the disk of {self.data_dir}, or give another --data-dir, and run "
+                "this again.",
+                "index",
+            )
         rebuild = self.rebuilding()
         useless = self.workbook.startswith("@") or rebuild == self.request
         return self._error(

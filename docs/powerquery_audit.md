@@ -20,7 +20,7 @@ certifying the whole stream.
 [package parts](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-qdeff/a4c2d0b9-9a9d-452d-8802-d68339374d57).
 
 `read_destinations()` follows worksheet relationships through tables, query
-tables and connections. `GraphBuilder.build_queries()` in `src/linexcel/graph.py`
+tables and connections. `queries()` in `src/linexcel/report_graph.py`
 connects recognized workbook tables or names to queries, upstream queries to
 downstream queries, and queries to their worksheet landing ranges. External
 sources appear as opaque inputs. Stored cell values describe the last saved
