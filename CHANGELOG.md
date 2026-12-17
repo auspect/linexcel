@@ -7,42 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.0] — 2026-12-17
+
+This release adds bounded commands for scripts and coding agents (`inspect`,
+`index`, `sheets`, `cell`, `trace`, `links`, `calc`, `risks`, `diff`), an MCP
+server that asks the same questions and an installable skill that tells an
+agent which one to use, fixes an out-of-memory failure on
+workbooks with a circular reference, and gives the web application three views
+in place of seven tabs. **Projects of `linexcel serve` must be reimported once**
+(see Changed).
+
 ### Added
 
-- A linexcel skill for coding agents, in `skills/linexcel/`. It says which
-  command answers which question about a workbook, and how to follow a cursor,
-  a limit or an error. Any agent that reads the Agent Skills format can use it:
-  `gh skill install auspect/linexcel linexcel`. See
-  [Install the skill](docs/guide/agent-skill.md). `llms.txt` now starts with
-  the same commands.
-- `linexcel risks book.xlsx` lists what deserves a second look in a workbook:
-  numbers typed inside formulas, typed numbers no formula reads, cells that
-  break a copied formula, saved errors and lost references, links to other
-  workbooks, `OFFSET` and `INDIRECT`, and volatile functions. `--kind` keeps
-  some of them, and `--kind stale` calculates the workbook to list the saved
-  results that are out of date. A finding repeated by a copied formula is given once, with the
-  number of its cells. On a workbook of one million copied formulas already
-  indexed, the whole answer is 510 bytes and takes a peak of 42 MiB. Coding
-  agents have the same tool over MCP. See
-  [What deserves a second look](docs/guide/cli.md#what-deserves-a-second-look).
-- `linexcel diff old.xlsx new.xlsx` lists what changed between two versions of
-  a workbook: typed values, formulas, defined names, rows and sheets, and saved
-  results on request. Inserted or deleted rows are one change, and a formula is
-  listed only when it is not what Excel would have made of the old one. Rows
-  are found again though every one of them got the value of a new period, or
-  another line number. When nothing names them for sure, or they were sorted, a
-  warning names the sheet.
-  `--renamed OLD=NEW` pairs a sheet that changed its name. Two versions of a
-  workbook of one million copied formulas, already indexed, are compared in 40
-  seconds with a peak of 62 MiB. Also an MCP tool. See
-  [What changed between two versions](docs/guide/cli.md#what-changed-between-two-versions).
-- Install `linexcel[mcp]` to use `linexcel mcp` over standard input and output.
-  Coding agents can ask the same seven bounded questions as the CLI, from
-  `inspect` to `trace`, `links` and `calc`, follow a cursor and retry a failed
-  call with the arguments in the error. Index builds and calculations in one
-  data directory wait their turn, from the CLI as well, so they share one
-  worker memory budget. Existing indexes stay readable.
-  [Configure Copilot, Claude Code or Codex](docs/guide/mcp.md).
 - `linexcel inspect`, `index`, `sheets` and `cell`: four commands for scripts
   and coding agents. Each answers one question about a workbook path with one
   JSON line of at most 25 items and 16 KiB, with a cursor for the rest. An
@@ -61,24 +37,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind one of them. `calc` calculates one cell in an isolated process and
   compares the result with the saved one; a cell it cannot calculate exits with
   status 3 and keeps its formula and saved value.
+- `linexcel risks book.xlsx` lists what deserves a second look in a workbook:
+  numbers typed inside formulas, typed numbers no formula reads, cells that
+  break a copied formula, saved errors and lost references, links to other
+  workbooks, `OFFSET` and `INDIRECT`, and volatile functions. `--kind` keeps
+  some of them, and `--kind stale` calculates the workbook to list the saved
+  results that are out of date. A finding repeated by a copied formula is given
+  once, with the number of its cells. On a workbook of one million copied
+  formulas already indexed, the whole answer is 510 bytes and takes a peak of
+  42 MiB. See
+  [What deserves a second look](docs/guide/cli.md#what-deserves-a-second-look).
+- `linexcel diff old.xlsx new.xlsx` lists what changed between two versions of
+  a workbook: typed values, formulas, defined names, rows and sheets, and saved
+  results on request. Inserted or deleted rows are one change, and a formula is
+  listed only when it is not what Excel would have made of the old one.
+  `--renamed OLD=NEW` pairs a sheet that changed its name. Two versions of a
+  workbook of one million copied formulas, already indexed, are compared in 40
+  seconds with a peak of 62 MiB. Rows are found again though every one of them
+  got the value of a new period, or another line number; when nothing names
+  them for sure, or they were sorted, a warning names the sheet. See
+  [What changed between two versions](docs/guide/cli.md#what-changed-between-two-versions).
+- Install `linexcel[mcp]` to use `linexcel mcp` over standard input and output.
+  Coding agents can ask the same bounded questions as the CLI, including
+  `risks` and `diff`: `inspect`, `index`, `sheets`, `cell`, `trace`, `links`,
+  `calc`, follow a cursor and retry a failed call with the arguments in the
+  error. Index builds and calculations in one data directory wait their turn,
+  from the CLI as well, so they share one worker memory budget. Existing
+  indexes stay readable.
+  [Configure Copilot, Claude Code or Codex](docs/guide/mcp.md).
+- A linexcel skill for coding agents, in `skills/linexcel/`. It says which
+  command answers which question about a workbook, and how to follow a cursor,
+  a limit or an error. Any agent that reads the Agent Skills format can use it:
+  `gh skill install auspect/linexcel linexcel`. See
+  [Install the skill](docs/guide/agent-skill.md). `llms.txt` now starts with
+  the same commands.
+- Beside the views of the web application, an index of what to open first:
+  discrepancies and errors (recalculations that differ from the saved value,
+  saved Excel errors, unresolved references, formulas without a saved value),
+  then labelled results, then the formulas with a label on sheets that read
+  other sheets at least as often as they are read. Each line opens its cell;
+  the counts say what is left out. `GET /api/projects/<id>/highlights?limit=N`
+  gives the same facts, read from the index with a bound on the rows scanned.
 - The header of `linexcel serve` has a **Report (N)** button, which counts the
   cells chosen for the investigation report. **Add to report** puts a cell in
-  it without leaving the cell, and becomes **Remove from
-  report**. The button opens the list, where a cell is removed or added by its
-  reference; a reference that is not in the workbook is refused at once. The
-  list is kept in the browser, for each workbook. It replaces a text box to
-  fill with one exact reference per line.
+  it without leaving the cell, and becomes **Remove from report**. The button
+  opens the list, where a cell is removed or added by its reference; a
+  reference that is not in the workbook is refused at once. The list is kept in
+  the browser, for each workbook. It replaces a text box to fill with one exact
+  reference per line.
+- Workspace search in `linexcel serve` indexes the human labels around a cell
+  (row labels, column headers, merged headings, table headers and single-cell
+  defined names) and formatted or rounded numeric values. It ranks exact typed
+  references first, then formula cells above non-text inputs and defined names,
+  and literal text labels last. Rows show the matching label beside each cell
+  coordinate (and the saved value beside formulas on numeric queries), and
+  capped counts read `at least N` / `au moins N` · may be incomplete.
+  `GET /api/projects/<id>/nodes` takes a bounded cursor
+  (`pagination.cursor`, and `pagination.partial` when a broad label or table
+  expansion reaches its cap); a malformed, oversized or mismatched cursor, or a
+  `cursor` with an `offset`, is an HTTP 400, and an index that changed since
+  the cursor was issued is an HTTP 409.
+- Library Search results and the selected lineage header offer **Open in
+  workspace** / **Ouvrir dans l’espace de travail**: it closes Library Search,
+  opens the workbook and jumps straight to the matching cell (desktop and
+  390 px phone, English and French).
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
   any agent, that changes it.
 - Build-time `llms.txt` and per-page rendered Markdown (`.../index.md`) via
-  `mkdocs-llmstxt` (in the `docs` extra), configured in `mkdocs.yml` without
-  `llms-full.txt`, with `scripts/llms_preprocess.py` stripping mkdocstrings
-  source-code folds and `scripts/verify_llms.py` registered as the `llms` gate
-  in `scripts/check.py`, `ci.yml` and `docs.yml`. `docs/formualizer_upgrade_plan.md`
-  is now listed under Audits and `Optional`, archived `docs/history/pre-1.15/*`
-  references use their published site URLs so they stay off `llms.txt` while
-  keeping readers on the docs site and resolving every internal link, and
-  `README.md` and `docs/index.md` link to
+  `mkdocs-llmstxt` (in the `docs` extra), without `llms-full.txt`.
+  `scripts/verify_llms.py` is the `llms` gate of `scripts/check.py`, `ci.yml`
+  and `docs.yml`. `docs/formualizer_upgrade_plan.md` is listed under Audits and
+  `Optional`, archived `docs/history/pre-1.15/*` references use their published
+  site URLs, and `README.md` and `docs/index.md` link to
   `https://auspect.github.io/linexcel/llms.txt`.
 - On Windows, `linexcel analyze --diagnostics FILE` and the graph's
   `meta.execution` give the analysis worker's peak memory, `memoryPeakMiB`, as
@@ -88,43 +118,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI job and `scripts/check.py` gate `memory`: one circular reference among
   40,000 formulas must be analysed under a 512 MiB worker cap, on Linux and
   Windows.
-- Workspace node search supports bounded cursor pagination on
-  `GET /api/projects/<id>/nodes` (`pagination.cursor`, `pagination.partial`
-  when a broad label or table expansion reaches its cap, HTTP 400 on malformed,
-  oversized, mismatched or `cursor`+`offset` requests, and HTTP 409 when the
-  on-disk index changes after a cursor is issued).
-- Library Search result cards and the selected lineage header offer **Open in
-  workspace** / **Ouvrir dans l’espace de travail** (aligned side-by-side with
-  the direction selector on desktop) to close Library Search, open the workbook
-  and jump straight to the matching cell (desktop and 390 px mobile, EN and FR).
-- Beside the views, an index of what to open first: discrepancies and errors
-  (recalculations that differ from the saved value, saved Excel errors,
-  unresolved references, formulas without a saved value), then labelled
-  results, the formulas with a label on sheets that read other sheets at least as
-  often as they are read. Each line opens its cell; the counts say what is left out.
-  `GET /api/projects/<id>/highlights?limit=N` gives the same facts, read from
-  the index with a bound on the rows scanned.
 
 ### Changed
 
-- Continuous integration no longer runs the tests on macOS, and the browser
-  tests, the layout invariants and the validation scripts no longer check phone
-  sizes (390 px and narrower). Linux (Python 3.11 to 3.14) and Windows are
-  unchanged. The responsive rules of the application are untouched; they are
-  simply no longer tested. The visual review that `AGENTS.md` asks for is at
-  1440×900, in English and French. The README and the execution guide say that
-  the macOS memory limit is not tested.
+- **Projects imported by an earlier version must be reimported once.**
+  `linexcel serve` rebuilds their dependencies with the new `LET` and `LAMBDA`
+  scoping rules (index schema 6). A project shows a reimport button and keeps
+  its original workbook; until then, views that need the index show a notice
+  and library search omits the project. See
+  [The disk index](docs/guide/cli.md#the-disk-index).
 - The web application has three views instead of seven tabs. **Lineage** holds
   the graph of a cell, the map of the sheets and the list of cells, beside one
   record of the selected cell; **Sheets** holds the sheet grid, Datasette and
   the sheet images; **Health** holds diagnostics, operations and the optional AI
   overview of the workbook. Settings move to the header. A link with
   `tab=nodes` opens the list of cells.
-- The **Sheet grid**, which was called *Browse data with Datasette*, shows its
-  values whole. A column is at least 88 px wide and widens until its numbers
-  and dates fit; `$70,728,469.49` read `$70,728,4`. Negative amounts and
-  accounting formats read as in Excel (`-$12.00`, `(1,235)`), and a number
-  without a format keeps the 15 digits Excel keeps, not `18574926.910000008`.
 - A dialog, opened from the name of the workbook in the header, replaces the
   280 px sidebar: it switches between workbooks, imports one and shows the
   storage in use.
@@ -135,78 +143,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   apart by the edge of their card, not by a state colour.
 - Between 651 and 1,100 px, the sheet and depth controls of the graph are in its
   options; they were hidden.
-- The Nodes and Graph cell inspectors share one unified implementation: both
-  display the cell's nearby human label alongside its coordinate, clickable
-  formula reference chips that jump straight to each direct precedent, full
-  wrapped cache/engine values and verdicts on 390 px screens (no hidden formula
-  or ellipsized figures), and deterministic dependency steps ordered by hop
-  distance from the target cell (breadth-first in `evaluate_node` as well as in
-  the browser, so direct hop-1 sources always precede deeper leaves even past
-  the 200-step presentation cap).
-- The investigation report of `linexcel serve` opens on a table of discrepancies:
-  for each cell its label, the expected (saved) and the computed value as the
-  workbook displays them, the difference and a verdict. One sentence says where
-  the difference starts, or why there is nothing to compare, and opens the trace
-  of the cell, source by source. The report left these discrepancies out. It
-  also lists those that a calculation met in cells nobody chose, and says how
-  many it leaves out. The table sorts by verdict, amount, percentage or place,
-  still without JavaScript.
-  The report uses the colours, type sizes and corner radii of the application.
+- The list of cells and the graph share one cell inspector: it shows the
+  cell's nearby human label beside its coordinate, clickable formula reference
+  chips that jump to each direct precedent, and full wrapped saved and engine
+  values and verdicts on 390 px screens (no hidden formula or ellipsized
+  figure). Dependency steps are ordered by hop distance from the target cell
+  (breadth-first in `evaluate_node` as well as in the browser), so direct
+  sources always precede deeper leaves, even past the 200-step cap.
+- The **Sheet grid**, which was called *Browse data with Datasette*, shows its
+  values whole. A column is at least 88 px wide and widens until its numbers
+  and dates fit; `$70,728,469.49` read `$70,728,4`. Negative amounts and
+  accounting formats read as in Excel (`-$12.00`, `(1,235)`), and a number
+  without a format keeps the 15 digits Excel keeps, not `18574926.910000008`.
+- The investigation report of `linexcel serve` opens on a table of
+  discrepancies: for each cell its label, the expected (saved) and the computed
+  value as the workbook displays them, the difference and a verdict. One
+  sentence says where the difference starts, or why there is nothing to
+  compare, and opens the trace of the cell, source by source. The report left
+  these discrepancies out. It also lists those that a calculation met in cells
+  nobody chose, and says how many it leaves out. The table sorts by verdict,
+  amount, percentage or place, still without JavaScript. The report uses the
+  colours, type sizes and corner radii of the application.
 - A targeted calculation records which of the cells it read differ from their
   saved result and where the differences start, in the `differences` field of
   the result.
-- Workspace search (`graph_page` and the in-memory fallback) indexes
-  `nearbyLabels` (row labels, column headers, merged headings, table headers
-  and single-cell defined names) and formatted or rounded numeric values,
-  expanding exact-text labels ahead of substring caps, ranking exact typed
-  references first, formula cells above non-text inputs and defined names, and
-  literal text labels last. Search rows display the matching label in `--ink-2`
-  beside each cell coordinate (and the saved value beside formulas on numeric
-  queries), and disclose capped counts (`at least N` / `au moins N` · may be
-  incomplete) in both the Nodes list and Graph search popover whenever a label
-  or table cap is reached.
+- Continuous integration no longer runs the tests on macOS, and the browser
+  tests, the layout invariants and the validation scripts no longer check phone
+  sizes (390 px and narrower); the responsive rules of the application are
+  untouched. Linux (Python 3.11 to 3.14) and Windows are unchanged.
+- Update React Flow to 13.1.0, Dagre to 3.1.5 and the build-only Vite
+  dependency to 8.4.2, rebuild the offline graph bundle of `linexcel serve` and
+  give its versions in `THIRD_PARTY_NOTICES.md`. Dagre 3.1.5 now aligns the two
+  cards of a cycle between adjacent ranks.
 
 ### Fixed
 
-- A question of the CLI whose reply cannot be written, because the disk is full
-  or memory runs out, says so instead of ending on a traceback or on nothing. A
-  full disk is no longer reported as a damaged index.
-- A file that is not a workbook is refused in the language of the interface, in
-  view, and is no longer left as an upload to resume: the next file imports
-  without **Discard this upload**. An interrupted upload can still be resumed,
-  also when the server gave up waiting for a block: it answers 408, no longer 400.
-- On Windows, an import no longer fails with an internal error when a scanner
-  still holds the file that was just sent.
-- The Welcome screen has one filled button, above the fold, on a desktop and on
-  a phone. The desktop showed only the one of the import form; a phone, none.
-- A workspace search that gets no answer within 30 seconds ends as a failure with
-  **Retry**. Searches are sent one at a time, so it kept every later one waiting.
-- On Python 3.11 and 3.12, an operation of `linexcel serve` or a question of
-  the CLI no longer fails with `FileNotFoundError` when another one deletes its
-  temporary files at that moment.
-- Recalculating a cell in `linexcel serve` no longer gives `#NAME?` as a result
-  when the calculation calls a function the engine does not have, such as
-  `MMULT`, `VDB` or `FILTERXML`, in the formula itself or behind a defined
-  name. It is refused and names the function; one in a branch that is not taken
-  changes nothing.
-- Indexing a workbook with many links to another one no longer slows down with
-  the square of their number.
-- `linexcel serve` now respects local `LET` and `LAMBDA` names when indexing
-  and recalculating a formula. A local `Rate` can shadow a workbook name
-  without adding a false dependency or returning `#VALUE!`. Both `serve` and
-  `analyze` keep real workbook reads in initializers and outside the local
-  scope. Excel's `_xlpm.` parameters no longer appear as sources in reports.
-- When a formula builds a range from local names that `serve` cannot resolve,
-  the graph still shows the known sources and the calculation explains
-  which reference it could not follow.
-- After upgrading, `linexcel serve` asks you to reimport each existing project
-  once to rebuild its dependencies. The original workbook is kept.
-- `linexcel analyze` links referenced array results to the formula that owns
-  them. Targeted reports retain the owner and individual result cells keep
-  their row and column labels. Saved results of legacy arrays and dynamic
-  spills are identified as formula caches. For a single cell, the report
-  compares saved and recalculated values when both are available. For a
-  range, it shows one value per sampled cell.
 - One circular reference made `linexcel analyze` run out of memory on a
   workbook of about 45,000 formulas or more: finding the cells the cycle
   reaches asked the engine for a trace from every formula at once, and its
@@ -221,43 +192,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reports still runs out of memory, it says which limit it met, that
   `--memory-mb` does not raise it, and what to leave out (`--no-html`,
   `--target`), and exits with 2. A JSON file is written whole or not at all.
+- `linexcel serve` respects local `LET` and `LAMBDA` names when indexing and
+  recalculating a formula. A local `Rate` can shadow a workbook name without
+  adding a false dependency or returning `#VALUE!`. Both `serve` and `analyze`
+  keep real workbook reads in initializers and outside the local scope. Excel's
+  `_xlpm.` parameters no longer appear as sources in reports. When a formula
+  builds a range from local names that `serve` cannot resolve, the graph still
+  shows the known sources and the calculation explains which reference it could
+  not follow.
+- Recalculating a cell in `linexcel serve` no longer gives `#NAME?` as a result
+  when the calculation calls a function the engine does not have, such as
+  `MMULT`, `VDB` or `FILTERXML`, in the formula itself or behind a defined
+  name. It is refused and names the function; one in a branch that is not taken
+  changes nothing.
+- Indexing a workbook with many links to another one no longer slows down with
+  the square of their number.
+- `linexcel analyze` links referenced array results to the formula that owns
+  them. Targeted reports retain the owner and individual result cells keep
+  their row and column labels. Saved results of legacy arrays and dynamic
+  spills are identified as formula caches. For a single cell, the report
+  compares saved and recalculated values when both are available. For a
+  range, it shows one value per sampled cell.
+- A question of the CLI whose reply cannot be written, because the disk is full
+  or memory runs out, says so instead of ending on a traceback or on nothing. A
+  full disk is no longer reported as a damaged index.
+- On Python 3.11 and 3.12, an operation of `linexcel serve` or a question of
+  the CLI no longer fails with `FileNotFoundError` when another one deletes its
+  temporary files at that moment.
+- On Windows, an import no longer fails with an internal error when a scanner
+  still holds the file that was just sent.
+- A file that is not a workbook is refused in the language of the interface, in
+  view, and is no longer left as an upload to resume: the next file imports
+  without **Discard this upload**. An interrupted upload can still be resumed,
+  also when the server gave up waiting for a block: it answers 408, no longer 400.
+- A search or a page of nodes no longer holds up the other requests of
+  `linexcel serve`: it reads the index without the lock of the server. An import
+  or a deletion that needs the index stops the search first, and the search then
+  answers from the new index. The page sends one search at a time, and only the
+  last text typed while one runs. One that gets no answer within 30 seconds
+  ends as a failure with **Retry**; it kept every later one waiting.
+- A workspace search checks the labels of at most 10,000 cells, reads each
+  neighbouring cell about once, and skips the blank rows of a table declared
+  down to the last row of its sheet. On a ledger of 20,000 rows, a page at offset
+  40,000 takes about a second.
+- Workspace search in the list of cells and the graph disables stale result
+  rows and guards clicks by request sequence, so rapid typing followed by Enter
+  or a click never selects an earlier entry. Enter in an empty box opens
+  nothing, and text typed while the first import runs is searched when it ends.
+  A failed request (for example HTTP 503) shows the failure with a Retry
+  action that gives the focus back to the search box. On HTTP 409 for a stale
+  cursor, page 1 is reloaded and the page says so.
+- A number typed the French way in the search (`23 053 536,99`,
+  `23.053.536,99`, `57,6 %`) shows the saved value it found, as its English
+  spelling does.
 - Searching a cell from the workbook graph overview (or selecting a cell outside
   the currently displayed overview group) exits overview mode into that cell's
   lineage neighborhood with depth controls enabled, clearing the pending
   loading overlay even when the cell has no indexed relationships. Clicking a
   cell already displayed inside an open overview group keeps the group and its
   breadcrumb trail while opening the inspector beside it.
-- The Graph toolbar now precedes the canvas in DOM order above the stage rather
-  than floating over the viewport, and SVG edges are removed from the Tab order
-  (`edgesFocusable={false}`), so keyboard focus reaches search within three Tab
-  presses with zero SVG edge stops. On phones, toolbar actions collapse to 44 px
-  icon squares on a single row leaving at least 120 px for search, the MiniMap
-  is omitted on phones and small graphs (< 15 nodes), and breadcrumb separators
-  use `--muted` contrast (>= 4.5:1).
-- Workspace search in the Nodes and Graph views now disables stale result rows,
-  guards clicks by request sequence, and flushes the active query on IME-safe
-  Enter so rapid typing followed by Enter or a click never selects an earlier
-  list entry. Enter in an empty box opens nothing. Text typed while the first
-  import runs is searched when it ends. On a failed `/nodes` request (e.g. HTTP
-  503), both views show the failure with a Retry action, which gives the focus
-  back to the search box, and nothing of it outlives the next result; on HTTP 409 for a stale pagination cursor, it automatically
-  reloads page 1 and reports that results were reloaded from page one.
-- A search or a page of nodes no longer holds up the other requests of
-  `linexcel serve`: it reads the index without the lock of the server. An import
-  or a deletion that needs the index stops the search first, and the search then
-  answers from the new index. The page sends one search at a time, and only the
-  last text typed while one runs.
-- A workspace search checks the labels of at most 10,000 cells, reads each
-  neighbouring cell about once, and skips the blank rows of a table declared
-  down to the last row of its sheet. On a ledger of 20,000 rows, a page at offset
-  40,000 takes about a second.
-- A number typed the French way in the Nodes and Graph search (`23 053 536,99`,
-  `23.053.536,99`, `57,6 %`) shows the saved value it found, as its English
-  spelling does.
-- Removed a duplicate `refreshStatus` race during scoped Library Search file
-  attachment and replaced fixed wall-clock waits in the Library Search browser
-  tests with state-based checks, fixing the throttled-CPU flake in
-  `test_scoped_attachment_waits_for_catalog_before_loading_links`.
+- The graph toolbar precedes the canvas in tab order and its edges are no
+  longer tab stops, so keyboard focus reaches search within three Tab presses.
+  On phones, toolbar actions collapse to 44 px icon squares on one row leaving
+  at least 120 px for search, the MiniMap is omitted on phones and on graphs of
+  fewer than 15 nodes, and breadcrumb separators reach a 4.5:1 contrast.
+- Library Search no longer refreshes its status twice while a file is attached
+  to a scope.
+- The Welcome screen has one filled button, above the fold, on a desktop and on
+  a phone. The desktop showed only the one of the import form; a phone, none.
 
 ## [1.22.1] — 2026-12-11
 
