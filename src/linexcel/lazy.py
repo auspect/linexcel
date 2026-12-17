@@ -858,7 +858,8 @@ def _evaluate_index(
         result["diagnostics"] = ["Select a single cell for recalculation."]
         return result
     closure: set[str] = set()
-    kept: set[str] = set()
+    #: The places read in workbooks not supplied, with their file.
+    kept: dict[str, str] = {}
     nodes.prepare_input_selection()
     pending = [node_id]
     reachable_deps: dict[str, list[str]] = {}
@@ -878,7 +879,7 @@ def _evaluate_index(
         node = nodes[nid]
         result["diagnostics"].extend(f"{nid}: {message}" for message in _refusals(node))
         if node.get("linkCache"):
-            kept.add(node["sourceFile"])
+            kept[nid] = node["sourceFile"]
         for diagnostic in node.get("capabilityDiagnostics", []):
             result.setdefault("capabilityDiagnostics", []).append(
                 {"nodeId": nid, **diagnostic}
@@ -1435,7 +1436,7 @@ def _evaluate_index(
     )
     if kept:
         # Workbooks not supplied: the result rests on what Excel kept of them.
-        result["linkCache"] = sorted(kept)
+        result["linkCache"] = sorted(set(kept.values()))
     result.update(_cache_comparison(target, value, normalized, epoch))
     result["valueKind"] = (
         "error"
@@ -1453,8 +1454,8 @@ def _evaluate_index(
                 if dep not in seen:
                     seen.add(dep)
                     pending.append(dep)
-                    if nodes[dep].get("linkCache"):
-                        books.add(nodes[dep]["sourceFile"])
+                    if dep in kept:
+                        books.add(kept[dep])
         return {"linkCache": sorted(books)} if books else {}
 
     if readings is None and not result["volatile"]:
