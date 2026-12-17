@@ -14,7 +14,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -168,7 +168,8 @@ def analyze_workbook(
                 again = replace(error.retry, workbook=filename, data_dir=None)
                 graph["meta"]["execution"]["error"]["retry"] = list(again.argv())
             if error is not None and not graph["nodes"]:
-                warn_caller(_nothing_left(filename, error), RuntimeWarning)
+                said = _nothing_left(filename, error, policy)
+                warn_caller(said, RuntimeWarning)
         else:
             graph = _in_process(request, options)
     return {"graph": graph, "analysisId": uuid.uuid4().hex[:16]}
@@ -328,8 +329,11 @@ def _unfinished(graph: dict[str, Any]) -> bool:
     )
 
 
-def _nothing_left(filename: str, error: QueryError) -> str:
-    """Why a result has no nodes, and what to ask for, in the terms of Python."""
+def _nothing_left(filename: str, error: QueryError, policy: ExecutionPolicy) -> str:
+    """Why a result has no nodes, and what to ask for, in the terms of Python.
+
+    The policy advised keeps all that the caller had set: it is pasted as it is.
+    """
     said = f"The analysis of {filename} stopped before it had anything to show, "
     said += "and its result has no nodes. "
     name = {"--seconds": "seconds", "--memory-mb": "memory_mb"}.get(error.limit or "")
@@ -340,9 +344,18 @@ def _nothing_left(filename: str, error: QueryError) -> str:
     said += f"{error.unit}."
     if error.retry is None:
         return f"{said} This is the most it can have."
-    if (more := getattr(error.retry, name)) is None:
-        return f"{said} To try again, leave {name} out of ExecutionPolicy."
-    return f"{said} To try again, pass execution=ExecutionPolicy({name}={more:g})."
+    more = getattr(error.retry, name)
+    given = {field.name: getattr(policy, field.name) for field in fields(policy)}
+    given[name] = more
+    kept = ", ".join(
+        f"{field.name}={given[field.name]!r}"
+        for field in fields(policy)
+        if given[field.name] != field.default
+    )
+    if more is None:
+        said += f" To try again, leave {name} out of ExecutionPolicy"
+        return said + (f": execution=ExecutionPolicy({kept})." if kept else ".")
+    return f"{said} To try again, pass execution=ExecutionPolicy({kept})."
 
 
 def _status(error: QueryError | None) -> str:

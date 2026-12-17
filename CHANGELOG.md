@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its samples, with the reason that `linexcel calc` gives.
 - `linexcel.analyze()` gives a `RuntimeWarning` when a limit stops the analysis
   before it has anything to show. The result has no nodes, as before; the warning
-  names the limit and the `ExecutionPolicy` that allows more.
+  names the limit and the `ExecutionPolicy` that allows more, with the other values
+  the caller had set.
 
 ### Changed
 
