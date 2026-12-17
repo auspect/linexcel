@@ -34,7 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linexcel diff old.xlsx new.xlsx` lists what changed between two versions of
   a workbook: typed values, formulas, defined names, rows and sheets, and saved
   results on request. Inserted or deleted rows are one change, and a formula is
-  listed only when it is not what Excel would have made of the old one.
+  listed only when it is not what Excel would have made of the old one. Rows
+  are found again though every one of them got the value of a new period, or
+  another line number. When nothing names them for sure, or they were sorted, a
+  warning names the sheet.
   `--renamed OLD=NEW` pairs a sheet that changed its name. Two versions of a
   workbook of one million copied formulas, already indexed, are compared in 40
   seconds with a peak of 62 MiB. Also an MCP tool. See
@@ -242,6 +245,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linexcel trace` no longer calls its answer complete when a formula reads all
   between two references and a function gives one of them, as
   `INDEX(A:A,1):INDEX(C:C,9)` reads column B. For `A1:INDEX(C:C,9)` it now lists `A1`.
+- A question of the CLI whose reply cannot be written, because the disk is full
+  or memory runs out, says so instead of ending on a traceback or on nothing. A
+  full disk is no longer reported as a damaged index.
 - A file that is not a workbook is refused in the language of the interface, in
   view, and is no longer left as an upload to resume: the next file imports
   without **Discard this upload**. An interrupted upload can still be resumed,

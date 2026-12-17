@@ -293,7 +293,13 @@ class QueryError(Exception):
 
     @classmethod
     def internal(cls, op: str, exc: Exception) -> QueryError:
-        return cls(op, Code.INTERNAL, f"{type(exc).__name__}: {exc}", "command")
+        message = f"{type(exc).__name__}: {exc}"
+        if isinstance(exc, MemoryError):
+            message = (
+                "This machine has no memory left for this command. Close other "
+                "programs, or ask for less."
+            )
+        return cls(op, Code.INTERNAL, message, "command")
 
     def __str__(self) -> str:
         return self.message

@@ -474,7 +474,8 @@ def _diff(request: Request) -> Reply:
         if old.snapshot == new.snapshot:
             rows = iter(())
         else:
-            second.kept(new, (old.revision, *query[1:2]), comparison.align)
+            # The number changes with what is kept.
+            second.kept(new, (3, old.revision, *query[1:2]), comparison.align)
             rows = comparison.rows(after)
         scope = ",".join(asked)
         drafts = [_draft(cursors, index, scope) for index in (old, new)]
@@ -492,8 +493,13 @@ def _diff(request: Request) -> Reply:
         )
         if comparison.removed and comparison.added:
             warnings.append(_ONE_SIDED)
-        # Room is kept for what only the search can tell.
-        maybe = (_COLUMNS,) if "result" in asked else (_COLUMNS, _RESULTS)
+        if unsure := comparison.rows_unsure():
+            warnings.append(_ROWS.format(_named(unsure)))
+        # Room is kept for what only the search can tell: the longest names, here.
+        sheets = [sheet["name"] for _, sheet in comparison.pairs]
+        sheets.sort(key=lambda name: len(quote_sheet(name)), reverse=True)
+        columns = _COLUMNS.format(_named(sheets))
+        maybe = (columns,) if "result" in asked else (columns, _RESULTS)
         reply = Draft(
             cursors,
             old.snapshot,
@@ -501,9 +507,11 @@ def _diff(request: Request) -> Reply:
             (*warnings, *maybe),
             new.snapshot,
         ).page(_chosen(rows, request))
-        seen = {_COLUMNS: comparison.columns_moved, _RESULTS: comparison.unasked}
-        kept = tuple(text for text in reply.warnings if seen.get(text, True))
-        return replace(reply, warnings=kept)
+        if moved := comparison.columns_moved():
+            warnings.append(_COLUMNS.format(_named(moved)))
+        if comparison.unasked:
+            warnings.append(_RESULTS)
+        return replace(reply, warnings=tuple(warnings))
 
 
 _ONE_SIDED = Advice(
@@ -511,14 +519,26 @@ _ONE_SIDED = Advice(
     "renamed, pair its two names, as in --renamed Old=New."
 )
 _COLUMNS = (
-    "In a sheet, most of the changed cells hold what another cell of their row held: "
-    "a column was probably inserted or deleted. The cells after it are compared at "
-    "their address, not with the ones they come from."
+    "In {}, most of the changed cells hold what another cell of their row held: a "
+    "column was probably inserted or deleted. The cells after it are compared at their "
+    "address, not with the ones they come from."
+)
+_ROWS = (
+    "Rows may have come, gone or been sorted in {}, and what they hold does not say "
+    "which for sure: a change there, or in a reference to it, can be a difference "
+    "between two rows."
 )
 _RESULTS = Advice(
     "Saved results changed too, where the formula did not: list them with "
     "--kind result."
 )
+
+
+def _named(sheets: list[str]) -> str:
+    """The first sheets of a list, as a formula names them, and how many more."""
+    names = ", ".join(quote_sheet(name) for name in sheets[:MAX_NOTES])
+    more = len(sheets) - MAX_NOTES
+    return names + (f" and {more} more" if more > 0 else "")
 
 
 def _about(workbook: str, sentence: str) -> str:
@@ -1150,9 +1170,7 @@ def _draft(
     partial = [sheet["name"] for sheet in sheets if sheet["status"] != "complete"]
     reasons = []
     if partial:
-        names = ", ".join(quote_sheet(name) for name in partial[:MAX_NOTES])
-        more = f" and {len(partial) - MAX_NOTES} more" if partial[MAX_NOTES:] else ""
-        reasons.append(f"Not read completely: {names}{more}.")
+        reasons.append(f"Not read completely: {_named(partial)}.")
     elif whole and meta["diagnostics"]:
         first = short(str(meta["diagnostics"][0].get("message", "")))
         reasons.append(f"{len(meta['diagnostics'])} remarks of the import: {first}")
