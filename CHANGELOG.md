@@ -19,7 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before it has anything to show. The result has no nodes, as before; the warning
   names the limit and the `ExecutionPolicy` that allows more, with the other values
   the caller had set.
-
 - In the report of `linexcel analyze`, a search by address finds the copied formula
   that holds the cell: `Sales!J20` opens `Sales!J6:J45`. Search also reads the
   labels of the cells.
