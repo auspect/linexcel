@@ -30,7 +30,7 @@ from linexcel.execution import (
     runtime_versions,
 )
 from linexcel.file_index import FileIndexes, Index
-from linexcel.limits import validate_limits
+from linexcel.limits import validate_limits, warn_caller
 from linexcel.refs import Rect, parse_ref
 from linexcel.report_graph import DEFAULT_NODES
 
@@ -167,6 +167,8 @@ def analyze_workbook(
                 # The copy read here is gone when someone runs it.
                 again = replace(error.retry, workbook=filename, data_dir=None)
                 graph["meta"]["execution"]["error"]["retry"] = list(again.argv())
+            if error is not None and not graph["nodes"]:
+                warn_caller(_nothing_left(filename, error), RuntimeWarning)
         else:
             graph = _in_process(request, options)
     return {"graph": graph, "analysisId": uuid.uuid4().hex[:16]}
@@ -324,6 +326,23 @@ def _unfinished(graph: dict[str, Any]) -> bool:
         found["phase"] == "results" and found["reason"] == "time_limit"
         for found in omissions
     )
+
+
+def _nothing_left(filename: str, error: QueryError) -> str:
+    """Why a result has no nodes, and what to ask for, in the terms of Python."""
+    said = f"The analysis of {filename} stopped before it had anything to show, "
+    said += "and its result has no nodes. "
+    name = {"--seconds": "seconds", "--memory-mb": "memory_mb"}.get(error.limit or "")
+    if name is None or error.value is None:
+        return said + str(error)
+    said += "Its time ran out" if name == "seconds" else "It needed more memory"
+    said += f": ExecutionPolicy({name}={error.value:g}) allowed {error.value:g} "
+    said += f"{error.unit}."
+    if error.retry is None:
+        return f"{said} This is the most it can have."
+    if (more := getattr(error.retry, name)) is None:
+        return f"{said} To try again, leave {name} out of ExecutionPolicy."
+    return f"{said} To try again, pass execution=ExecutionPolicy({name}={more:g})."
 
 
 def _status(error: QueryError | None) -> str:

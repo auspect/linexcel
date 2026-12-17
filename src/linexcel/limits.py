@@ -1,4 +1,7 @@
-"""Validation shared by the public analysis and inspection entry points."""
+"""Validation and warnings shared by the public Python functions."""
+
+import sys
+import warnings
 
 
 def validate_limits(**limits: int | None) -> None:
@@ -10,3 +13,11 @@ def validate_limits(**limits: int | None) -> None:
             raise TypeError(f"{name} must be a non-negative integer or None")
         if value < 0:
             raise ValueError(f"{name} must be a non-negative integer or None")
+
+
+def warn_caller(message: str, category: type[Warning]) -> None:
+    """Warn at the line that called linexcel, however deep this is noticed."""
+    level, frame = 1, sys._getframe(0)
+    while frame and frame.f_globals.get("__name__", "").partition(".")[0] == "linexcel":
+        level, frame = level + 1, frame.f_back
+    warnings.warn(message, category, stacklevel=level)
