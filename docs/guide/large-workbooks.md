@@ -29,6 +29,11 @@ Plan for an index of about 15 to 25 times the size of the file when the
 workbook holds many formulas, and for about 9 to 12 seconds of import for
 each megabyte. Larger files were not measured.
 
+The table dates from November 2026, before version 1.23. Since then an import
+is three to ten times faster, the more so when the formulas are copies of one
+another: the index of the 6 MB workbook takes 24 seconds on the same machine,
+busier than it was then. The three others were not measured again.
+
 Version 1.20.0 imported the same four workbooks in 1 min 10 s, 4 min 51 s,
 11 min 9 s and 21 min 6 s, with indexes of 161 MiB to 8.2 GiB.
 

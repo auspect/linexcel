@@ -127,6 +127,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for `--seconds`.
 - A second `linexcel analyze` of the same workbook reuses its index, as do the
   questions that follow.
+- Building the index of a workbook is three to ten times faster, in `linexcel index`,
+  `linexcel analyze`, the other commands and `linexcel serve`, and its content is the
+  same. One formula copied a million times is indexed in 68 seconds instead of
+  12 minutes, and its first `linexcel analyze` ends within the default 120 seconds.
+  A workbook of a million cells, 400,000 of them formulas, takes 33 seconds instead
+  of 4 minutes. A formula copied down or across is analyzed once and its copies are
+  written from it, so a workbook whose formulas all differ gains less, about three
+  times. The memory of a build no longer grows with the formulas: 55 MiB instead of
+  151 for that million. Nor does it hold the styles of the workbook.
+- An import keeps less time in reserve, since the analysis is faster, and more for
+  its last steps: 30 µs for each formula read instead of 20 when that exceeds
+  5 seconds. `linexcel analyze` gives its index 80% of its time instead of 70%.
 - Continuous integration no longer runs the tests on macOS, and the browser
   tests, the layout invariants and the validation scripts no longer check phone
   sizes (390 px and narrower). Linux (Python 3.11 to 3.14) and Windows are

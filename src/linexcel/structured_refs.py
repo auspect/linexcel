@@ -22,6 +22,8 @@ def formula_tokens(formula: str):
     Reversible placeholders affect tokenization only; returned tokens retain
     the exact input spelling, including text literals and external references.
     """
+    if "[" not in formula and "#" not in formula:
+        return Tokenizer(formula).items
     marker = "_linexcel_literal_bracket_"
     while marker in formula:
         marker += "_"

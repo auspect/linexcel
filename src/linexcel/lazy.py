@@ -219,10 +219,18 @@ def _refuse_implicit_intersection(result, concerned, observed, make_step):
     return True
 
 
+#: What starts the id of a source that is not a cell or a range read here.
+_BOUND_ELSEWHERE = ("name:", "external", "unresolved:", "sheet-span:")
+
+
 def _pattern_signature(
-    node: dict, nodes: dict[str, dict]
+    node: dict, nodes: dict[str, dict], tokens: list, local: set
 ) -> tuple[str, list, str | None]:
-    """Engine-free R1C1 key; preserve names, literals and operator token types."""
+    """Engine-free R1C1 key; preserve names, literals and operator token types.
+
+    ``tokens`` are those of the node's formula, and ``local`` the ones that LET
+    or LAMBDA bind; neither is read when the node has diagnostics.
+    """
     formula = node["formula"]
     if node.get("diagnostics"):
         return (
@@ -231,8 +239,6 @@ def _pattern_signature(
             "Formula has unsupported or ambiguous structural diagnostics.",
         )
     try:
-        tokens = formula_tokens(formula)
-        local = local_tokens(tokens)
         identity = []
         readable = []
         for token in tokens:
@@ -243,7 +249,13 @@ def _pattern_signature(
                 and token.subtype == "RANGE"
                 and token not in local
             ):
-                binding = nodes.get(node.get("reference_bindings", {}).get(value), {})
+                source = node.get("reference_bindings", {}).get(value)
+                # The id of a cell or a range of this workbook says what it is.
+                binding = (
+                    nodes.get(source, {})
+                    if source is None or source.startswith(_BOUND_ELSEWHERE)
+                    else {}
+                )
                 if binding.get("kind") == "name":
                     # A name such as TVA or RC is not a column/cell reference.
                     # Include its resolved scope in the identity; never rewrite it.

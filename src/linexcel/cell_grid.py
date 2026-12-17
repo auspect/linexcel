@@ -91,7 +91,7 @@ _PROVENANCE_FIELDS = frozenset(
     }
 )
 _CONTEXT_FIELDS = frozenset({"sheetState", "rowHidden", "columnHidden"})
-_NOT_DATE, _DATE, _DURATION = 0, 1, 2
+NOT_DATE, DATE, _DURATION = 0, 1, 2
 _INT_LIMIT = 1 << 63
 
 GRID_SCHEMA = """
@@ -264,6 +264,59 @@ class GridWriter:
         value, fmt, hidden = entry
         if sheet.values and hidden != sheet.row_hidden:
             return False
+        self._keep(sheet, row, col, value, fmt, hidden)
+        return True
+
+    def advance(self, name: str, row: int, col: int) -> bool:
+        """Pass a cell kept elsewhere; ``False``, for ``offer``, if out of order."""
+        sheet = self._sheet(name)
+        if sheet.last is not None and (row, col) <= sheet.last:
+            return False
+        sheet.last = (row, col)
+        if row != sheet.row:
+            self._start_row(sheet, row)
+        return True
+
+    def place(
+        self,
+        name: str,
+        row: int,
+        col: int,
+        value,
+        form: tuple[str, str, int, int],
+        hidden: bool,
+        column_hidden: bool,
+        provenance: tuple,
+    ) -> bool:
+        """Keep a literal that needs no node to be checked against.
+
+        ``form`` is a row of ``grid_formats`` without its number. ``False``
+        leaves everything as it was: the caller offers the node instead.
+        """
+        sheet = self._sheet(name)
+        if sheet.last is not None and (row, col) <= sheet.last:
+            return False
+        if row != sheet.row:
+            self._start_row(sheet, row)
+        if sheet.frozen or (sheet.values and hidden != sheet.row_hidden):
+            return False
+        for top, left, bottom, right in sheet.active:
+            if left <= col <= right and top <= row <= bottom:
+                return False
+        if sheet.provenance is None:
+            sheet.provenance = provenance
+        elif sheet.provenance != provenance:
+            return False
+        if sheet.hidden_columns.setdefault(col, column_hidden) is not column_hidden:
+            return False
+        sheet.last = (row, col)
+        fmt = self.formats.get(form)
+        if fmt is None:
+            fmt = self.formats[form] = len(self.formats) + 1
+        self._keep(sheet, row, col, value, fmt, hidden)
+        return True
+
+    def _keep(self, sheet: _Sheet, row: int, col: int, value, fmt, hidden) -> None:
         sheet.row_hidden = hidden
         if not sheet.created:
             self.db.execute(f'CREATE TABLE "{sheet.table}" (row INTEGER PRIMARY KEY,h)')
@@ -284,7 +337,6 @@ class GridWriter:
                 self._flush_runs(sheet)
             sheet.runs[col] = [row, row, fmt]
         sheet.cells += 1
-        return True
 
     def _start_row(self, sheet: _Sheet, row: int) -> None:
         self._flush_row(sheet)
@@ -390,11 +442,11 @@ class GridWriter:
                     value.encode("utf-8")
                 except UnicodeEncodeError:
                     return None, None
-            return value, _NOT_DATE
+            return value, NOT_DATE
         if kind == "b":
             if type(value) is not bool or comparison is not value:
                 return None, None
-            return int(value), _NOT_DATE
+            return int(value), NOT_DATE
         # kind == "n": the saved number is the comparison value.
         if type(comparison) is int:
             if not -_INT_LIMIT <= comparison < _INT_LIMIT:
@@ -407,10 +459,10 @@ class GridWriter:
         else:
             return None, None
         if type(value) is type(comparison) and value == comparison:
-            return comparison, _NOT_DATE
+            return comparison, NOT_DATE
         if type(value) is not str:
             return None, None
-        for date_kind in (_DATE, _DURATION):
+        for date_kind in (DATE, _DURATION):
             try:
                 if _date_text(comparison, date_kind, self.epoch) == value:
                     return comparison, date_kind
@@ -706,6 +758,7 @@ class GridReader:
     def __init__(self, db, epoch1904: bool):
         self.db = db
         self.epoch = CALENDAR_MAC_1904 if epoch1904 else CALENDAR_WINDOWS_1900
+        self._wide: set[int] | None = None
         self.sheets = {
             row[1]: _ReadSheet(*row)
             for row in db.execute(
@@ -796,6 +849,33 @@ class GridReader:
             (info.no, col, row),
         ).fetchone()[0]
         return value, fmt, bool(flag)
+
+    def columns_at(self, sheet: str, row: int) -> set[int]:
+        """The columns of the grid cells of one row."""
+        info = self.sheets.get(sheet)
+        if info is None:
+            return set()
+        found = self.db.execute(
+            f'SELECT * FROM "{info.table}" WHERE row=?', (row,)
+        ).fetchone()
+        if found is None:
+            return set()
+        columns = {col for col, value in enumerate(found[2:], 1) if value is not None}
+        if self._wide is None:
+            self._wide = {
+                no
+                for (no,) in self.db.execute("SELECT DISTINCT sheet_no FROM grid_wide")
+            }
+        if info.no in self._wide:
+            columns.update(
+                col
+                for (col,) in self.db.execute(
+                    "SELECT col FROM grid_wide WHERE sheet_no=? AND row=? "
+                    "AND value IS NOT NULL",
+                    (info.no, row),
+                )
+            )
+        return columns
 
     def _formats(self, info, r1, r2, columns):
         """Per column, ``(row starts, formats)`` of the runs over rows r1..r2."""

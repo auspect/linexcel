@@ -493,19 +493,18 @@ before the end of the time budget, counted from the server's start of the
 task; those seconds are kept for links, VBA, counts and publication
 (measured on the corpus at 0.07 to 0.40 s after the last phase, 1.2 to 2.2 s
 with the worker's start and exit, the election table included). That end
-grows with the formulas read (about 7 µs a formula: 1.2 s for 150,000
-formulas, 3.3 s for 450,000; 1,000,000 formulas overran 5 s and the task
-timed out; 7.6 s once the margin let it finish), so the margin is 20 µs a
-formula read when that is more than 5 s: 20 s for a million formulas. Reading sheets may use half of the storage left
+grows with the formulas read: the indexes of their nodes, links, counts and
+the copy to the disk take 12 to 14 µs a formula on generated workbooks and 26
+on a public model of 163,000. The margin is therefore 30 µs a formula read
+when that is more than 5 s: 30 s for a million formulas. Reading sheets may use half of the storage left
 when the import starts. Reading stops before a sheet, or after every 10,000
 cells, as soon as the time left no longer covers the predicted analysis of
-the formulas of the sheets already read whole at its fastest: 0.30 ms a
-formula, the fastest rate measured, with no margin. Reading thus stops only
-when that analysis could not fit even at best; a slower analysis is covered
-by the safety net below. With the earlier reserve, 1.25 x 0.65 ms, the
-public energy model (233,410 formulas, analyzed at 0.41 to 0.52 ms) stopped
-reading with 29 to 40 % of its budget unused and whole sheets not imported.
-The formulas of the sheet being read are not counted:
+the formulas of the sheets already read whole at its fastest: 0.035 ms a
+formula, the rate measured for copies of one formula, with no margin. Reading
+thus stops only when that analysis could not fit even at best; a slower
+analysis is covered by the safety net below. The same time is kept to write
+every formula read, analyzed or not, the sheet being read included.
+For the analysis, the formulas of that sheet are not counted:
 it is read as long as the sheets before it stay covered, and its formulas
 are then analyzed as far as time allows, the rest marked "not analyzed"
 (below), rather than rolling back a sheet that could be read. A sheet of
@@ -522,8 +521,9 @@ are unknown, and a calculation
 reaching one is refused; formulas analyzed that read only values are
 calculated. Their sheets are published as partial for the time budget, with
 the number of formulas not analyzed. Every formula and defined name carries
-that diagnostic from the moment it is read until it is analyzed, so nothing
-is written at the deadline and every view of the node sees it. Data regions
+that diagnostic from the moment it is read until it is analyzed, and every
+view of the node sees it. The analysis stops early enough for the formulas it
+leaves to be written with it. Data regions
 are described only for the sheets whose predicted description (1.25 x
 5.5 µs a saved value) ends before the deadline; the others are listed as
 "Data regions skipped: budget", with every value and formula complete. This
