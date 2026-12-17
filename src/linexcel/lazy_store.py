@@ -1383,7 +1383,8 @@ class WorkbookIndex(Mapping):
             )
         )
         seq = self.last_seq + 1
-        written = self.db.execute(
+        known = self.has_node(node["id"])
+        self.db.execute(
             sql
             + (
                 " INTO nodes(seq,id,kind,sheet,row,col,data,pattern_id,formula,"
@@ -1403,7 +1404,7 @@ class WorkbookIndex(Mapping):
                 str(node["value"]) if node.get("value") is not None else None,
             ),
         )
-        if written.lastrowid == seq:  # Neither ignored nor an update.
+        if not known:  # Else it was ignored, or an update.
             self._last_seq = seq
 
     def range_members(self, sheet, bounds, *, kind=None):

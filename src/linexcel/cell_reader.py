@@ -657,7 +657,10 @@ class FormulaStage:
         if rect is None or rect.sheet is None or rect.ncells != 1:
             return None
         number = self._numbers.get(rect.sheet)
-        if number is None or self.sheets[number].prefix + rect_a1(rect) != node_id:
+        if (
+            number is None
+            or self.sheets[number].prefix + a1(rect.r1, rect.c1) != node_id
+        ):
             return None
         hit = self.db.execute(
             "SELECT * FROM staged_formulas WHERE sheet=? AND row=? AND col=?",
@@ -884,7 +887,3 @@ class FormulaStage:
         self.flush()
         self.db.execute("DROP TABLE staged_formulas")
         self.db.execute("DROP TABLE staged_masters")
-
-
-def rect_a1(rect) -> str:
-    return a1(rect.r1, rect.c1)

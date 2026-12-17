@@ -288,6 +288,18 @@ def test_a_formula_given_twice_to_a_cell_is_the_last_one(tmp_path):
         assert store.meta["formulaCount"] == 5
 
 
+def test_a_repeated_cell_leaves_no_gap_in_the_numbers_of_the_nodes(tmp_path):
+    """The numbers are the order of the file, which every listing follows."""
+    rows = {row: [cell(row, 1, value=row)] for row in range(1, 4)}
+    unread = cell(3, 2, value=99, kind="s")
+    rows[3] += [unread, unread, cell(3, 3, "A3*2", 6)]
+    path = write_book(tmp_path / "b.xlsx", {"S": rows})
+    build_index(path, tmp_path / "index.sqlite")
+    with WorkbookIndex(tmp_path / "index.sqlite") as store:
+        numbers = store.db.execute("SELECT seq,id FROM nodes ORDER BY seq").fetchall()
+    assert numbers == [(1, "S!B3"), (2, "S!C3")]
+
+
 @pytest.mark.parametrize("sheet", ["S", "Sheet 2"])
 @pytest.mark.parametrize("array", [False, True], ids=["plain", "with an array"])
 def test_more_copies_take_no_more_analyses(tmp_path, monkeypatch, array, sheet):
