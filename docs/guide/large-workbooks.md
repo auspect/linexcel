@@ -30,7 +30,7 @@ workbook holds many formulas, and for about 9 to 12 seconds of import for
 each megabyte. Larger files were not measured.
 
 The table dates from November 2026, before version 1.23. Since then an import
-is three to ten times faster, the more so when the formulas are copies of one
+is two to ten times faster, the more so when the formulas are copies of one
 another: the index of the 6 MB workbook takes 24 seconds on the same machine,
 busier than it was then. The three others were not measured again.
 
