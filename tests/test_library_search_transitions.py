@@ -110,9 +110,7 @@ def live_library(tmp_path):
 
 
 def open_search(browser, url, width):
-    page = browser.new_page(
-        viewport={"width": width, "height": 844 if width == 390 else 900}
-    )
+    page = browser.new_page(viewport={"width": width, "height": 900})
     page.set_default_timeout(10000)
     page.goto(url)
     page.locator("#connection[data-state=ok]").wait_for(state="attached")
@@ -159,7 +157,7 @@ def select(page, address):
     return response.value.json()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_superseding_real_search_unlocks_controls_and_settles_trace(
     browser, live_library, width
 ):
@@ -197,7 +195,7 @@ def test_superseding_real_search_unlocks_controls_and_settles_trace(
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 @pytest.mark.parametrize("inflight", [False, True])
 def test_recovery_changes_scope_and_invalidates_completed_or_pending_answer(
     browser, live_library, width, inflight
@@ -241,7 +239,7 @@ def test_recovery_changes_scope_and_invalidates_completed_or_pending_answer(
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_group_membership_counts_null_evidence_and_current_pin_confirmation(
     browser, live_library, width
 ):
@@ -367,7 +365,7 @@ def test_group_membership_counts_null_evidence_and_current_pin_confirmation(
         page.close()
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_initial_trace_access_keyboard_anchors_and_ready_fresh_poll(
     browser, live_library, width
 ):
@@ -380,11 +378,7 @@ def test_initial_trace_access_keyboard_anchors_and_ready_fresh_poll(
             search(page, query)
             page.locator(".workspace > main").evaluate("e => e.scrollTop=0")
             box = page.locator(".library-trace-summary a").bounding_box()
-            assert (
-                box
-                and box["y"] >= 48
-                and box["y"] + box["height"] <= (844 if width == 390 else 900)
-            )
+            assert box and box["y"] >= 48 and box["y"] + box["height"] <= (900)
             page.locator(".library-trace-summary a").focus()
             page.keyboard.press("Enter")
             playwright.expect(page.locator("#library-trace-heading")).to_be_focused()

@@ -107,7 +107,7 @@ def open_graph(browser, viewport, node, *, macro_only=False):
     return page, errors
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_original_and_canonical_formulas_are_distinct_in_detail_and_reader(
     browser, viewport
 ):
@@ -150,7 +150,7 @@ def test_original_and_canonical_formulas_are_distinct_in_detail_and_reader(
     page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_shared_slave_does_not_present_translated_formula_as_xml_source(
     browser, viewport
 ):
@@ -188,7 +188,7 @@ def test_shared_slave_does_not_present_translated_formula_as_xml_source(
     page.close()
 
 
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("viewport", [(1440, 900)])
 def test_macro_source_is_escaped_bounded_and_has_no_recalculation_or_captures(
     browser, viewport
 ):

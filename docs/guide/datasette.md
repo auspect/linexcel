@@ -6,8 +6,8 @@ Start the local application and import a workbook:
 uvx linexcel serve --open --port 8765
 ```
 
-Open **Données / Data** and choose a worksheet. **Excel presentation** shows
-a bounded area with saved values, direct styles and worksheet geometry.
+Open **Sheets**. Its **Sheet grid** shows a bounded area of the chosen worksheet
+with saved values, direct styles and worksheet geometry.
 Select **Datasette filters and exports** to sort columns, add filters or facets,
 and move through the result pages. The interface also provides JSON and CSV exports of the
 selected data. Datasette is included in the normal installation; it does not
@@ -28,8 +28,12 @@ the raw Datasette tables retain their source-cell semantics. Values and formulas
 come from the imported index, bound to the workbook hash. No workbook is modified
 and no formula or macro is executed by this view.
 
-Common decimal, grouping, percentage and numeric date/time formats have an
-explicit formatter status. A complex or unsupported format displays the raw
+Each column keeps the width set in the workbook, with two exceptions: it is at
+least 88 pixels wide, and it widens until its numbers and dates are whole. A
+free text widens it to 240 pixels at most.
+
+Common decimal, grouping, currency, accounting, percentage and numeric date/time
+formats have an explicit formatter status. A complex or unsupported format displays the raw
 value and is counted in the notice below the grid. A missing formula cache is
 shown as `∅`; selecting that cell explains the missing saved value. Empty strings
 and actual blanks remain distinct in the cell detail. Select cells with a click

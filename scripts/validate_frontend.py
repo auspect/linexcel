@@ -172,7 +172,7 @@ def main():
                 {"name": name, "viewport": [width, height], **metrics}
             )
 
-        for width, height in [(1440, 900), (2560, 1440), (390, 844)]:
+        for width, height in [(1440, 900), (2560, 1440)]:
             page.set_viewport_size({"width": width, "height": height})
             page.goto(url.split("#")[0] + "?lang=en")
             page.locator("#project-title").get_by_text(

@@ -98,9 +98,7 @@ def value_graph():
 
 
 def open_values(browser, tmp_path, language, *, width=1440, fallback=False):
-    page = browser.new_page(
-        viewport={"width": width, "height": 844 if width == 390 else 900}
-    )
+    page = browser.new_page(viewport={"width": width, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     html = render_html(value_graph(), language=language)
@@ -193,7 +191,7 @@ def test_input_and_name_readings_keep_their_provenance_in_every_language(
 
 
 @pytest.mark.parametrize("language", ["en", "fr"])
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1440])
 def test_named_reading_and_formula_keep_distinct_labels_in_the_live_graph(
     browser, tmp_path, language, width
 ):

@@ -7,11 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.23.0] — 2026-12-16
+## [1.23.0] — 2026-12-17
 
 This release adds bounded commands for scripts and coding agents (`inspect`,
-`index`, `sheets`, `cell`, `trace`, `links`, `calc`, `risks`, `diff`) and an MCP
-server that asks the same questions, fixes an out-of-memory failure on
+`index`, `sheets`, `cell`, `trace`, `links`, `calc`, `risks`, `diff`), an MCP
+server that asks the same questions and an installable skill that tells an
+agent which one to use, fixes an out-of-memory failure on
 workbooks with a circular reference, and gives the web application three views
 in place of seven tabs. **Projects of `linexcel serve` must be reimported once**
 (see Changed).
@@ -52,7 +53,9 @@ in place of seven tabs. **Projects of `linexcel serve` must be reimported once**
   listed only when it is not what Excel would have made of the old one.
   `--renamed OLD=NEW` pairs a sheet that changed its name. Two versions of a
   workbook of one million copied formulas, already indexed, are compared in 40
-  seconds with a peak of 62 MiB. See
+  seconds with a peak of 62 MiB. Rows are found again though every one of them
+  got the value of a new period, or another line number; when nothing names
+  them for sure, or they were sorted, a warning names the sheet. See
   [What changed between two versions](docs/guide/cli.md#what-changed-between-two-versions).
 - Install `linexcel[mcp]` to use `linexcel mcp` over standard input and output.
   Coding agents can ask the same bounded questions as the CLI, including
@@ -62,6 +65,12 @@ in place of seven tabs. **Projects of `linexcel serve` must be reimported once**
   from the CLI as well, so they share one worker memory budget. Existing
   indexes stay readable.
   [Configure Copilot, Claude Code or Codex](docs/guide/mcp.md).
+- A linexcel skill for coding agents, in `skills/linexcel/`. It says which
+  command answers which question about a workbook, and how to follow a cursor,
+  a limit or an error. Any agent that reads the Agent Skills format can use it:
+  `gh skill install auspect/linexcel linexcel`. See
+  [Install the skill](docs/guide/agent-skill.md). `llms.txt` now starts with
+  the same commands.
 - Beside the views of the web application, an index of what to open first:
   discrepancies and errors (recalculations that differ from the saved value,
   saved Excel errors, unresolved references, formulas without a saved value),
@@ -69,6 +78,13 @@ in place of seven tabs. **Projects of `linexcel serve` must be reimported once**
   other sheets at least as often as they are read. Each line opens its cell;
   the counts say what is left out. `GET /api/projects/<id>/highlights?limit=N`
   gives the same facts, read from the index with a bound on the rows scanned.
+- The header of `linexcel serve` has a **Report (N)** button, which counts the
+  cells chosen for the investigation report. **Add to report** puts a cell in
+  it without leaving the cell, and becomes **Remove from report**. The button
+  opens the list, where a cell is removed or added by its reference; a
+  reference that is not in the workbook is refused at once. The list is kept in
+  the browser, for each workbook. It replaces a text box to fill with one exact
+  reference per line.
 - Workspace search in `linexcel serve` indexes the human labels around a cell
   (row labels, column headers, merged headings, table headers and single-cell
   defined names) and formatted or rounded numeric values. It ranks exact typed
@@ -113,7 +129,7 @@ in place of seven tabs. **Projects of `linexcel serve` must be reimported once**
   [The disk index](docs/guide/cli.md#the-disk-index).
 - The web application has three views instead of seven tabs. **Lineage** holds
   the graph of a cell, the map of the sheets and the list of cells, beside one
-  record of the selected cell; **Sheets** holds the value grid, Datasette and
+  record of the selected cell; **Sheets** holds the sheet grid, Datasette and
   the sheet images; **Health** holds diagnostics, operations and the optional AI
   overview of the workbook. Settings move to the header. A link with
   `tab=nodes` opens the list of cells.
@@ -134,10 +150,27 @@ in place of seven tabs. **Projects of `linexcel serve` must be reimported once**
   figure). Dependency steps are ordered by hop distance from the target cell
   (breadth-first in `evaluate_node` as well as in the browser), so direct
   sources always precede deeper leaves, even past the 200-step cap.
-- The investigation report of `linexcel serve` uses the colours, type sizes and
-  corner radii of the application: framed tables, monospaced formulas and cell
-  names, links to the selected cells as a row of buttons, and detailed evidence
-  that scrolls inside its frame. Its content is unchanged.
+- The **Sheet grid**, which was called *Browse data with Datasette*, shows its
+  values whole. A column is at least 88 px wide and widens until its numbers
+  and dates fit; `$70,728,469.49` read `$70,728,4`. Negative amounts and
+  accounting formats read as in Excel (`-$12.00`, `(1,235)`), and a number
+  without a format keeps the 15 digits Excel keeps, not `18574926.910000008`.
+- The investigation report of `linexcel serve` opens on a table of
+  discrepancies: for each cell its label, the expected (saved) and the computed
+  value as the workbook displays them, the difference and a verdict. One
+  sentence says where the difference starts, or why there is nothing to
+  compare, and opens the trace of the cell, source by source. The report left
+  these discrepancies out. It also lists those that a calculation met in cells
+  nobody chose, and says how many it leaves out. The table sorts by verdict,
+  amount, percentage or place, still without JavaScript. The report uses the
+  colours, type sizes and corner radii of the application.
+- A targeted calculation records which of the cells it read differ from their
+  saved result and where the differences start, in the `differences` field of
+  the result.
+- Continuous integration no longer runs the tests on macOS, and the browser
+  tests, the layout invariants and the validation scripts no longer check phone
+  sizes (390 px and narrower); the responsive rules of the application are
+  untouched. Linux (Python 3.11 to 3.14) and Windows are unchanged.
 - Update React Flow to 13.1.0, Dagre to 3.1.5 and the build-only Vite
   dependency to 8.4.2, rebuild the offline graph bundle of `linexcel serve` and
   give its versions in `THIRD_PARTY_NOTICES.md`. Dagre 3.1.5 now aligns the two
@@ -180,6 +213,9 @@ in place of seven tabs. **Projects of `linexcel serve` must be reimported once**
   spills are identified as formula caches. For a single cell, the report
   compares saved and recalculated values when both are available. For a
   range, it shows one value per sampled cell.
+- A question of the CLI whose reply cannot be written, because the disk is full
+  or memory runs out, says so instead of ending on a traceback or on nothing. A
+  full disk is no longer reported as a damaged index.
 - On Python 3.11 and 3.12, an operation of `linexcel serve` or a question of
   the CLI no longer fails with `FileNotFoundError` when another one deletes its
   temporary files at that moment.

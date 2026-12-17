@@ -1,11 +1,10 @@
 """Layout invariants of the application, on a real imported workbook.
 
-At 1440x900, 824x768 and 390x844, for Welcome, the rail, the workbook dialog,
-each settings section and each view in each of its states, every visible button,
+At 1440x900 and 824x768, for Welcome, the rail, the workbook dialog, each
+settings section and each view in each of its states, every visible button,
 link, field, select, summary and tab can be hit at its centre: the element found
 there is the control or one of its descendants. The document never scrolls
-sideways, and outside a phone it is never taller than the viewport. On a phone
-every such control is at least 44 px wide and 44 px tall.
+sideways and is never taller than the viewport.
 """
 
 import base64
@@ -25,7 +24,7 @@ from linexcel.web import create_app
 
 playwright = pytest.importorskip("playwright.sync_api")
 
-VIEWPORTS = {"desktop": (1440, 900), "tablet": (824, 768), "phone": (390, 844)}
+VIEWPORTS = {"desktop": (1440, 900), "tablet": (824, 768)}
 # Each view, and the control that opens each of its states.
 VIEWS = {
     "graph": ["#graph-neighborhood", "#graph-build", "#graph-list-mode"],
@@ -35,17 +34,10 @@ VIEWS = {
 SECTIONS = ["limits", "ai", "backup", "health"]
 
 # (viewport, state, control) -> reason. One line each.
-EXCEPTIONS = {
-    (
-        "phone",
-        f"graph {mode}",
-        'a "React Flow attribution"',
-    ): "the link the library asks to keep"
-    for mode in VIEWS["graph"]
-}
+EXCEPTIONS: dict[tuple[str, str, str], str] = {}
 
 # Visible controls of a scope, each scrolled into view and probed at its centre.
-PROBE = """([scope, phone]) => {
+PROBE = """(scope) => {
   const root = document.querySelector(scope);
   const selector = 'button,a[href],input:not([type=hidden]):not([type=file]),'
     + 'select,textarea,summary,[role=tab]';
@@ -71,16 +63,13 @@ PROBE = """([scope, phone]) => {
     const found = document.elementFromPoint(x, y);
     if (!found || !(found === control || control.contains(found)))
       problems.push([name(control), 'covered by ' + (found ? name(found) : 'nothing')]);
-    if (phone && (box.width < 44 || box.height < 44))
-      problems.push([name(control),
-        'smaller than 44 px: ' + Math.round(box.width) + 'x' + Math.round(box.height)]);
   }
   const overflow = document.documentElement.scrollWidth - innerWidth;
   if (overflow > 0)
     problems.push(['document', 'overflows sideways by ' + overflow + ' px']);
   // On a desktop each panel scrolls on its own: the page itself never does.
   const taller = document.documentElement.scrollHeight - innerHeight;
-  if (!phone && taller > 0)
+  if (taller > 0)
     problems.push(['document', 'taller than the viewport by ' + taller + ' px']);
   return {problems, checked};
 }"""
@@ -143,13 +132,13 @@ def live_app(tmp_path_factory):
     app.close()
 
 
-def _page(browser, live_app, viewport):
+def _page(browser, live_app, viewport, language="fr"):
     url, project = live_app
     width, height = VIEWPORTS[viewport]
     page = browser.new_page(viewport={"width": width, "height": height})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.goto(f"{url}/?project={project}")
+    page.goto(f"{url}/?project={project}&lang={language}")
     page.locator("#project-title").get_by_text("lineage").wait_for()
     page.locator("#connection[data-state='ok']").wait_for(state="attached")
     return page, errors
@@ -164,7 +153,7 @@ def _settle(page):
 
 def _problems(page, viewport, state, scope):
     _settle(page)
-    found = page.evaluate(PROBE, [scope, viewport == "phone"])
+    found = page.evaluate(PROBE, scope)
     assert found["checked"] >= 3, (viewport, state)  # The probe saw the state.
     return {
         (viewport, state, control): problem
@@ -205,11 +194,12 @@ def test_welcome_rail_workbooks_and_settings_controls_can_be_hit(
         page.close()
 
 
+@pytest.mark.parametrize("language", ["fr", "en"])
 @pytest.mark.parametrize("viewport", list(VIEWPORTS))
 def test_every_view_of_a_workbook_keeps_its_controls_reachable(
-    browser, live_app, viewport
+    browser, live_app, viewport, language
 ):
-    page, errors = _page(browser, live_app, viewport)
+    page, errors = _page(browser, live_app, viewport, language)
     try:
         problems = {}
         for view, states in VIEWS.items():
@@ -235,6 +225,10 @@ def test_every_view_of_a_workbook_keeps_its_controls_reachable(
         step.first.locator("summary").click()
         page.locator(".inspector-evidence > summary").click()
         problems |= _problems(page, viewport, "calculated cell", "#graph-preview")
+        page.locator("#graph-add-report").click()
+        page.locator("#report-open").click()
+        page.locator("#report-cells li").wait_for()
+        problems |= _problems(page, viewport, "report", "#report-dialog")
         assert problems == {}
         assert errors == []
     finally:

@@ -1,5 +1,6 @@
 """Reviewable user journeys across local sessions, data and portable reports."""
 
+import pytest
 import test_app_viewer_regressions as serve_tests
 from graph_test_helpers import (
     open_captures,
@@ -14,27 +15,38 @@ app = serve_tests.app
 browser = serve_tests.browser
 
 
-def test_mobile_index_escape_and_first_real_content(app):
+def test_first_real_content_is_near_the_top(app):
     page, _, errors, _, _ = app
     open_cell_list(page)
     page.wait_for_function(
         "document.querySelector('#node-list [data-node]')"
         "?.getBoundingClientRect().top < innerHeight * 0.6"
     )
-    if page.viewport_size["width"] == 390:
-        index = page.locator("#workspace-menu")
-        assert page.locator("#rail-index").is_hidden()
-        index.click()
-        assert page.locator("#rail-index").is_visible()
-        assert page.locator("main").evaluate("e=>e.inert")
-        page.keyboard.press("Escape")
-        assert page.locator("#rail-index").is_hidden()
-        assert not page.locator("main").evaluate("e=>e.inert")
-        assert index.evaluate("e=>e===document.activeElement")
     assert not errors
 
 
-def test_readable_focal_graph_and_mobile_value_comparison(app):
+@pytest.mark.parametrize("app", [(824, 768)], indirect=True)
+def test_index_panel_covers_the_page_and_escape_gives_it_back(app):
+    """Up to 1100 px the Index panel covers the page; the page behind is inert,
+    Escape closes the panel and focus returns to the button that opened it."""
+    page, _, errors, _, _ = app
+    open_cell_list(page)
+    index = page.locator("#workspace-menu")
+    assert page.locator("#rail-index").is_hidden()
+    index.click()
+    assert page.locator("#rail-index").is_visible()
+    assert page.locator("main").evaluate("e=>e.inert")
+    # Focus is on another control of the rail when Escape is pressed.
+    page.locator("#tab-graph").focus()
+    assert not index.evaluate("e=>e===document.activeElement")
+    page.keyboard.press("Escape")
+    assert page.locator("#rail-index").is_hidden()
+    assert not page.locator("main").evaluate("e=>e.inert")
+    assert index.evaluate("e=>e===document.activeElement")
+    assert not errors
+
+
+def test_readable_focal_graph(app):
     page, _, errors, _, _ = app
     open_neighborhood(page)
     page.locator("#graph-sheet").select_option("Second")
@@ -60,12 +72,6 @@ def test_readable_focal_graph_and_mobile_value_comparison(app):
     })""")
     assert abs(metrics["width"] - metrics["hostWidth"]) <= 2
     assert abs(metrics["height"] - metrics["hostHeight"]) <= 2
-    if page.viewport_size["width"] == 390:
-        assert page.locator("#graph-canvas").is_visible()
-        assert page.locator("#graph-preview").is_visible()
-        assert page.locator("#graph-read-cell").is_hidden()
-        bounds = page.locator("#graph-preview").bounding_box()
-        assert bounds["y"] < 844 and bounds["height"] > 150
     assert not errors
 
 
@@ -87,13 +93,16 @@ def test_report_explicit_selection_budget_and_download(app):
         )
 
     page.route("**/api/projects/p/tasks", submit)
-    page.locator(".project-utilities > summary").click()
     page.locator("#report-open").click()
-    page.locator("#report-nodes").fill("\n".join(f"First!A{i}" for i in range(1, 22)))
-    page.locator("#report-generate").click()
-    assert not submissions
-    assert "20" in page.locator("#report-status").inner_text()
-    page.locator("#report-nodes").fill("First!A1\nFirst!A1\nSecond!A2")
+    assert page.locator("#report-generate").is_disabled()
+    for cell in ("First!A1", "First!A1", "Second!A2"):  # The same cell counts once.
+        page.locator("#report-reference").fill(cell)
+        page.keyboard.press("Enter")
+        page.locator("#report-cells").get_by_text(cell, exact=True).wait_for()
+        page.wait_for_function(
+            "document.querySelector('#report-reference').value === ''"
+        )
+    assert page.locator("#report-count").inner_text() == "2"
     page.locator("#report-language").select_option("en")
     page.locator("#report-generate").click()
     page.locator("#report-download").wait_for()

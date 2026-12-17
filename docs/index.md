@@ -63,6 +63,9 @@ See the [command line reference](guide/cli.md).
 
 ## For coding agents and LLMs
 
+[Install the linexcel skill](guide/agent-skill.md) or the
+[MCP server](guide/mcp.md) to let an agent ask about a workbook.
+
 A machine-readable documentation index is published at
 [https://auspect.github.io/linexcel/llms.txt](https://auspect.github.io/linexcel/llms.txt),
 linking to a rendered Markdown version (`.../index.md`) of every page in this site.

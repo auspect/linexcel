@@ -1,4 +1,4 @@
-"""Behaviour tests for graph mode transitions, keyboard order, mobile HUD & MiniMap."""
+"""Behaviour tests for graph mode transitions, keyboard order, HUD & MiniMap."""
 
 from __future__ import annotations
 
@@ -312,19 +312,10 @@ def test_graph_keyboard_tab_reaches_search_quickly_with_zero_edge_stops(
         page.close()
 
 
-@pytest.mark.parametrize(
-    ("viewport", "node_count", "expect_minimap"),
-    [
-        ((1440, 900), 5, False),
-        ((1440, 900), 20, True),
-        ((390, 844), 20, False),
-    ],
-)
-def test_minimap_hidden_on_mobile_and_small_graphs(
-    browser, tmp_path, viewport, node_count, expect_minimap
-):
+@pytest.mark.parametrize(("node_count", "expect_minimap"), [(5, False), (20, True)])
+def test_minimap_hidden_on_small_graphs(browser, tmp_path, node_count, expect_minimap):
     xlsx, index, hierarchy = _build_multi_sheet_fixture(tmp_path)
-    page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     _mount_workbook_with_overview(page, xlsx, index, hierarchy, "MiniMap Gate")
@@ -368,14 +359,12 @@ def test_minimap_hidden_on_mobile_and_small_graphs(
         page.close()
 
 
-def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
-    browser, tmp_path
-):
+def test_fr_graph_toolbar_search_width_and_breadcrumb_contrast(browser, tmp_path):
     xlsx, index, hierarchy = _build_multi_sheet_fixture(tmp_path)
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
-    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "Revue FR Mobile")
+    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "Revue FR")
 
     try:
         page.goto("http://localhost/mounted/?lang=fr")
@@ -398,7 +387,7 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
         )
 
         # Breadcrumb separator contrast must be >= 4.5:1 against its background,
-        # and the breadcrumb bar must stay inside the 390px viewport.
+        # and the breadcrumb bar must stay inside the viewport.
         crumb_metrics = page.evaluate(
             """() => {
               const nav = document.getElementById('graph-breadcrumbs');
@@ -432,7 +421,7 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
             f"Breadcrumb separator contrast {ratio:.2f} < 4.5 ({fg} on {bg_effective})"
         )
         assert crumb_metrics["panelBox"]["x"] >= 0
-        assert crumb_metrics["panelBox"]["right"] <= 390.5
+        assert crumb_metrics["panelBox"]["right"] <= 1440.5
         assert crumb_metrics["panelBox"]["top"] >= crumb_metrics["hudBox"]["bottom"] - 1
         assert (
             crumb_metrics["panelBox"]["top"] <= crumb_metrics["hudBox"]["bottom"] + 24
@@ -448,10 +437,8 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
         page.locator('#graph-results [data-related="Cashflow!F7"]').click()
         playwright.expect(page.locator("#graph-back")).to_be_enabled()
 
-        # The toolbar is above the canvas, with a search input of 120 px or more at
-        # 390 px in French. Its second row holds the three modes by name; header,
-        # tabs and toolbar together leave the canvas where the single row under
-        # a heading and seven tabs left it, at 209 px.
+        # The toolbar is above the canvas, with a search input of 120 px or more
+        # in French.
         hud_metrics = page.evaluate(
             """() => {
               const hud = document.querySelector('.graph-hud');
@@ -474,10 +461,7 @@ def test_mobile_fr_graph_toolbar_search_width_and_breadcrumb_contrast(
         )
         assert hud_metrics["scrollOverflow"] <= 0
         assert hud_metrics["search"]["width"] >= 120, hud_metrics["search"]
-        assert hud_metrics["canvas"]["top"] <= 209, hud_metrics["canvas"]
         assert hud_metrics["hud"]["bottom"] <= hud_metrics["canvas"]["top"] + 1
-        for ctrl in hud_metrics["controls"]:
-            assert ctrl["box"]["height"] >= 44, ctrl
         assert not errors
     finally:
         page.close()

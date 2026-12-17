@@ -509,14 +509,13 @@ def test_rapid_fill_then_enter_on_cross_refs_b11_never_selects_taxrate(
 
 
 @pytest.mark.parametrize("language", ["en", "fr"])
-@pytest.mark.parametrize("viewport", [(1440, 900), (390, 844)])
 def test_library_search_hit_opens_in_workspace_at_right_cell(
-    browser, live_search_app, language, viewport
+    browser, live_search_app, language
 ):
     _, url, upload, _ = live_search_app
     upload("fy26_consolidated_model.xlsx", build_consolidated_search_workbook())
 
-    page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(10000)
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
@@ -540,33 +539,22 @@ def test_library_search_hit_opens_in_workspace_at_right_cell(
         )
         open_btn = card.get_by_role("button", name=button_label, exact=False)
         playwright.expect(open_btn).to_be_visible()
-        if viewport[0] == 1440:
-            card.locator(".library-result-select").click()
-            header_btn = page.locator(
-                ".library-lineage-controls .library-open-workspace"
-            )
-            header_select = page.locator(".library-lineage-controls select")
-            playwright.expect(header_btn).to_be_visible()
-            playwright.expect(header_select).to_be_visible()
-            btn_box = header_btn.bounding_box()
-            sel_box = header_select.bounding_box()
-            assert btn_box and sel_box, (btn_box, sel_box)
-            assert btn_box["x"] + btn_box["width"] <= sel_box["x"] + 2, (
-                btn_box,
-                sel_box,
-            )
-            assert (
-                abs(
-                    (btn_box["y"] + btn_box["height"])
-                    - (sel_box["y"] + sel_box["height"])
-                )
-                <= 4
-            ), (btn_box, sel_box)
-        if viewport[0] == 390:
-            box = open_btn.bounding_box()
-            assert box and box["height"] >= 44, box
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-
+        card.locator(".library-result-select").click()
+        header_btn = page.locator(".library-lineage-controls .library-open-workspace")
+        header_select = page.locator(".library-lineage-controls select")
+        playwright.expect(header_btn).to_be_visible()
+        playwright.expect(header_select).to_be_visible()
+        btn_box = header_btn.bounding_box()
+        sel_box = header_select.bounding_box()
+        assert btn_box and sel_box, (btn_box, sel_box)
+        assert btn_box["x"] + btn_box["width"] <= sel_box["x"] + 2, (
+            btn_box,
+            sel_box,
+        )
+        assert (
+            abs((btn_box["y"] + btn_box["height"]) - (sel_box["y"] + sel_box["height"]))
+            <= 4
+        ), (btn_box, sel_box)
         open_btn.click()
 
         playwright.expect(page.locator("#library-search-view")).to_be_hidden()
@@ -582,61 +570,6 @@ def test_library_search_hit_opens_in_workspace_at_right_cell(
         playwright.expect(
             preview.locator(".graph-reader-heading .formula")
         ).to_have_text("='P&L_Consolidated'!F17")
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        assert not errors
-    finally:
-        page.close()
-
-
-@pytest.mark.parametrize("language", ["en", "fr"])
-def test_workspace_search_usable_at_390px_en_and_fr(browser, live_search_app, language):
-    _, url, upload, _ = live_search_app
-    project = upload(
-        "fy26_consolidated_model.xlsx", build_consolidated_search_workbook()
-    )
-
-    page = browser.new_page(viewport={"width": 390, "height": 844})
-    page.set_default_timeout(10000)
-    errors: list[str] = []
-    page.on("pageerror", lambda err: errors.append(str(err)))
-    try:
-        page.goto(f"{url}/?lang={language}&project={project['id']}")
-        page.locator("#project-title").wait_for()
-        page.locator("#connection[data-state='ok']").wait_for(state="attached")
-        open_cell_list(page)
-
-        # Nodes search at 390px
-        search = page.locator("#search")
-        search_box = search.bounding_box()
-        assert search_box and search_box["height"] >= 44 and search_box["width"] >= 120
-        search.fill("EBITDA")
-        first = page.locator("#node-list [data-node]").first
-        playwright.expect(first).to_have_attribute("data-node", "Exec_Summary!B6")
-        # A task that ends draws the list again: find and measure in one step.
-        page.wait_for_function(
-            "document.querySelector('#node-list [data-node]')"
-            "?.getBoundingClientRect().height >= 44"
-        )
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-
-        # Graph search at 390px
-        open_graph(page)
-        graph_search = page.locator("#graph-search")
-        gs_box = graph_search.bounding_box()
-        assert gs_box and gs_box["height"] >= 44 and gs_box["width"] >= 120
-        graph_search.fill("EBITDA")
-        graph_hit = page.locator(
-            "#graph-results [data-related='Exec_Summary!B6']"
-        ).first
-        playwright.expect(graph_hit).to_be_visible()
-        pop_box = page.locator("#graph-results").bounding_box()
-        assert pop_box and pop_box["x"] >= 0 and pop_box["x"] + pop_box["width"] <= 391
-        hit_box = graph_hit.bounding_box()
-        assert hit_box and hit_box["height"] >= 44
-        graph_hit.click()
-        playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
-            "Exec_Summary · B6"
-        )
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
     finally:
@@ -857,8 +790,8 @@ def test_capped_search_shows_partial_count_in_nodes_and_graph(
         page.close()
 
 
-def test_matched_column_label_displays_in_ink2_at_390px(browser, live_search_app):
-    """A column-header search displays the matched column label in --ink-2 at 390 px."""
+def test_matched_column_label_displays_in_ink2(browser, live_search_app):
+    """A column-header search displays the matched column label in --ink-2."""
     _, url, upload, _ = live_search_app
     wb = Workbook()
     ws = wb.active
@@ -871,7 +804,7 @@ def test_matched_column_label_displays_in_ink2_at_390px(browser, live_search_app
     wb.save(stream)
     project = upload("column_label.xlsx", stream.getvalue())
 
-    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(15000)
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))

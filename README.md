@@ -345,7 +345,9 @@ tree's memory cap. Linux and other supported Unix systems except macOS use
 per-process address-space limits; aggregate renderer memory requires host
 container/cgroup limits. macOS instead samples process-group resident memory
 and stops the group on an observed breach. Its sampled budget can be exceeded
-between polls and is not a hard allocation cap. See the
+between polls and is not a hard allocation cap. macOS is not tested: no
+continuous-integration job runs on it, so this behaviour is not checked on every
+change. See the
 [platform memory semantics](https://auspect.github.io/linexcel/guide/execution/). Upload reads,
 graph pages and task-result previews are bounded. LibreOffice temporary disk use
 and overall service resources also require host resource limits.
@@ -368,9 +370,10 @@ storage and model discovery without generating AI. Distributed scheduling,
 periodic retention enforcement and full subexpression decomposition remain
 outside this local workflow.
 
-Selected findings can be shared as a static offline HTML investigation, with
-source formulas, saved and calculated values, dated documentation, bounded
-relationships and chosen captures. It works with JavaScript disabled. See
+Selected findings can be shared as a static offline HTML investigation. It opens
+on a table of discrepancies: expected and computed values, the difference, a
+verdict and the trace of each cell. Source formulas, dated documentation, bounded
+relationships and chosen captures follow. It works with JavaScript disabled. See
 [the report limits](https://auspect.github.io/linexcel/guide/html/#selected-investigation-from-the-local-application).
 
 ### Command line
@@ -536,7 +539,10 @@ Planned:
 | [API reference](https://auspect.github.io/linexcel/api/result/)                         | `LineageResult`, `analyzer`, `aidoc`, `powerquery`, `external`, … |
 | [LLM documentation index (`llms.txt`)](https://auspect.github.io/linexcel/llms.txt)     | Machine-readable index of the docs with per-page Markdown links          |
 
-For coding agents and LLM tools, the documentation index is published at
+To let a coding agent ask about a workbook, install the
+[linexcel skill](https://auspect.github.io/linexcel/guide/agent-skill/) or the
+[MCP server](https://auspect.github.io/linexcel/guide/mcp/). The documentation index
+for LLM tools is published at
 [https://auspect.github.io/linexcel/llms.txt](https://auspect.github.io/linexcel/llms.txt).
 
 ## Sample output

@@ -29,6 +29,13 @@ from linexcel.lazy_store import WorkbookIndex, _pack, build_index
         (0.125, "0.0%", "12.5%"),
         (2.675, "0.00", "2.68"),
         (-2.5, "0", "-3"),
+        # What Excel displays for these, read from Excel itself.
+        (-12, "$0.00", "-$12.00"),
+        (-0.4, "$#,##0", "$0"),
+        (1234.5, "0_)", "1235"),
+        (-1234.5, "#,##0_);(#,##0)", "(1,235)"),
+        (1234.5, '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_)', "$1,234.50"),
+        (0, '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_)', "$-"),
         (-12, "0.00;[Red](0.00)", "(12.00)"),
         (12, '"€ "#,##0.00', "€ 12.00"),
     ],
@@ -37,11 +44,24 @@ def test_common_number_formats_keep_source_scalar(value, code, display):
     assert format_display(value, code) == (display, "formatted")
 
 
-@pytest.mark.parametrize(
-    "code", ["0,", "# ??/??", "0.00E+00", "[>=10]0", "[$€-40C]0", "0_)"]
-)
+@pytest.mark.parametrize("code", ["0,", "# ??/??", "0.00E+00", "[>=10]0", "[$€-40C]0"])
 def test_complex_formats_fail_to_labelled_raw_values(code):
     assert format_display(1234.5, code) == ("1234.5", "unsupported")
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (18574926.910000008, "18574926.91"),
+        (12345678.0, "12345678"),
+        (-0.00001, "-0.00001"),
+        (True, "TRUE"),
+        (None, ""),
+        ("#DIV/0!", "#DIV/0!"),
+    ],
+)
+def test_a_number_without_a_format_keeps_the_digits_of_excel(value, text):
+    assert format_display(value, "General") == (text, "raw")
 
 
 def test_date_epochs_times_and_fictitious_1900_day_are_explicit():
@@ -65,7 +85,6 @@ def test_date_epochs_times_and_fictitious_1900_day_are_explicit():
     )
     assert format_display("12:00", "[h]:mm", raw="1.5")[1] == "unsupported"
     assert format_display("14:30", "h:mm A/P", raw="0.6041666667")[1] == "unsupported"
-    assert format_display(-12, "$0.00") == ("-12", "unsupported")
 
 
 def test_static_window_keeps_formats_geometry_hidden_cells_and_missing_caches(tmp_path):

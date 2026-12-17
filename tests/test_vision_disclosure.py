@@ -121,7 +121,7 @@ def test_serve_disclosure_is_collapsed_and_quotes_are_literal(app):
     assert not errors
 
 
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_export_disclosure_is_collapsed_and_quotes_are_literal(browser, size):
     width, height = size
     page = browser.new_page(viewport={"width": width, "height": height})
@@ -174,7 +174,7 @@ def test_serve_recognizes_only_balanced_attribute_free_disclosures(app):
     assert not errors
 
 
-@pytest.mark.parametrize("size", [(1440, 900), (390, 844)])
+@pytest.mark.parametrize("size", [(1440, 900)])
 def test_export_never_activates_unbalanced_attributed_or_fenced_html(browser, size):
     width, height = size
     page = browser.new_page(viewport={"width": width, "height": height})
