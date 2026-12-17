@@ -6,6 +6,7 @@ the declared OOXML table, independently of saved values or formula results.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
@@ -15,17 +16,27 @@ from linexcel.refs import Rect, parse_ref, split_sheet_prefix
 
 MAX_TABLE_PART_BYTES = 4 * 1024 * 1024
 
+#: What Excel leaves of a reference: ``#REF!A1`` when its sheet is deleted,
+#: ``Data!#REF!`` when its cells are. What follows the error names nothing.
+_PLACE = r"(?:#REF!|[$\w.\\]+\#?)"
+_LOST = re.compile(rf"#REF!{_PLACE}?(?::{_PLACE})*")
+_QUOTED_SHEET = re.compile(r"'(?:[^']|'')*'!")
+
 
 def formula_tokens(formula: str):
     """Keep escaped table brackets and spill suffixes literal for openpyxl.
 
     Reversible placeholders affect tokenization only; returned tokens retain
     the exact input spelling, including text literals and external references.
+
+    A reference that Excel lost is one ``ERROR`` operand, however it is written:
+    the ``A1`` of ``#REF!A1`` is no cell of this sheet. See ``native_error``.
     """
     marker = "_linexcel_literal_bracket_"
     while marker in formula:
         marker += "_"
     protected = []
+    lost = []
     index = 0
     depth = 0
     while index < len(formula):
@@ -54,6 +65,11 @@ def formula_tokens(formula: str):
                 protected.append(formula[index : index + 2])
                 index += 2
                 continue
+        if not depth and (found := _LOST.match(formula, index)):
+            lost.append(found[0])
+            protected.append("#REF!")
+            index = found.end()
+            continue
         if character == "[":
             depth += 1
         elif character == "]":
@@ -76,7 +92,22 @@ def formula_tokens(formula: str):
             .replace(marker + "close", "']")
             .replace(marker + "spill", "#")
         )
+        if token.type != "OPERAND" or token.subtype not in {"ERROR", "RANGE"}:
+            continue
+        quoted = _QUOTED_SHEET.match(token.value)
+        sheet = quoted[0] if quoted else ""
+        place = token.value[len(sheet) :]
+        if re.search(r"(?<!')#REF!", place):
+            token.subtype = "ERROR"
+            if lost and "[#REF!" not in place:
+                token.value = sheet + place.replace("#REF!", lost.pop(0), 1)
     return tokens
+
+
+def native_error(token) -> str:
+    """What an engine reads for a token: the error alone for a lost reference."""
+    lost = token.subtype == "ERROR" and "#REF!" in token.value
+    return "#REF!" if lost else token.value
 
 
 class TableReferenceError(ValueError):

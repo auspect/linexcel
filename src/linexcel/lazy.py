@@ -29,7 +29,7 @@ from linexcel.refs import (
     ref_to_r1c1,
     split_sheet_prefix,
 )
-from linexcel.structured_refs import formula_tokens
+from linexcel.structured_refs import formula_tokens, native_error
 from linexcel.values import (
     ERROR_KIND_TEXT,
     EXCEL_ERRORS,
@@ -378,7 +378,7 @@ def build_structure(path: Path, refs_dir: Path | None = None) -> dict:
 
 def _absolute_name(node: dict) -> str | None:
     reference = node["formula"][1:]
-    if "[" in reference:
+    if "[" in reference or "#REF!" in reference:
         return None
     rect = parse_ref(reference, default_sheet=node.get("sheet"))
     if rect is None or rect.sheet is None:
@@ -473,7 +473,7 @@ def _name_expression(node: dict, nodes=None, active=(), aliases=None) -> str | N
         size += len(token.value)
         if size > 8192:
             return None
-    return "(" + "".join(token.value for token in tokens) + ")"
+    return "(" + "".join(map(native_error, tokens)) + ")"
 
 
 def _cache_comparison(
@@ -695,7 +695,7 @@ def _native_formula(node, nodes, external_sheets, missing, formula=None):
             rect = parse_ref(token.value, default_sheet=sheet)
             if rect is not None:
                 token.value = replace(rect, sheet=named["sheet"]).to_a1()
-    return "=" + "".join(token.value for token in tokens), tokens
+    return "=" + "".join(map(native_error, tokens)), tokens
 
 
 def _reads_visibility(tokens) -> bool:

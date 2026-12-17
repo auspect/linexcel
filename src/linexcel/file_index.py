@@ -71,7 +71,7 @@ _LIMIT_OPTIONS = {
 }
 #: Raised when the questions need more of an index than its schema says. An
 #: index built with another one is built again, and never read.
-_CONTENT = 4
+_CONTENT = 5
 #: The part of the time of a report that building its index may take.
 _INDEX_SHARE = 0.7
 _BUILD_NOTE = "fileBuild"
