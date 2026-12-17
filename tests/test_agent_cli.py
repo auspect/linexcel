@@ -609,6 +609,65 @@ def test_a_command_stopped_by_a_reader_does_not_offer_itself(agent):
 # ---- errors --------------------------------------------------------------------
 
 
+def test_a_reply_that_cannot_be_written_says_so_on_stderr(reader):
+    """A full disk or a reader that left: the command cannot end without a word."""
+    command = reader.command("cell", "book.xlsx", "Data!A1:C40", *reader.data)
+    with subprocess.Popen(
+        command, cwd=reader.folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as process:
+        process.stdout.close()  # As a full disk does, writing fails.
+        written = process.stderr.read()
+        assert process.wait(timeout=120) == 1
+    error = json.loads(written)["error"]
+    assert error["code"] == "internal" and error["phase"] == "reply"
+    assert "cannot be written" in error["message"]
+
+
+def test_a_reply_that_memory_has_no_room_for_is_still_an_error(
+    reader, monkeypatch, capsysbinary
+):
+    from linexcel import agent_cli
+
+    def full(_):
+        raise MemoryError
+
+    monkeypatch.chdir(reader.folder)
+    monkeypatch.setattr(agent_cli, "encode", full)
+    assert agent_cli.main(["sheets", "book.xlsx", *reader.data]) == 1
+    error = json.loads(capsysbinary.readouterr().out)["error"]
+    assert error["code"] == "internal" and "memory" in error["message"]
+
+
+@pytest.mark.parametrize(
+    "name, words, rebuilds",
+    [
+        ("SQLITE_CORRUPT", "damaged", True),
+        ("SQLITE_NOTADB", "damaged", True),
+        ("SQLITE_FULL", "space", False),
+        ("SQLITE_IOERR_READ", "SQLITE_IOERR_READ", False),
+    ],
+)
+def test_an_index_is_called_damaged_only_when_it_is(
+    reader, monkeypatch, capsysbinary, name, words, rebuilds
+):
+    from linexcel import agent_cli
+    from linexcel.lazy_store import WorkbookIndex
+
+    def failing(_):
+        error = sqlite3.OperationalError("what SQLite says")
+        error.sqlite_errorname = name
+        raise error
+
+    monkeypatch.chdir(reader.folder)
+    assert agent_cli.main(["index", "book.xlsx", *reader.data]) == 0
+    capsysbinary.readouterr()
+    monkeypatch.setattr(WorkbookIndex, "meta", property(failing))
+    assert agent_cli.main(["sheets", "book.xlsx", *reader.data]) == 1
+    error = json.loads(capsysbinary.readouterr().out)["error"]
+    assert words in error["message"]
+    assert bool(error["retry"]) is rebuilds
+
+
 @pytest.mark.parametrize(
     "argv, code",
     [

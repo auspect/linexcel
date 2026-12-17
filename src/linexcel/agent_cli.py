@@ -8,8 +8,11 @@ envelope too, on stdout, with a status that says what kind it is.
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import signal
 import sys
+from contextlib import suppress
 from typing import Any, NoReturn
 
 from linexcel.contract import (
@@ -238,8 +241,50 @@ def main(argv: list[str]) -> int:
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
-    _write(encode(outcome.to_dict()))
+    try:
+        line = encode(outcome.to_dict())
+    except Exception as exc:  # Out of memory, most of all.
+        outcome = QueryError.internal(argv[0], exc)
+        line = _plain(outcome)
+    try:
+        _write(line)
+    except (OSError, ValueError) as exc:
+        # A full disk, or a reader that left: what was found is lost, not why.
+        error = QueryError(
+            argv[0], Code.INTERNAL, f"The reply cannot be written: {exc}", "reply"
+        )
+        _discard_stdout()
+        with suppress(OSError, ValueError, AttributeError):
+            sys.stderr.write(_plain(error).decode("utf-8"))
+            sys.stderr.flush()
+        return int(error.exit)
     return int(outcome.exit)
+
+
+def _plain(error: QueryError) -> bytes:
+    """An error as a line of JSON, with next to nothing to make it from."""
+    try:
+        return (json.dumps(error.to_dict()) + "\n").encode("ascii")
+    except MemoryError:
+        return _NO_MEMORY
+
+
+#: Made before memory runs out.
+_NO_MEMORY = (
+    b'{"v":1,"ok":false,"op":"","snapshot":null,"error":{"code":"internal",'
+    b'"phase":"reply","message":"This machine has no memory left to write the '
+    b'reply. Close other programs, or ask for less.","retry":null}}\n'
+)
+
+
+def _discard_stdout() -> None:
+    """Drop what could not be written: Python would try again, and fail, at exit."""
+    with suppress(OSError, ValueError, AttributeError):
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, sys.stdout.fileno())
+        finally:
+            os.close(null)
 
 
 def _write(line: bytes) -> None:
