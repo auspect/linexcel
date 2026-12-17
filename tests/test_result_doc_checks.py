@@ -17,7 +17,7 @@ def test_result_exports_qualified_prose_and_preserves_source(overview):
         "meta": {},
     }
     original = deepcopy(graph)
-    result = LineageResult(graph, None)
+    result = LineageResult(graph)
     raw = "Source formula: `=SUM(A1:A3)`"
     evidence = {}
     options = {"provider": lambda *args, **kwargs: raw, "validation_results": evidence}

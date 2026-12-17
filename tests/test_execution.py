@@ -326,14 +326,13 @@ def test_the_warning_about_memory_says_what_allows_more(
             {"seconds": 600},
         ),
         (
-            {"memory_mb": 4_096, "memory_retries": 0},
+            {"memory_mb": 4_096, "isolated": True},
             "--seconds",
             {"seconds": 3_600},
-            {"seconds": 3_600, "memory_mb": 4_096, "memory_retries": 0},
+            {"seconds": 3_600, "memory_mb": 4_096},
         ),
     ],
 )
-@pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_the_policy_advised_keeps_what_the_caller_had_set(
     monkeypatch, given, limit, retry, advised
 ):

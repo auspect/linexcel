@@ -1497,8 +1497,6 @@ def run_addin(receipt: dict, root: Path) -> dict:
     This is a separate static-source check, not node AI/worksheet coverage.
     The dashboard and a procedure sample still require independent visual review.
     """
-    from linexcel.macros import analyze_macro_addin
-
     path = Path(receipt["path"])
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != receipt["sha256"]:
@@ -1508,10 +1506,7 @@ def run_addin(receipt: dict, root: Path) -> dict:
     (root / f"{name}-source.json").write_text(
         json.dumps(source, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    payload = analyze_macro_addin(data, path.name)
-    result = linexcel.LineageResult(
-        payload["graph"], None, source_data=data, filename=path.name
-    )
+    result = linexcel.analyze(data, path.name)
     report = root / f"{name}.html"
     result.save_html(report, language="en")
     (root / f"{name}-graph.json").write_text(result.to_json(indent=2), encoding="utf-8")

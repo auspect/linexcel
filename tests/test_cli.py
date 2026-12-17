@@ -72,7 +72,7 @@ def test_written_json_is_the_text_of_to_json(indent, tmp_path):
         "edges": [],
         "sheets": ["S"],
     }
-    result = LineageResult(graph, None)
+    result = LineageResult(graph)
     out = io.StringIO()
     result.write_json(out, indent=indent)
     assert out.getvalue() == result.to_json(indent=indent)

@@ -1769,7 +1769,7 @@ def build_workbook_dossier(
         "execution": {
             key: value
             for key, value in meta.get("execution", {"status": "unknown"}).items()
-            if key in {"status", "phase", "completedPhases", "elapsedSeconds"}
+            if key in {"status", "elapsedSeconds"}
         },
         "recalculation_engine": meta.get("engine", "unspecified"),
         "value_coverage": {
