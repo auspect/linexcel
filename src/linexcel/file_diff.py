@@ -22,7 +22,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Generator, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import accumulate, groupby
 from operator import itemgetter
 from typing import Any
@@ -58,15 +58,23 @@ _SAMPLE = 2_000
 _NEAR, _MARGIN = 3, 5
 #: Rows that match in a row before the search looks as far as at first again.
 _SETTLED = 1_000
-#: Under this share of rows known again, the columns that name them are looked
-#: for; under the other, rows that came or went cannot be told. Marks and cells
-#: read to know.
-_KNOWN, _UNSURE = 0.9, 0.5
-_WEIGHED, _CELLS_READ = 8_000, 50_000
+#: Under this share of rows found again in their place, rows that came or went
+#: cannot be told.
+_UNSURE = 0.5
+#: Marks and cells read to know, blocks of rows looked at, and how many times.
+_WEIGHED, _CELLS_READ, _LOOKED_AT, _LOOKS = 8_000, 40_000, 100, 3
+#: Cells that a row takes the room of, besides its own.
+_A_ROW = 5
+#: Rows that can take the place of one another, and the share of them that can be
+#: moved by hand, before a sheet was sorted.
+_SWAPPED, _BY_HAND = 2, 0.3
 #: Seconds that matching the rows can take past the time allowed. An index just
 #: built can leave none, and the next call would have to match them all the same.
 GRACE = 5
-#: Cells that moved along their row before a column is said to have come or gone.
+#: Those it takes at most to look at what some rows hold.
+_A_LOOK = 2
+#: Cells that moved along their row before a column is said to have come or gone,
+#: and rows nothing names before one that came, or went, before it is in doubt.
 _MANY = 5
 _ROWS = re.compile(
     r"(?P<c1>\$?[A-Za-z]{1,3})?(?P<a1>\$?)(?P<r1>[1-9]\d*)"
@@ -98,7 +106,7 @@ class Alignment:
     cuts: list[Cut] = field(default_factory=list)
     #: Rows after the last one of the other version: they move no reference.
     tail: Cut | None = None
-    #: Rows came or went, and too few were known again to say which.
+    #: Rows came, went or were sorted, and what names them does not say which.
     unsure: bool = False
 
     def __post_init__(self):
@@ -377,63 +385,192 @@ def _stayed(
 Marked = tuple[array, array]
 
 
-def _known_again(old: Marked, new: Marked) -> float:
-    """The share of the rows of the shorter version that the other has too.
+@dataclass(frozen=True)
+class Lost:
+    """Rows in a row that are not found again where an alignment puts them.
 
-    Weighed on some thousands of marks, the same ones on both sides.
+    As places in the rows of each version, with those that came or went after.
     """
-    fewest = min(len(old[1]), len(new[1]))
-    if not fewest:
-        return 1.0
-    step = 1 + fewest // _WEIGHED
-    sides = [
-        Counter(mark for mark in marks if not mark % step) for _, marks in (old, new)
-    ]
-    least = min(side.total() for side in sides)
-    return (sides[0] & sides[1]).total() / least if least else 1.0
+
+    old: range
+    new: range
+    rows: int
+    #: Whether rows came or went right after: perhaps it was before, or between.
+    open: bool
+
+    def past(self, numbers: array, named: list[int]) -> Lost:
+        """Those after the last row that is named."""
+        end = self.old.start + self.rows
+        last = bisect_right(named, numbers[end - 1])
+        first = bisect_right(numbers, named[last - 1]) if last else 0
+        return replace(self, rows=min(self.rows, end - first))
 
 
-def _ends_otherwise(found: Alignment, old: Marked, new: Marked) -> bool:
-    """Whether rows past the last one follow rows that are not known again.
+@dataclass(frozen=True)
+class _Fit:
+    """An alignment, and how well the rows are found again where it puts them."""
 
-    Then they are perhaps not the ones that came or went: line numbers, for
-    one, all change under the row that did.
+    found: Alignment
+    placed: float
+    lost: list[Lost]
+    sorted: bool
+
+
+def _lost(
+    found: Alignment, old: Marked, new: Marked
+) -> tuple[float, list[Lost], array]:
+    """The share of the rows found again in their place, and those that are not.
+
+    With the marks of all of those, and of the rows said to have gone.
+    Every other row can be lost: the most rows in a row are kept, one more than
+    are looked at, and first those that can hide where others came or went.
     """
-    if found.tail is None or not (old[0] and new[0]):
-        return False
-    offset = sum(cut.rows for cut in found.cuts)
-    fewer, more = (old, new) if found.tail.rows > 0 else (new, old)
-    place = fewer[0][-1] + (offset if fewer is old else -offset)
-    at = bisect_left(more[0], place)
-    return not (
-        at < len(more[0]) and more[0][at] == place and more[1][at] == fewer[1][-1]
-    )
+    (rows, marks), (others, other_marks) = old, new
+    most: list[tuple[bool, int, int, Lost]] = []
+    astray = array("q")
+    same = 0
+
+    def add(one: Lost) -> None:
+        item = (one.open and one.rows >= _MANY, one.rows, -one.old.start, one)
+        if len(most) <= _LOOKED_AT:
+            heapq.heappush(most, item)
+        else:
+            heapq.heappushpop(most, item)
+
+    start = offset = 0
+    for cut in [*found.cuts, *([found.tail] if found.tail else []), None]:
+        stop = bisect_left(rows, cut.old) if cut else len(rows)
+        b = bisect_left(others, rows[start] + offset) if start < len(rows) else 0
+        begun = None
+        for a in range(start, stop):
+            place = rows[a] + offset
+            while b < len(others) and others[b] < place:
+                b += 1
+            if b < len(others) and others[b] == place and other_marks[b] == marks[a]:
+                same += 1
+                if begun:
+                    ends = range(begun[0], a), range(begun[1], b)
+                    add(Lost(*ends, a - begun[0], False))
+                    begun = None
+            else:
+                astray.append(marks[a])
+                begun = begun or (a, b)
+        if cut:
+            start = bisect_left(rows, cut.old + max(0, -cut.rows))
+            astray.extend(marks[stop:start])
+            offset += cut.rows
+        else:
+            start = len(rows)
+        if begun:
+            b = bisect_left(others, cut.new + max(0, cut.rows)) if cut else len(others)
+            ends = range(begun[0], start), range(begun[1], max(begun[1], b))
+            add(Lost(*ends, stop - begun[0], cut is not None))
+    fewest = min(len(rows), len(others))
+    placed = same / fewest if fewest else 1.0
+    return placed, [item[-1] for item in most], astray
 
 
-def _first_rows(side: Side, sheet: str, check: Callable[[], None]) -> list[Cells]:
-    """What the first rows hold, by column: formulas are all the same thing.
+def _sorted(found: Alignment, old: Marked, new: Marked, astray: array) -> bool:
+    """Whether rows are found again, but not where an alignment puts them.
 
-    Whole rows, until enough cells are read.
+    Some can be moved by hand: they went from one place and came to another.
+    Told by the marks that are ``astray``, or some thousands of them, on rows
+    like no other.
     """
-    found: list[Cells] = []
-    everywhere = (1, 1, 1 << 31, 1 << 31)
-    left = _CELLS_READ
-    with (
-        closing(side.read("literal_values", sheet, everywhere)) as values,
-        closing(side.read("calculated_cells", sheet)) as results,
-    ):
-        cells = heapq.merge(
-            ((row, column, (kind, value)) for row, column, value, kind in values),
-            ((row, column, "formula") for row, column, _ in results),
-            key=itemgetter(0),
-        )
-        for _, row in groupby(cells, itemgetter(0)):
-            check()
-            found.append({column: held for _, column, held in row})
-            left -= len(found[-1])
-            if left <= 0:
-                break
-    return found
+    step = 1 + len(astray) // _WEIGHED
+    wanted = {mark for mark in astray if not mark % step}
+    sides: list[dict[int, int]] = []
+    for rows, marks in (old, new):
+        places: dict[int, int] = {}
+        for row, mark in zip(rows, marks, strict=True):
+            if mark in wanted:
+                places[mark] = 0 if mark in places else row
+        sides.append(places)
+    cuts = [*found.cuts, *([found.tail] if found.tail else [])]
+    came = [(cut.new, cut.new + cut.rows) for cut in cuts if cut.rows > 0]
+    lost = strayed = 0
+    for mark, row in sides[0].items():
+        place = sides[1].get(mark, 0)
+        if not row or not place:
+            continue
+        if (here := found.moved(row)) != place:
+            lost += 1
+            at = bisect_right(came, (place, math.inf))
+            strayed += here is not None and not (at and place < came[at - 1][1])
+    few = min(len(old[1]), len(new[1])) * _BY_HAND / step
+    return strayed > _SWAPPED or lost > max(_SWAPPED, few)
+
+
+def _windows(
+    lost: list[Lost], olds: int, news: int, rows: float
+) -> tuple[list[range], list[range]]:
+    """Where to look in each version for what names the lost rows: there and around.
+
+    As many windows on both sides, in the same order, that do not overlap, of
+    so many ``rows`` together if they can.
+    """
+    windows: tuple[list[range], list[range]] = [], []
+    most = sorted(lost, key=lambda one: (not one.open, -one.rows))[:_LOOKED_AT]
+    left = int(rows / len(most) / 2)
+    for one in sorted(most, key=lambda one: one.old.start):
+        # Enough rows, in all windows, for one value to show that it is common.
+        around = max(_NEAR, min(_AROUND - one.rows, left - one.rows))
+        wide = [
+            range(max(0, part.start - around), min(size, part.stop + around))
+            for part, size in ((one.old, olds), (one.new, news))
+        ]
+        if windows[0] and any(
+            part.start <= side[-1].stop
+            for part, side in zip(wide, windows, strict=True)
+        ):
+            wide = [
+                range(side[-1].start, max(side.pop().stop, part.stop))
+                for part, side in zip(wide, windows, strict=True)
+            ]
+        for part, side in zip(wide, windows, strict=True):
+            side.append(part)
+    return windows
+
+
+def _typed(
+    side: Side,
+    sheet: str,
+    rows: array,
+    windows: list[range],
+    check: Callable[[], None],
+) -> tuple[dict[int, Cells], bool]:
+    """What is typed in some rows, by column, and whether all of them were read.
+
+    Whole rows, until enough cells are read: from the top of each window, then
+    down to its bottom.
+    """
+    found: dict[int, Cells] = {}
+    enough = _CELLS_READ // (2 * len(windows))
+    whole = True
+
+    def read(window: range) -> int:
+        """The place after the last row read."""
+        if not window:
+            return window.stop
+        bounds = (rows[window.start], 1, rows[window.stop - 1], 1 << 31)
+        cells = 0
+        with closing(side.read("literal_values", sheet, bounds)) as values:
+            for row, held in groupby(values, itemgetter(0)):
+                check()
+                found[row] = {column: (kind, value) for _, column, value, kind in held}
+                cells += len(found[row]) + _A_ROW
+                if cells >= enough:
+                    return bisect_right(rows, row)
+        return window.stop
+
+    for window in windows:
+        at = read(window)
+        left = window.stop - at
+        if left > 0:
+            many = min(left, at - window.start)
+            whole &= many == left
+            whole &= read(range(window.stop - many, window.stop)) == window.stop
+    return found, whole
 
 
 def _marks(
@@ -467,6 +604,7 @@ def _marks(
             if typed and typed[0] == row:
                 mark += [cell[1:3] for cell in typed[1]]
                 typed = next(inputs, None)
+            typed_in = tuple(mark)
             alone = not mark
             if copied and copied[0] == row:
                 mark += [
@@ -475,7 +613,7 @@ def _marks(
                 ]
                 copied = next(formulas, None)
             if telling:
-                mark = [cell for cell in mark if cell[0] in telling] or mark
+                mark = [cell for cell in typed_in if cell[0] in telling] or mark
             rows.append(row)
             marks.append(hash(tuple(mark)))
     return rows, marks
@@ -600,31 +738,76 @@ class Comparison:
     ) -> Alignment:
         """Where the rows of one sheet are, by all that is typed in them.
 
-        Or by the columns that name them, when too few are found whole: a new
-        period fills a column, and no row is what it was.
+        Or by the columns that name them, when rows are not found whole: a new
+        period fills a column, and no row is what it was. What they say is
+        checked on the whole sheet, and looked at again where it fails.
         """
         # A pattern names its sheet, and a formula not read has none.
         same = old["name"] == new["name"]
         same &= old["status"] == new["status"] == "complete"
         pair = (self.old, old["name"]), (self.new, new["name"])
+
+        def fitted(telling: frozenset[int] | None = None) -> tuple[_Fit, list[array]]:
+            was, now = (_marks(*side, same, check, telling) for side in pair)
+            found = align(*was, *now, check)
+            placed, lost, astray = _lost(found, was, now)
+            fit = _Fit(found, placed, lost, _sorted(found, was, now, astray))
+            return fit, [was[0], now[0]]  # A million marks weigh.
+
         started = time.monotonic()
-        was, now = (_marks(*side, same, check) for side in pair)
-        known, found = _known_again(was, now), align(*was, *now, check)
-        # By where the sheet ends: a blank row filled in moves nothing.
-        uneven = was[0][-1:] != now[0][-1:]
-        search = known < _KNOWN or _ends_otherwise(found, was, now)
-        del was, now  # A million rows weigh: they are read again, not kept.
+        fit, numbers = fitted()
         # Reading the rows again takes as long: without the time, what is known
         # already is better than an error.
-        left = end - time.monotonic()
-        if search and time.monotonic() - started < left / 2:
-            telling = telling_columns(*(_first_rows(*side, check) for side in pair))
-            if telling:
-                was, now = (_marks(*side, same, check, telling) for side in pair)
-                if (better := _known_again(was, now)) > known:
-                    known, found = better, align(*was, *now, check)
-        found.unsure = uneven and known < _UNSURE
-        return found
+        again = time.monotonic() - started
+        # By where the sheet ends: a blank row filled in moves nothing.
+        uneven = numbers[0][-1:] != numbers[1][-1:]
+        # Rows that can be read, with some margin for the wide ones.
+        sizes = zip((old, new), numbers, strict=True)
+        widest = max(side["inputs"] / max(1, len(rows)) for side, rows in sizes)
+        afford = 0.8 * _CELLS_READ / (widest + _A_ROW)
+        telling, doubt, thin = None, False, False
+        for look in range(_LOOKS + 1):
+            if not any(one.open for one in fit.lost) and (
+                sum(one.rows for one in fit.lost) <= _SWAPPED
+            ):
+                break
+            if look == _LOOKS or end - time.monotonic() < _A_LOOK:
+                doubt = True
+                break
+            windows = _windows(fit.lost, *map(len, numbers), afford)
+            samples = [
+                _typed(*side, rows, where, check)
+                for side, rows, where in zip(pair, numbers, windows, strict=True)
+            ]
+            names = telling_columns(samples[0][0], samples[1][0], fit.found.moved)
+            doubt |= names.disputed
+            thin |= names.thin
+            if not names.columns:
+                break
+            agreed = all(fit.found.moved(a) == b for a, b in names.pairs)
+            whole = all(read for _, read in samples) and len(fit.lost) <= _LOOKED_AT
+            if agreed and whole:
+                # What is left to find is past the last row they name.
+                named = [a for a, _ in names.pairs]
+                lost = [one.past(numbers[0], named) for one in fit.lost]
+                fit = replace(fit, placed=max(fit.placed, _UNSURE), lost=lost)
+                break
+            # Those that follow elsewhere too: where they do not, look again.
+            columns = names.columns | (names.also & (telling or names.also))
+            del samples, names  # They weigh as much as the marks to come.
+            better = None
+            if columns != telling and again < (end - time.monotonic()) / 2:
+                numbers = []
+                better, numbers = fitted(columns)
+            if better is None or better.placed <= fit.placed:
+                unread = not whole and any(one.rows >= _MANY for one in fit.lost)
+                doubt |= unread or not agreed
+                break
+            fit, telling = better, columns
+        late = any(one.open and one.rows >= _MANY for one in fit.lost)
+        few = fit.placed < _UNSURE or (thin and bool(fit.lost))
+        fit.found.unsure = doubt or late or fit.sorted or (uneven and few)
+        return fit.found
 
     def rows(self, after: tuple[int, ...] | None) -> Iterator[Row]:
         """The differences past a position: names, sheets, then cells."""

@@ -14,6 +14,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from openpyxl.utils import get_column_letter
 from test_agent_cli import (
     DEFAULT_BYTES,
     DEFAULT_ITEMS,
@@ -25,10 +26,12 @@ from test_agent_cli import (
 from test_agent_cli_risks import save_book
 
 from linexcel import file_diff, file_index
+from linexcel.agent_cli import main
 from linexcel.contract import QueryError, Request
 from linexcel.file_diff import Alignment, Cut, align
 from linexcel.file_index import FileIndexes
 from linexcel.queries import answer
+from linexcel.row_identity import telling_columns
 
 
 def compare(agent, old, new, *options, names=(None, None), **more):
@@ -294,6 +297,269 @@ def test_rows_edited_here_and_there_are_found_by_what_they_kept(agent):
     assert found == [*expected[:100], "S!101:103", *expected[100:]]
 
 
+def sheet_of(rows):
+    """``[[A1, B1, …], [A2, …]]`` as cells; ``None`` is a blank."""
+    return {
+        f"{get_column_letter(column)}{row}": value
+        for row, values in enumerate(rows, 1)
+        for column, value in enumerate(values, 1)
+        if value is not None
+    }
+
+
+def moved_rows(agent, old, new):
+    """The blocks of rows found in one sheet, and whether ``diff`` doubts them."""
+    for path, rows in (("old.xlsx", old), ("new.xlsx", new)):
+        save_book(agent.folder / path, {"S": sheet_of(rows)})
+    reply = agent.run(
+        "diff", "old.xlsx", "new.xlsx", "--kind", "formula", "--limit", 200
+    )
+    blocks = [(i["id"], i["change"]) for i in reply["items"] if i["kind"] == "rows"]
+    return blocks, any("Rows" in warning for warning in reply["warnings"])
+
+
+@pytest.fixture
+def inside(agent, capsysbinary):
+    """``agent`` in this process, where a limit of the module can be changed."""
+
+    class Inside:
+        folder = agent.folder
+
+        def run(self, op, old, new, *argv):
+            books = (str(agent.folder / name) for name in (old, new))
+            assert main([op, *books, *map(str, argv), *agent.data]) == 0
+            return json.loads(capsysbinary.readouterr().out)
+
+    return Inside()
+
+
+def test_formulas_do_not_say_that_a_rank_names_the_rows(agent):
+    """Twenty columns of formulas are the same in whatever rows are paired."""
+    chance = random.Random(123)
+    kinds = [f"Cat{chance.randrange(10)}" for _ in range(100)]
+    ranks = chance.sample(range(1, 101), 100), chance.sample(range(1, 102), 101)
+
+    def formulas(row):
+        return [f"=C{row}*{column}" for column in range(5, 25)]
+
+    old = [
+        [ranks[0][n - 1], f"item_{n}", n * 10, kinds[n - 1], *formulas(n)]
+        for n in range(1, 101)
+    ]
+    new = []
+    for row in range(1, 102):
+        was = None if row == 20 else row - (row > 20)
+        name = "NEW" if was is None else f"item_{was}" + "_v2" * (5 <= row <= 12)
+        kind = "CatNew" if was is None else kinds[was - 1]
+        new.append([ranks[1][row - 1], name, row * 10 + 99_999, kind, *formulas(row)])
+    assert moved_rows(agent, old, new) == ([("S!20:20", "added")], False)
+
+
+@pytest.mark.parametrize("labels", [["UK"], ["Yes", "No"]])
+def test_a_column_of_few_values_does_not_prove_where_a_row_came(agent, labels):
+    """Its header alone is the same in both, in a table typed again."""
+    chance = random.Random(8)
+    told = [chance.choice(labels) for _ in range(150)]
+    old = [["Country", "2025"], *([label, n] for n, label in enumerate(told))]
+    told.insert(49, labels[0])
+    new = [["Country", "2026"], *([label, n + 99_999] for n, label in enumerate(told))]
+    _, doubted = moved_rows(agent, old, new)
+    assert doubted
+
+
+def test_a_row_far_down_a_long_sheet_is_found(agent):
+    """Nothing above it says that the line numbers are not the names."""
+
+    def row(number, was):
+        if was is None:
+            return [number, "NEW", *[777] * 7, number * 2.3]
+        return [number, f"item_{was}", *(was * c % 997 for c in range(3, 10))]
+
+    old = [[*row(n, n), n * 1.1] for n in range(1, 6_001)]
+    new = [
+        [*row(n, None if n == 5_500 else n - (n > 5_500))[:9], n * 2.3 + 50_000]
+        for n in range(1, 6_002)
+    ]
+    assert moved_rows(agent, old, new) == ([("S!5500:5500", "added")], False)
+
+
+def test_a_table_under_one_that_did_not_change_is_followed(agent):
+    chance = random.Random(6)
+    above = [[chance.random() for _ in range(15)] for _ in range(4_000)]
+    names = [f"name {chance.getrandbits(40)}" for _ in range(1_000)]
+    old = [*above, *([name, chance.random()] for name in names)]
+    names.insert(499, "NEW")
+    new = [*above, *([name, chance.random()] for name in names)]
+    assert moved_rows(agent, old, new) == ([("S!4500:4500", "added")], False)
+
+
+def test_two_columns_that_name_the_rows_together_beat_a_line_number(agent):
+    names = [(f"Reg{r}", f"Prod{p}") for r in range(10) for p in range(10)]
+    old = [[n, *pair, n * 10] for n, pair in enumerate(names, 1)]
+    names.insert(40, ("RegX", "ProdX"))
+    new = [[n, *pair, n * 10 + 99_999] for n, pair in enumerate(names, 1)]
+    assert moved_rows(agent, old, new) == ([("S!41:41", "added")], False)
+
+
+def test_a_total_under_the_table_does_not_hide_a_row_that_came_late(agent):
+    def table_of(rows):
+        lines = [
+            [n, "NEW" if was is None else f"item_{was}", (was or 5_882) * 17 % 1_000]
+            for n, was in enumerate(rows, 1)
+        ]
+        return [*lines, ["Total", "All", f"=SUM(C1:C{len(lines)})"]]
+
+    rows = list(range(1, 1_001))
+    old = table_of(rows)
+    rows.insert(920, None)
+    assert moved_rows(agent, old, table_of(rows)) == ([("S!921:921", "added")], False)
+
+
+def test_rows_that_came_and_went_under_line_numbers_are_found(agent):
+    """As many of each: the numbers, and where the sheet ends, stay the same."""
+    chance = random.Random(12)
+    rows = [[f"name {chance.getrandbits(40)}", chance.random()] for _ in range(400)]
+    old = [[n, *row] for n, row in enumerate(rows, 1)]
+    del rows[229]
+    rows.insert(199, ["NEW", 0.5])
+    new = [[n, *row] for n, row in enumerate(rows, 1)]
+    blocks, doubted = moved_rows(agent, old, new)
+    assert blocks == [("S!200:200", "added"), ("S!230:230", "removed")]
+    assert not doubted
+
+
+def test_rows_that_moved_where_nothing_was_read_are_looked_for_there(
+    inside, monkeypatch
+):
+    """The first and the last rows say that line numbers are as good as names."""
+    monkeypatch.setattr(file_diff, "_CELLS_READ", 600)
+    chance = random.Random(16)
+    names = [f"name {chance.getrandbits(40)}" for _ in range(600)]
+    old = [[n, name, chance.random()] for n, name in enumerate(names, 1)]
+    del names[319]
+    names.insert(289, "NEW")
+    new = [[n, name, chance.random()] for n, name in enumerate(names, 1)]
+    blocks = [("S!290:290", "added"), ("S!320:320", "removed")]
+    assert moved_rows(inside, old, new) == (blocks, False)
+
+
+def test_a_typed_total_that_changed_is_still_the_total(agent):
+    chance = random.Random(19)
+    rows = [[f"name {chance.getrandbits(40)}", n * 7 % 50] for n in range(1, 41)]
+    old, new = [*rows, ["Total", 981]], [*rows, ["NEW", 9], ["Total", 990]]
+    assert moved_rows(agent, old, new) == ([("S!41:41", "added")], False)
+    # Line numbers do not say whether a row came above the total, or after it.
+    for side in (old, new):
+        side[:40] = [[f"Line {n}", value] for n, (_, value) in enumerate(rows, 1)]
+    _, doubted = moved_rows(agent, old, new)
+    assert doubted
+
+
+def test_the_oldest_month_goes_and_the_next_one_takes_over_its_year(agent):
+    chance = random.Random(17)
+    months = [(2_024 + n // 12, f"M{n % 12 + 1}", chance.random()) for n in range(31)]
+
+    def window(start):
+        return [
+            [year if n == 0 or month == "M1" else None, month, value]
+            for n, (year, month, value) in enumerate(months[start : start + 30])
+        ]
+
+    blocks = [("S!1:1", "removed"), ("S!30:30", "added")]
+    assert moved_rows(agent, window(0), window(1)) == (blocks, False)
+
+
+def test_two_columns_that_do_not_agree_on_the_rows_are_said_to(agent):
+    """Cells inserted in one column only: either one can name the rows."""
+    chance = random.Random(18)
+    ones, others = ([chance.getrandbits(40) for _ in range(60)] for _ in range(2))
+    old = [[f"a{a}", f"b{b}"] for a, b in zip(ones, others, strict=True)]
+    ones.insert(20, 1)
+    others.insert(45, 2)
+    new = [[f"a{a}", f"b{b}"] for a, b in zip(ones, others, strict=True)]
+    _, doubted = moved_rows(agent, old, new)
+    assert doubted
+
+
+def test_many_columns_that_shift_do_not_hide_the_one_that_names(agent):
+    chance = random.Random(13)
+    names = [f"name {chance.getrandbits(40)}" for _ in range(120)]
+
+    def numbered(rows):
+        return [
+            [*(n if c % 2 else f"Line {n}" for c in range(8)), name, chance.random()]
+            for n, name in enumerate(rows, 1)
+        ]
+
+    old = numbered(names)
+    del names[60]
+    assert moved_rows(agent, old, numbered(names)) == ([("S!61:61", "removed")], False)
+
+
+@pytest.mark.parametrize("period", [False, True])
+@pytest.mark.parametrize("added", [0, 2])
+def test_rows_that_were_sorted_are_said_not_to_be_followed(agent, period, added):
+    chance = random.Random(14)
+    rows = [[f"name {chance.getrandbits(40)}", chance.random()] for _ in range(80)]
+    later = [list(row) for row in rows]
+    later += [[f"new {n}", chance.random()] for n in range(added)]
+    later.sort(key=lambda row: row[1])
+    if period:
+        later = [[*row, chance.random()] for row in later]
+    _, doubted = moved_rows(agent, rows, later)
+    assert doubted
+
+
+def test_rows_not_looked_at_for_lack_of_time_are_said_to_be_in_doubt(
+    inside, monkeypatch
+):
+    chance = random.Random(20)
+    names = [f"name {chance.getrandbits(40)}" for _ in range(60)]
+    old = [[name, chance.random()] for name in names]
+    names.insert(30, "NEW")
+    new = [[name, chance.random()] for name in names]
+    monkeypatch.setattr(file_diff, "_A_LOOK", 1e9)
+    _, doubted = moved_rows(inside, old, new)
+    assert doubted
+
+
+def test_a_few_rows_put_beside_their_place_in_a_long_sheet_are_said(agent):
+    """Each alone between two blocks: too little to be sure of its place."""
+    chance = random.Random(21)
+    rows = [[f"name {chance.getrandbits(40)}", chance.random()] for _ in range(30_000)]
+    new = list(rows)
+    for at in (20_000, 20_005, 20_010, 20_015):
+        new[at], new[at + 1] = new[at + 1], new[at]
+    _, doubted = moved_rows(agent, rows, new)
+    assert doubted
+
+
+def test_line_numbers_are_known_in_rows_read_here_and_there():
+    """Edits far from each other are each looked at with a few rows around."""
+    chance = random.Random(22)
+    names = [f"name {chance.getrandbits(40)}" for _ in range(900)]
+    read = [row for row in range(1, 900) if row % 100 < 8]
+    old = {row: {1: ("number", row), 2: ("text", names[row - 1])} for row in read}
+    names.insert(440, "NEW")
+    new = {row: {1: ("number", row), 2: ("text", names[row - 1])} for row in read}
+    found = telling_columns(old, new)
+    assert found.columns == {2} and not found.disputed and not found.thin
+
+
+def test_rows_that_stayed_are_not_doubted(agent):
+    """A model updated in place, line numbers and ranks typed again included."""
+    chance = random.Random(15)
+    names = [f"name {chance.getrandbits(40)}" for _ in range(90)]
+
+    def version():
+        ranks = chance.sample(range(1, 91), 90)
+        return [
+            [n, ranks[n - 1], name, chance.random()] for n, name in enumerate(names, 1)
+        ]
+
+    assert moved_rows(agent, version(), version()) == ([], False)
+
+
 def test_the_columns_that_name_the_rows_are_looked_for_in_whole_rows_only(
     monkeypatch,
 ):
@@ -301,20 +567,20 @@ def test_the_columns_that_name_the_rows_are_looked_for_in_whole_rows_only(
     read = []
 
     class Wide:
-        def literal_values(self, *_):
-            for row in range(1, 10**6):
+        def literal_values(self, _, bounds):
+            for row in range(bounds[0], bounds[2] + 1):
                 for column in range(1, 1_001):
                     read.append(row)
                     yield row, column, column, "number"
 
-        def calculated_cells(self, *_):
-            return iter([(2, 1_001, "pattern")])
-
-    monkeypatch.setattr(file_diff, "_CELLS_READ", 2_500)
+    monkeypatch.setattr(file_diff, "_CELLS_READ", 5_000)
     side = file_diff.Side(Wide(), None)
-    rows = file_diff._first_rows(side, "S", lambda: None)
-    assert [len(row) for row in rows] == [1_000, 1_001, 1_000]
-    assert rows[1][1_001] == "formula" and len(read) <= 3_001
+    numbers = array("q", range(1, 10**6))
+    everything = [range(len(numbers))]
+    rows, whole = file_diff._typed(side, "S", numbers, everything, lambda: None)
+    assert list(rows) == [1, 2, 3, 999_997, 999_998, 999_999] and not whole
+    assert {len(row) for row in rows.values()} == {1_000}
+    assert len(read) <= 6_002
 
 
 def test_rows_that_nothing_names_are_said_not_to_be_followed(agent):

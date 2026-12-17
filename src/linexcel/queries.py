@@ -464,7 +464,7 @@ def _diff(request: Request) -> Reply:
             rows = iter(())
         else:
             # The number changes with what is kept.
-            second.kept(new, (2, old.revision, *query[1:2]), comparison.align)
+            second.kept(new, (3, old.revision, *query[1:2]), comparison.align)
             rows = comparison.rows(after)
         scope = ",".join(asked)
         drafts = [_draft(cursors, index, scope) for index in (old, new)]
@@ -486,7 +486,8 @@ def _diff(request: Request) -> Reply:
             warnings.append(_ROWS.format(_named(unsure)))
         # Room is kept for what only the search can tell: the longest names, here.
         sheets = [sheet["name"] for _, sheet in comparison.pairs]
-        columns = _COLUMNS.format(_named(sorted(sheets, key=len, reverse=True)))
+        sheets.sort(key=lambda name: len(quote_sheet(name)), reverse=True)
+        columns = _COLUMNS.format(_named(sheets))
         maybe = (columns,) if "result" in asked else (columns, _RESULTS)
         reply = Draft(
             cursors,
@@ -512,8 +513,9 @@ _COLUMNS = (
     "address, not with the ones they come from."
 )
 _ROWS = (
-    "Rows came or went in {}, where too few rows are found again to tell which: the "
-    "cells there, and the references to them, are compared at their address."
+    "Rows may have come, gone or been sorted in {}, and what they hold does not say "
+    "which for sure: a change there, or in a reference to it, can be a difference "
+    "between two rows."
 )
 _RESULTS = Advice(
     "Saved results changed too, where the formula did not: list them with "

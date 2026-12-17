@@ -142,18 +142,22 @@ would have made of the old one. Rows are matched by the values typed in them,
 up to 20,000 rows away: the fewer values a sheet has, the more rows have to
 match before they are said to have moved. When few rows are still whole, because
 a new period filled a column or the lines were numbered again, they are matched
-by the columns that still name them. Where values say too little, as in rows
-that are alike or that hold nothing but formulas whose references all moved,
-inserted rows are not recognized and the cells are compared at their address. A
-warning names the sheets that gained or lost rows and where most rows are not
-found again.
+by the columns that still name them: line numbers never count as a name. Where
+values say too little, as in rows that are alike or that hold nothing but
+formulas whose references all moved, inserted rows are not recognized and the
+cells are compared at their address. A sort is not followed either.
+
+A warning names the sheets where the answer is in doubt: too few rows have a
+name to say where one came or went, two columns disagree on it, or rows were
+sorted. Read the changes of such a sheet as differences between two addresses.
+The warning can also name a sheet whose rows stayed, when only line numbers
+say so.
+
 Where neighbouring rows read alike, a block can be placed a row or two beside
 the real one, and a range that ends there is then listed as changed. Compared at
 their address too are the cells of a sheet where columns were inserted or
 deleted: a warning names it when the changed cells hold what another cell of
-their row held. A sort is not followed, and in a table where the oldest month
-goes and the next one takes over its year, the row said to have gone can be the
-second.
+their row held.
 
 Sheets are matched by name. One found in a single version is one change,
 without its cells. If it was renamed, say so:

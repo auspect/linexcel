@@ -30,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results on request. Inserted or deleted rows are one change, and a formula is
   listed only when it is not what Excel would have made of the old one. Rows
   are found again though every one of them got the value of a new period, or
-  another line number; if they cannot be, a warning names the sheet.
+  another line number. When nothing names them for sure, or they were sorted, a
+  warning names the sheet.
   `--renamed OLD=NEW` pairs a sheet that changed its name. Two versions of a
   workbook of one million copied formulas, already indexed, are compared in 40
   seconds with a peak of 62 MiB. Also an MCP tool. See
