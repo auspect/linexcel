@@ -158,6 +158,11 @@ def reason(row: dict, tr: Translator) -> str:
                 "Recalculez cette cellule pour savoir où l’écart commence.",
                 "Recalculate this cell to know where the difference starts.",
             )
+        elif why["startsHere"] and "limit" in why:
+            text = tr(
+                "Aucune cellule comparée qu’elle lit ne diffère.",
+                "No compared cell it reads differs.",
+            )
         elif why["startsHere"]:
             blind = why["uncompared"]
             if blind and why.get("sampled"):
@@ -257,6 +262,14 @@ def reason(row: dict, tr: Translator) -> str:
             "Elle dépend de {starts}, dont le résultat enregistré diffère.",
             "It depends on {starts}, whose saved result differs.",
             starts=starts,
+        )
+    if code in {"different", "missing"} and "limit" in why:
+        text += " " + tr(
+            "Ce dont elle dépend n’a pas été suivi jusqu’au bout : le rapport ne le "
+            "fait que pour {n} nœuds.",
+            "What it depends on was not followed to the end: the report does so for "
+            "{n} nodes only.",
+            n=tr.number(why["limit"]),
         )
     if kept := row.get("linkCache"):
         text += " " + link_cache(kept, tr)

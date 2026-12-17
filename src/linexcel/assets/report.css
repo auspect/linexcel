@@ -483,6 +483,7 @@ text-decoration:line-through}
 .table-scroll{border:1px solid var(--line);
 border-radius:8px}
 .totals{max-width:480px}
+.totals th:first-child{width:65%}
 .totals :is(td,th):last-child{text-align:right}
 @media(max-width:1100px){
 .workbench{display:flex;

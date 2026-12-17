@@ -653,10 +653,10 @@ Werkmap
 
 Reading
 Lectura
-Lesung
+Einlesen
 Lettura
 Leitura
-Lezing
+Inlezen
 読み取り
 读取
 
@@ -758,6 +758,42 @@ Análise interrompida: {why}. Os resultados estão incompletos.
 Analyse onderbroken: {why}. De resultaten zijn onvolledig.
 分析は中断されました：{why}。結果は不完全です。
 分析已中断：{why}。结果不完整。
+
+No compared cell it reads differs.
+Ninguna celda comparada que lee difiere.
+Keine verglichene Zelle, die sie liest, weicht ab.
+Nessuna cella confrontata che legge differisce.
+Nenhuma célula comparada que ela lê difere.
+Geen vergeleken cel die ze leest wijkt af.
+参照する比較済みセルに差異はありません。
+它读取的已比较单元格均无差异。
+
+What it depends on was not followed to the end: the report does so for {n} nodes only.
+Lo que la alimenta no se siguió hasta el final: el informe solo lo hace con {n} nodos.
+Ihre Quellen wurden nicht bis zum Ende verfolgt: Der Bericht tut dies nur für {n} Knoten.
+Ciò da cui dipende non è stato seguito fino in fondo: il rapporto lo fa solo per {n} nodi.
+Aquilo de que depende não foi seguido até ao fim: o relatório só o faz para {n} nós.
+Waarvan ze afhangt is niet tot het einde gevolgd: het rapport doet dat slechts voor {n} knooppunten.
+依存先は最後まで追跡していません。レポートが追跡するのは {n} ノードまでです。
+未追踪其依赖到底：报告仅对 {n} 个节点这样做。
+
+Nodes whose sources were not followed to where a difference starts: {n}. The report follows {limit} at most.
+Nodos cuyas fuentes no se siguieron hasta el origen de una diferencia: {n}. El informe sigue {limit} como máximo.
+Knoten, deren Quellen nicht bis zum Beginn einer Abweichung verfolgt wurden: {n}. Der Bericht verfolgt höchstens {limit}.
+Nodi le cui fonti non sono state seguite fino all’origine di una differenza: {n}. Il rapporto ne segue al massimo {limit}.
+Nós cujas fontes não foram seguidas até à origem de uma diferença: {n}. O relatório segue {limit} no máximo.
+Knooppunten waarvan de bronnen niet tot het begin van een verschil zijn gevolgd: {n}. Het rapport volgt er hoogstens {limit}.
+差異の始まりまで参照元を追跡していないノード：{n}。レポートが追跡するのは最大 {limit} ノードです。
+来源未追踪到差异起点的节点：{n}。报告最多追踪 {limit} 个。
+
+Linked nodes outside this sheet not drawn: {n}.
+Nodos enlazados fuera de esta hoja no dibujados: {n}.
+Nicht gezeichnete verknüpfte Knoten außerhalb dieses Blatts: {n}.
+Nodi collegati fuori da questo foglio non disegnati: {n}.
+Nós ligados fora desta folha não desenhados: {n}.
+Gekoppelde knooppunten buiten dit blad die niet zijn getekend: {n}.
+このシートの外にあり、表示していないリンク先ノード：{n}。
+未绘制的此工作表之外的关联节点：{n}。
 
 Storage limit
 Límite de almacenamiento

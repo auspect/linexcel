@@ -44,10 +44,11 @@ FORMULAS = ("cell", "group", "array_result")
 #: gives the rest.
 MAX_TRACE, MAX_TRACE_DEPTH, MAX_TRACE_CHILDREN = 12, 3, 6
 MAX_CODE_CHARS = 6_000
-#: Differences followed to the cells where they start. Each one may be as long to
-#: follow as the workbook is large; past these, a cell is said to read another
-#: that differs, which is a link away.
-MAX_FOLLOWED = 300
+#: Work to follow cells to where a difference starts, in nodes and links passed.
+#: Each cell may take as many as the graph has; this many cells are followed all
+#: the same. The records of the others say that they were not, and so does the
+#: coverage.
+MAX_PASSED, MIN_FOLLOWED = 5_000_000, 300
 #: A date and a time to the millisecond, which no format of a workbook is.
 _MOMENT = "yyyy-mm-dd hh:mm:ss.000"
 
@@ -78,12 +79,13 @@ class Cells:
             node_id: min((f["verdict"] for f in facts), key=VERDICTS.index)
             for node_id, facts in self.facts.items()
         }
-        self._followed = 0
-        self._starts, self._origin = difference_origins(
-            {node_id: self._compared(node_id) for node_id in self.states},
-            self.sources,
-            list(self.nodes),
+        self.follow_limit = max(
+            MIN_FOLLOWED,
+            MAX_PASSED // (len(self.nodes) + len(graph.get("edges", [])) + 1),
         )
+        #: Nodes past that limit.
+        self.unfollowed: set[str] = set()
+        self._reasons = self._follow()
 
     # One cell ---------------------------------------------------------------
 
@@ -210,19 +212,57 @@ class Cells:
             "reason": self._why(node_id, fact),
         }
 
+    def _follow(self) -> dict[str, dict[str, Any]]:
+        """Where the difference of each node starts, or the one it depends on.
+
+        Those that differ come first, in the order of the table, then those that
+        have nothing to be compared with.
+        """
+        compared = {node_id: self._compared(node_id) for node_id in self.states}
+        starts, origin = difference_origins(compared, self.sources, list(self.nodes))
+        differing = [n for n, state in compared.items() if state == "different"]
+        unsaved = [
+            node_id
+            for node_id, facts in self.facts.items()
+            if compared[node_id] != "different"
+            and any(fact["verdict"] == "missing" for fact in facts)
+        ]
+
+        def ends_here(node_id: str) -> bool:
+            """Whether nothing stands behind what a node reads."""
+            return all(
+                compared.get(source) == "equal"
+                or (
+                    compared.get(source) != "different" and not self.sources.get(source)
+                )
+                for source in self.sources.get(node_id, ())
+            )
+
+        reasons, followed = {}, 0
+        for node_id in [*differing, *(unsaved if starts else ())]:
+            why: dict[str, Any] = {
+                "startsHere": node_id in starts,
+                "starts": [],
+                "startTotal": 0,
+            }
+            far = not ends_here(node_id)
+            if far and followed >= self.follow_limit:
+                self.unfollowed.add(node_id)
+                why["limit"] = self.follow_limit
+            else:
+                followed += far
+                why = origin(node_id)
+                why["starts"] = [
+                    self.name(self.nodes[found]) for found in why["starts"][:MAX_STARTS]
+                ]
+            reasons[node_id] = why | {"sampled": True}
+        return reasons
+
     def _why(self, node_id: str, fact: dict) -> dict[str, Any]:
         """Where the difference of a cell starts, for ``report_table.reason``."""
         if fact["verdict"] not in {"different", "missing"}:
             return fact["reason"]
-        why: dict[str, Any] = {"startsHere": False, "starts": [], "startTotal": 0}
-        here = node_id in self._starts
-        self._followed += not here
-        if here or self._followed <= MAX_FOLLOWED:
-            why = self._origin(node_id)
-            why["starts"] = [
-                self.name(self.nodes[found]) for found in why["starts"][:MAX_STARTS]
-            ]
-        return why | {"sampled": True}
+        return self._reasons.get(node_id, fact["reason"])
 
     def _trace(self, node_id: str) -> dict[str, Any]:
         """What a cell reads, nearest first, for ``report_table.trace_list``."""

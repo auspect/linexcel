@@ -450,12 +450,12 @@ within a quarter of the machine's memory. It then names the limit, gives the
 command that allows more, and writes what it has. See
 [Limits of an analysis](https://auspect.github.io/linexcel/guide/execution/).
 
-Open the HTML report's **Graph** tab and use the sheet selector to focus on
-one worksheet at a time. For example, select `Summary` to inspect its
-calculations: directly connected nodes from other sheets stay visible and
-dimmed, so you can still see where inputs come from and where results go.
-Switch back to all sheets to restore the broader view. This filters the
-display after analysis; it does not skip loading or analyzing worksheets.
+In the **Lineage** part of the HTML report, choose a sheet above the graph to
+focus on it. For example, choose `Summary` to inspect its calculations: the cells
+of other sheets that it reads or feeds stay beside them, in dashed cards, so you
+can still see where inputs come from and where results go. Choose all sheets to
+restore the broader view. This filters the display after analysis; it does not
+skip loading or analyzing worksheets.
 
 If you only need to explain a particular output, target that cell from the
 start instead:

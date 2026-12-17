@@ -1295,3 +1295,15 @@ class Translator:
         """A string of :data:`UI_STRINGS`."""
         text = UI_STRINGS[self.language][key]
         return text.format(**values) if values else text
+
+
+def ui_payload(language: str) -> dict[str, Any]:
+    """:data:`UI_STRINGS` in ``language`` and in English.
+
+    Deprecated, removed in linexcel 2.0: use :class:`Translator`.
+    """
+    from linexcel._deprecated import warn
+
+    warn("ui_payload", "use linexcel.i18n.Translator(language).ui(key)")
+    validate_language(language)
+    return {name: UI_STRINGS[name] for name in (DEFAULT_LANGUAGE, language)}

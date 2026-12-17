@@ -19,8 +19,8 @@ for sheet in ctx["sheets"]:
 The mapping is keyed `filename`, `sheets`, `stats` and `warnings`; per-sheet
 context lives under `sheets`.
 
-This context has two consumers. The HTML report renders it in the **Sheets**
-tab, and [`document_workbook()`](ai.md#workbook-overview) sends it to the model
+This context has two consumers. The HTML report shows it in its **Sheets**
+part, and [`document_workbook()`](ai.md#workbook-overview) sends it to the model
 so the AI overview describes the file a reader opens, including its titles, labels,
 comments and hidden columns, rather than only the graph its formulas make.
 Pass `include_context=False` to keep cell contents off the wire.

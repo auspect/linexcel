@@ -670,18 +670,65 @@ def test_the_table_says_how_many_cells_it_leaves_to_the_lineage():
     assert len(re.findall(r"^S!A\d+$", table, re.M)) == 50
 
 
-def test_every_difference_is_explained_in_a_long_chain_of_them():
-    """The first ones name where it starts; the others, the cell before them."""
+def fan(differing, missing=0):
+    """``S!A1`` differs, and feeds cells that differ, after cells never saved."""
     cell = one(value=2, cachedAgreement="differ")["nodes"][0]
-    nodes = [cell | {"id": f"c{n}", "addr": f"A{n}"} for n in range(1, 1001)]
+    unsaved = {"cachedValue": None, "cachedAgreement": None}
+    nodes = [cell | {"id": "root"}]
+    nodes += [
+        cell | unsaved | {"id": f"m{n}", "addr": f"M{n}"} for n in range(1, missing + 1)
+    ]
+    nodes += [cell | {"id": f"d{n}", "addr": f"D{n}"} for n in range(1, differing + 1)]
+    edges = [{"source": "root", "target": n["id"], "kind": "dep"} for n in nodes[1:]]
+    return render_html({"nodes": nodes, "edges": edges, "meta": {}})
+
+
+def test_the_table_does_not_use_up_the_explanations_of_the_records():
+    document = fan(differing=350)
+    told = [record(document, f"d{n}") for n in range(1, 351)]
+    assert all("Starts at S!A1." in text for text in told)
+
+
+def test_cells_never_saved_do_not_take_the_place_of_those_that_differ():
+    document = fan(differing=10, missing=400)
+    for n in range(1, 11):
+        assert "Starts at S!A1." in record(document, f"d{n}")
+    for n in (1, 400):
+        text = record(document, f"m{n}")
+        assert "It depends on S!A1, whose saved result differs." in text
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_a_difference_not_followed_to_its_start_says_so(language):
+    """A chain of 4,000: following each to its start would never end."""
+    cell = one(value=2, cachedAgreement="differ")["nodes"][0]
+    nodes = [cell | {"id": f"c{n}", "addr": f"A{n}"} for n in range(1, 4001)]
     edges = [
         {"source": f"c{n}", "target": f"c{n + 1}", "kind": "dep"}
-        for n in range(1, 1000)
+        for n in range(1, 4000)
     ]
-    document = render_html({"nodes": nodes, "edges": edges, "meta": {}})
-    assert "Nothing it reads differs" in record(document, "c1")
-    assert "Starts at S!A1." in record(document, "c50")
-    assert "It reads another cell that differs." in record(document, "c1000")
+    loop = [cell | {"id": f"l{n}", "addr": f"B{n}"} for n in (1, 2)]
+    edges += [{"source": "l1", "target": "l2"}, {"source": "l2", "target": "l1"}]
+    graph = {"nodes": [*loop, *nodes], "edges": edges, "meta": {}}
+    document = render_html(graph, language=language)
+    cut = {"en": "was not followed to the end", "fr": "n’a pas été suivi jusqu’au bout"}
+    starts = {"en": "Starts at S!A1.", "fr": "L’écart commence en S!A1."}
+    assert starts[language] in record(document, "c50")
+    assert cut[language] in record(document, "c4000")
+    assert cut[language] not in record(document, "c50")
+    # Cells that differ in a circle have no start: nothing was cut there.
+    assert cut[language] not in record(document, "l1")
+    nodes = lineage(document)["nodes"].values()
+    left = sum(cut[language] in text_of(node["record"]) for node in nodes)
+    note = {"en": "not followed to where", "fr": "jusqu’à l’origine d’un écart"}
+    (said,) = [
+        line
+        for line in part(document, "coverage").split("\n")
+        if note[language] in line
+    ]
+    counted = re.search(r": ([\d, ]+)\.", said)[1]
+    assert int(re.sub(r"\D", "", counted)) == left > 1000
+    assert note["en"] not in part(fan(differing=350), "coverage")
 
 
 def test_nothing_compared_is_not_called_no_discrepancy():

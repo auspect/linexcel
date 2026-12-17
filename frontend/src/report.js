@@ -11,7 +11,9 @@ const number = (n) => n.toLocaleString(data.language);
 
 const DRAWN = 40; // Cards beyond this are too small to read.
 const BESIDE = 8; // Cards in one column that can be read without zooming in.
+const OUTSIDE = 12; // Cards of other sheets beside those of a large one.
 const PAGE = 50;
+const NO_SHEET = ":none"; // The filter for nodes on no sheet; no sheet is named so.
 const nodes = new Map(data.nodes.map((node) => [node.id, node]));
 const links = { sources: new Map(), uses: new Map() };
 for (const [source, target, kind] of data.edges) {
@@ -64,7 +66,12 @@ function rank(node, query, cell) {
 
 const filters = ["sheet", "kind", "state"];
 const chosen = () => filters.filter((name) => $(`filter-${name}`).value);
-const kept = (node) => chosen().every((name) => node[name] === $(`filter-${name}`).value);
+const sheetOf = (node) => node.sheet || NO_SHEET;
+const kept = (node) =>
+  chosen().every((name) => {
+    const value = name === "sheet" ? sheetOf(node) : node[name];
+    return value === $(`filter-${name}`).value;
+  });
 
 function matches() {
   const query = $("search").value.trim().toLowerCase();
@@ -157,12 +164,11 @@ function card(node, tone = "") {
 
 /** One card for each sheet, when there are too many nodes to draw. */
 function sheetMap(shown) {
-  const name = (node) => node.sheet || say("no_sheet");
   const sheets = new Map();
-  for (const node of shown) sheets.set(name(node), (sheets.get(name(node)) || 0) + 1);
+  for (const node of shown) sheets.set(sheetOf(node), (sheets.get(sheetOf(node)) || 0) + 1);
   const weights = new Map();
   for (const [source, target] of data.edges) {
-    const pair = [source, target].map((id) => name(nodes.get(id)));
+    const pair = [source, target].map((id) => sheetOf(nodes.get(id)));
     if (pair[0] === pair[1] || !pair.every((sheet) => sheets.has(sheet))) continue;
     const key = JSON.stringify(pair);
     weights.set(key, (weights.get(key) || 0) + 1);
@@ -172,7 +178,7 @@ function sheetMap(shown) {
     original: { sheet },
     type: "sheet",
     kindLabel: say("sheet"),
-    title: sheet,
+    title: sheet === NO_SHEET ? say("no_sheet") : sheet,
     count: number(count),
   }));
   const edges = [...weights].map(([key, weight]) => {
@@ -194,24 +200,26 @@ function drawing() {
   const degree = (node) => linked(node.id, "sources").length + linked(node.id, "uses").length;
   const drawn = [...shown].sort((a, b) => degree(b) - degree(a)).slice(0, DRAWN);
   const cards = drawn.map((node) => card(node));
-  const notice =
-    shown.length > DRAWN
-      ? say("most_linked", { n: number(drawn.length), total: number(shown.length) })
-      : "";
+  const notices = [];
+  if (shown.length > DRAWN) {
+    notices.push(say("most_linked", { n: number(drawn.length), total: number(shown.length) }));
+  }
   if ($("filter-sheet").value) {
     // What the sheet reads and feeds elsewhere, or its formulas cannot be followed.
-    const ids = new Set(drawn.map((node) => node.id));
+    const beyond = new Map();
     for (const node of drawn) {
-      for (const side of ["sources", "uses"]) {
-        for (const { id } of linked(node.id, side)) {
-          if (ids.has(id) || ids.size >= DRAWN) continue;
-          ids.add(id);
-          cards.push(card(nodes.get(id), "outside"));
-        }
+      for (const { id } of [...linked(node.id, "sources"), ...linked(node.id, "uses")]) {
+        if (sheetOf(nodes.get(id)) === $("filter-sheet").value) continue;
+        beyond.set(id, (beyond.get(id) || 0) + 1);
       }
     }
+    const room = Math.max(OUTSIDE, DRAWN - drawn.length);
+    const nearest = [...beyond].sort((a, b) => b[1] - a[1]).slice(0, room);
+    cards.push(...nearest.map(([id]) => card(nodes.get(id), "outside")));
+    const left = beyond.size - nearest.length;
+    if (left) notices.push(say("outside_cut", { n: number(left) }));
   }
-  return { cards, notice };
+  return { cards, notice: notices.join(" ") };
 }
 
 function draw() {
@@ -288,7 +296,8 @@ function picture() {
   canvas.toBlob((blob) => {
     const link = element("a", { href: URL.createObjectURL(blob), download: "linexcel-lineage.png" });
     link.click();
-    URL.revokeObjectURL(link.href);
+    // The download reads it after this turn.
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   });
 }
 
@@ -344,7 +353,8 @@ function show() {
 }
 
 async function copy(button) {
-  const text = button.hasAttribute("data-copy-link") ? location.href : button.dataset.copy;
+  // The page may have moved to a sheet since: the link is the one of this record.
+  const text = button.dataset.copy ?? new URL(address(selected), location.href).href;
   let done = true;
   try {
     await navigator.clipboard.writeText(text);
@@ -455,7 +465,7 @@ function start() {
     onSelect: (node) => {
       if (node.id) location.hash = address(node.id);
       else {
-        $("filter-sheet").value = node.sheet;
+        $("filter-sheet").value = sheetOf(node);
         narrow();
       }
     },

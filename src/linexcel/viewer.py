@@ -343,7 +343,11 @@ class _Page:
             options(
                 "sheet",
                 tr.ui("all_sheets"),
-                [(s, escape(s), count("sheet", s)) for s in self.cells.sheets],
+                [
+                    *((s, escape(s), count("sheet", s)) for s in self.cells.sheets),
+                    # No sheet can be named with a colon.
+                    (":none", self._no_sheet(), count("sheet", "")),
+                ],
             )
             + options(
                 "kind",
@@ -395,6 +399,9 @@ class _Page:
         )
         return self._section("explorer", tr("Lignage", "Lineage"), body)
 
+    def _no_sheet(self) -> str:
+        return self.tr("Hors des feuilles", "On no sheet")
+
     def data(self) -> dict[str, Any]:
         """What the script of the lineage reads."""
         nodes = [self._node(node) for node in self.cells.nodes.values()]
@@ -428,7 +435,11 @@ class _Page:
             "sources": tr.ui("precedents"),
             "uses": tr.ui("dependents"),
             "sheet": tr.ui("sheet_scope"),
-            "no_sheet": tr("Hors des feuilles", "On no sheet"),
+            "no_sheet": self._no_sheet(),
+            "outside_cut": tr(
+                "Nœuds liés, hors de cette feuille, non dessinés : {n}.",
+                "Linked nodes outside this sheet not drawn: {n}.",
+            ),
             "sheet_map": tr(
                 "Une carte par feuille. Choisissez-en une, ou un nœud de la liste.",
                 "One card for each sheet. Choose one, or a node of the list.",
@@ -690,6 +701,19 @@ class _Page:
             )
             + "</p>"
         )
+        if left := len(self.cells.unfollowed):
+            out.append(
+                "<p>"
+                + tr(
+                    "Nœuds dont les sources n’ont pas été suivies jusqu’à l’origine "
+                    "d’un écart : {n}. Le rapport en suit {limit} au plus.",
+                    "Nodes whose sources were not followed to where a difference "
+                    "starts: {n}. The report follows {limit} at most.",
+                    n=tr.number(left),
+                    limit=tr.number(self.cells.follow_limit),
+                )
+                + "</p>"
+            )
         if warnings := self.meta.get("warnings"):
             said = "".join(f"<li>{escape(text)}</li>" for text in warnings)
             out.append(

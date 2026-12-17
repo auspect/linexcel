@@ -211,3 +211,14 @@ def test_inspect_workbook_still_says_what_a_file_declares():
     assert facts["recoveryDepth"] == 3
     assert set(facts["ceilings"]) == {"cellsPerSheet", "nodesPerSheet", "denseCells"}
     assert facts["bytes"] == len(stream.getvalue()) and facts["sheetBytes"] > 0
+
+
+def test_the_strings_of_the_old_viewer_are_still_given():
+    from linexcel.i18n import UI_STRINGS, ui_payload
+
+    with pytest.warns(DeprecationWarning) as record:
+        strings = ui_payload("ja")
+    assert "Translator" in told(record, "ui_payload")
+    assert strings == {"en": UI_STRINGS["en"], "ja": UI_STRINGS["ja"]}
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="klingon"):
+        ui_payload("klingon")

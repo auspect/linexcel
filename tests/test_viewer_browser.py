@@ -304,10 +304,57 @@ def test_a_large_workbook_opens_on_its_sheets(report):
     expect(page.locator("#node-list a").nth(50)).to_be_focused()
 
 
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_the_nodes_on_no_sheet_open_from_their_card(report, language):
+    graph = large()
+    names = [
+        {"id": f"n:{name}", "kind": "name", "label": name, "sheet": None, "targets": []}
+        for name in ("Rate", "Growth")
+    ]
+    graph["nodes"] += names
+    graph["edges"].append(link("n:Rate", "c:In!A1", "name"))
+    page = report(graph, language=language)
+    title = {"en": "On no sheet", "fr": "Hors des feuilles"}[language]
+    page.locator("#graph .flow-card", has_text=title).click()
+    expect(page.locator("#node-list strong")).to_have_text(["Rate", "Growth"])
+    chosen = page.locator("#filter-sheet option:checked")
+    expect(chosen).to_have_text(f"{title} (2)")
+    # With what they feed, as a sheet is drawn.
+    expect_drawn(page, ["Growth", "In!A1", "Rate"])
+
+
+@pytest.mark.parametrize("formulas", [40, 45])
+def test_a_large_sheet_keeps_the_cells_it_reads_elsewhere(report, formulas):
+    nodes = [cell("A1", "Inputs", kind="input", formula=None)]
+    nodes += [cell(f"B{row}", "Big") for row in range(1, formulas + 1)]
+    edges = [link("c:Inputs!A1", node["id"]) for node in nodes[1:]]
+    page = report({"nodes": nodes, "edges": edges, "meta": {}})
+    page.locator("#filter-sheet").select_option("Big")
+    expect(page.locator("#graph .flow-card")).to_have_count(41)
+    expect(page.locator(".flow-card.outside strong")).to_have_text("Inputs!A1")
+    expect(page.locator("#graph-notice")).to_be_visible(visible=formulas > 40)
+
+
+def test_neighbours_left_out_of_a_sheet_are_counted(report):
+    inputs = [cell(f"A{row}", "Inputs", formula=None) for row in range(1, 31)]
+    totals = [cell(f"B{row}", "Big") for row in range(1, 46)]
+    # The first input feeds every total, the others one each.
+    edges = [link(inputs[0]["id"], total["id"]) for total in totals]
+    edges += [link(i["id"], t["id"]) for i, t in zip(inputs[1:], totals, strict=False)]
+    page = report({"nodes": [*inputs, *totals], "edges": edges, "meta": {}})
+    page.locator("#filter-sheet").select_option("Big")
+    outside = page.locator(".flow-card.outside strong")
+    expect(outside).to_have_count(12)
+    expect(outside.filter(has_text=re.compile("^Inputs!A1$"))).to_have_count(1)
+    notice = page.locator("#graph-notice")
+    expect(notice).to_contain_text("40 of 45 nodes drawn")
+    expect(notice).to_contain_text("Linked nodes outside this sheet not drawn: 18.")
+
+
 def test_cards_never_cover_each_other_and_stay_in_the_frame(report):
     page = report(large(), at="#node=c%3AOut%21A7")
     page.locator("#filter-sheet").select_option("Out")
-    expect(page.locator("#graph .flow-card")).to_have_count(40)
+    expect(page.locator("#graph .flow-card")).to_have_count(52)
     expect(page.locator(".react-flow__node.selected")).to_have_count(0)
 
     # The view is fitted in a later frame: wait for it, as a reader would.
@@ -356,6 +403,26 @@ def test_what_is_copied_is_exact(report, small, refused):
     assert formula == '=In!A1*LET(x,"<tag>&value",2)'
     assert value == "2"
     assert address == page.url and address.endswith("#node=c%3AOut%21A1")
+
+
+def test_the_link_of_a_node_is_its_own_wherever_the_page_went(report, small):
+    small["meta"] = {"workbookContext": {"sheets": [{"name": "Out"}]}}
+    page = report(small, at="#node=c%3AOut%21A1")
+    node = page.url
+    for leave in ("See sheet", "Analysis coverage"):
+        page.locator("main").get_by_role("link", name=leave).click()
+        page.wait_for_url(lambda url: "node=" not in url)
+        page.evaluate(
+            """() => Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: {writeText: async text => { window.copied = text; }}})"""
+        )
+        copies = page.locator("#record details", has_text="Copy and share")
+        copies.evaluate("details => { details.open = true; }")
+        page.locator("#record [data-copy-link]").click()
+        page.wait_for_function("window.copied != null")
+        assert page.evaluate("window.copied") == node
+        page.evaluate("window.copied = null")
 
 
 def test_the_graph_is_saved_as_a_picture_of_what_is_on_screen(report, small, tmp_path):

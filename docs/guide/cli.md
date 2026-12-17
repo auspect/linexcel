@@ -401,8 +401,8 @@ It does not guarantee selective loading or a fixed reduction in memory use.
 Dynamic references and truncated traces can omit dependencies from the graph;
 check the report's warnings.
 
-To explore a complete report one worksheet at a time, use its
-[Graph sheet selector](html.md#focus-on-a-worksheet). That is a display filter,
+To explore a complete report one worksheet at a time, choose
+the sheet [above its graph](html.md#focus-on-a-worksheet). That is a display filter,
 not a CLI option for excluding worksheets from analysis.
 
 ## Watching it run

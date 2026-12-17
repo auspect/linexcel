@@ -92,7 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deprecated
 
-- Six names of the Python API still work and give a `DeprecationWarning` that names
+- Seven names of the Python API still work and give a `DeprecationWarning` that names
   what to use instead. linexcel 2.0 will remove them:
   - `LineageResult.engine`: read the values of `result.nodes`, or run
     `linexcel calc`.
@@ -103,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     of `ExecutionPolicy`. They are accepted but no longer do anything, as their
     warning says, for the reader they bounded is gone.
   - `linexcel.analyzer.inspect_workbook()`: run `linexcel inspect`.
+  - `linexcel.i18n.ui_payload()`: use `linexcel.i18n.Translator`.
 
 ### Removed
 
