@@ -111,10 +111,17 @@ def render_html(
     tr = Translator(language)
     page = _Page(graph, title, tr)
     code, digest = _script()
+    data = page.data()
+    # Elements from the start, inert until the script shows one: HTML that the
+    # script would read as text and write as HTML could hide an injection.
+    records = "".join(
+        f"<template>{node.pop('record')}</template>" for node in data["nodes"]
+    )
     body = (
         f"<style>{_style()}</style>{page.html()}"
+        f'<div id="records" hidden>{records}</div>'
         f'<script type="application/json" id="lineage-data">'
-        f"{_safe_json(page.data())}</script><script>{code}</script>"
+        f"{_safe_json(data)}</script><script>{code}</script>"
     )
     if not full_document:
         return body
@@ -403,7 +410,7 @@ class _Page:
         return self.tr("Hors des feuilles", "On no sheet")
 
     def data(self) -> dict[str, Any]:
-        """What the script of the lineage reads."""
+        """What the script of the lineage reads, and the ``record`` of each node."""
         nodes = [self._node(node) for node in self.cells.nodes.values()]
         # As one reads the workbook; what is on no sheet comes last.
         ranks = {sheet: rank for rank, sheet in enumerate(self.cells.sheets)}

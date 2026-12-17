@@ -375,6 +375,16 @@ def test_cards_never_cover_each_other_and_stay_in_the_frame(report):
 # Taking something away --------------------------------------------------------------
 
 
+def test_a_text_on_several_lines_is_copied_as_the_workbook_holds_it(report):
+    page = report({"nodes": [cell("A1", value="a\r\nb")], "edges": [], "meta": {}})
+    page.locator("#node-list a").click()
+    expect(title(page)).to_contain_text("S!A1")
+    copies = page.locator("#record [data-copy]").evaluate_all(
+        "buttons => buttons.map(button => button.dataset.copy)"
+    )
+    assert "a\r\nb" in copies
+
+
 @pytest.mark.parametrize("refused", [False, True])
 def test_what_is_copied_is_exact(report, small, refused):
     page = report(small, at="#node=c%3AOut%21A1")

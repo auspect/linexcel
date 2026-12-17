@@ -211,16 +211,15 @@ def write_manifest(report: Path, content: dict | None = None) -> None:
 
 def report_content(report: Path) -> dict[str, bool]:
     """Record AI presence from the report without assuming a model run."""
-    page, separator, data = report.read_text(encoding="utf-8").partition(
-        '<script type="application/json" id="lineage-data">'
+    page, separator, records = report.read_text(encoding="utf-8").partition(
+        '<div id="records" hidden>'
     )
     if not separator:
         raise ValueError("Not a report of linexcel analyze")
-    nodes = json.JSONDecoder().raw_decode(data)[0]["nodes"]
     prose = '<div class="ai">'
     _before, _, images = page.partition('<section id="sheets">')
     return {
-        "aiNodeDocumentation": any(prose in node["record"] for node in nodes),
+        "aiNodeDocumentation": prose in records,
         "aiWorkbookOverview": '<section id="overview">' in page,
         "aiImageDescriptions": prose in images,
     }

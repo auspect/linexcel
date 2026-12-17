@@ -624,7 +624,7 @@ class Cells:
             text = json.dumps(value) if isinstance(value, (dict, list)) else str(value)
             found.append(("copy_value", text))
         buttons = "".join(
-            f'<button type="button" data-copy="{escape(text)}">'
+            f'<button type="button" data-copy="{_exact(text)}">'
             f"{self.tr.ui(key)}</button>"
             for key, text in found
         )
@@ -672,6 +672,12 @@ def _same(value: Any, saved: Any, date: str | None) -> bool:
     written = re.sub(r"(\.\d*?)0+$", r"\1", saved.replace("T", " ")).rstrip(".")
     epoch1904 = serial_to_date_text(value, True) == date
     return written.removesuffix(" 00:00:00") == shown(value, value, _MOMENT, epoch1904)
+
+
+def _exact(text: str) -> str:
+    """Escaped for an attribute that gives it back character for character."""
+    # A carriage return is read in a page as a line feed, unless it is spelt.
+    return escape(text).replace("\r", "&#13;")
 
 
 def _source_formula(node: dict) -> str | None:

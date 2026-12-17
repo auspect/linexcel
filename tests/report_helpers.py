@@ -27,6 +27,10 @@ def lineage(document):
         re.S,
     )
     data = json.loads(found[1])
+    held = document[: found.start()].partition('<div id="records" hidden>')[2]
+    records = re.findall("<template>(.*?)</template>", held, re.S)
+    for node, markup in zip(data["nodes"], records, strict=True):
+        node["record"] = markup
     data["nodes"] = {node["id"]: node for node in data["nodes"]}
     return data
 

@@ -1,14 +1,14 @@
 {
   "captured": "2026-12-17",
   "sources": {
-    "scripts/capture_viewer.py": "2307fbaece72fe74b9af76f905ed3074f72b08418cc9460007b7507b0d277dcc",
+    "scripts/capture_viewer.py": "135a6f74084b27a51fa6c786dd907dbba61b65fb606e3c7b744b8aa75ede1e44",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
-    "src/linexcel/viewer.py": "0c14a66096e313f02fe79252c958aa02f8ded916bcfc270bb31c7c70bf2d9c5f",
-    "src/linexcel/report_cells.py": "93ad787fa51ab6c7c617e1753fa15b4c58db9a012ad6cb0327a419c85331958b",
+    "src/linexcel/viewer.py": "1f57e414dbba5103983cac52b961ce19f75884ac160b75fa0ca05a35886f17ad",
+    "src/linexcel/report_cells.py": "986ea022302191e8e9129a5a9e4f8838db9cfcdca29c1d04d7ad9d9a1cf14dfd",
     "src/linexcel/report_table.py": "07f8ea459917f9739d0dbb897785c4983afab4188d64709ab84b5867f9fa26f6",
     "src/linexcel/assets/report.css": "f469855942d0227f982c426ffcf8f56d9e35def28be689a9662c085bd77a4e42",
     "src/linexcel/assets/report-graph.css": "66301dad1b918f34d85b784b636b7a57166abb2788436d05e27617d0b1290b68",
-    "src/linexcel/assets/report-graph.js": "61d014deb7a3e64943d1e9e075a8ccb4fb143504946be24889b73b34c2799eaa",
+    "src/linexcel/assets/report-graph.js": "43589063aa71f43e3464e80a2dd7ca5b000ee336c9b9365145fb5bea1b3a69a5",
     "src/linexcel/i18n.py": "3a6ea46b6442ebf7db671b0766c12d3da9fdcb49f7142326375c54c421eed2dc"
   },
   "images": {
@@ -24,8 +24,8 @@
     "viewer_sheets_context.png": "bd559ccb86867f9bb0ad2a14e102d9a7974570a99f541a7df596ce6d905353d7"
   },
   "report": {
-    "path": "validation_screenshots/retire-viewer/manual-4/validate_out_en.html",
-    "sha256": "da201f9d073e7e23aa4db3341debaf3e560d93ef5b4f3220c583653953539c6e"
+    "path": "validation_screenshots/retire-viewer/manual-5/validate_out_en.html",
+    "sha256": "c51823ef4b5992bbf5c5e597fd9ac70eb0592929288d61635911b8abaad59492"
   },
   "viewport": {
     "width": 1440,

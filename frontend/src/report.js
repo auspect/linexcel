@@ -15,6 +15,8 @@ const OUTSIDE = 12; // Cards of other sheets beside those of a large one.
 const PAGE = 50;
 const NO_SHEET = ":none"; // The filter for nodes on no sheet; no sheet is named so.
 const nodes = new Map(data.nodes.map((node) => [node.id, node]));
+// One for each node, in the same order, written and escaped by viewer.py.
+const records = new Map(data.nodes.map((node, at) => [node.id, $("records").children[at]]));
 const links = { sources: new Map(), uses: new Map() };
 for (const [source, target, kind] of data.edges) {
   for (const [side, at, other] of [["sources", target, source], ["uses", source, target]]) {
@@ -343,9 +345,7 @@ function show() {
     } else link.removeAttribute("aria-current");
   }
   const record = $("record");
-  // Written and escaped by viewer.py, with the rest of the page.
-  record.innerHTML = node ? node.record : "";
-  if (!node) record.append($("placeholder").content.cloneNode(true));
+  record.replaceChildren((records.get(selected) || $("placeholder")).content.cloneNode(true));
   record.scrollTop = 0;
   record
     .querySelector(".relations")
