@@ -48,7 +48,7 @@ deletes it.
 `meta.execution.error` then holds the `message`, the `limit` and its `value`, and
 in `retry` the command to run next, which allows more. It is empty when no
 command can do better. `linexcel analyze` writes no report when it would be empty; the
-Python result has no nodes then. A completed analysis returned its graph; it does not mean
+Python result has no nodes then, and a `RuntimeWarning` says which limit to raise. A completed analysis returned its graph; it does not mean
 that every formula was calculated, nor that its values match Excel.
 
 `ExecutionPolicy(isolated=False)` works in the process of the caller, without

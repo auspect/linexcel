@@ -5,8 +5,11 @@ import json
 import os
 import subprocess
 import sys
+import time
+import warnings
 
 import pytest
+from openpyxl import Workbook
 
 from linexcel import ExecutionPolicy, analyze
 from linexcel.contract import Code, QueryError
@@ -226,3 +229,91 @@ def test_cancelled_cli_does_not_start_optional_work(monkeypatch, tmp_path):
         )
         == 130
     )
+
+
+def _one_sheet():
+    book = Workbook()
+    for row in range(1, 10):
+        book.active.cell(row, 1, row)
+        book.active.cell(row, 2, f"=A{row}*2")
+    stream = io.BytesIO()
+    book.save(stream)
+    return stream.getvalue()
+
+
+def test_a_limit_that_leaves_nothing_warns_and_its_advice_works(monkeypatch):
+    """The result has no nodes, as before: nobody should take it for a report."""
+    from linexcel import file_index
+
+    data = _one_sheet()
+    with monkeypatch.context() as late:
+        # The build has 84 of the 120 seconds: they are gone when it starts.
+        late.setattr(file_index, "wall_clock", lambda: time.time() - 80)
+        with pytest.warns(RuntimeWarning) as record:
+            result = analyze(data, "long.xlsx")
+    assert result.nodes == []
+    assert result.graph["meta"]["execution"]["status"] == "timed_out"
+    (found,) = record
+    said = str(found.message)
+    assert found.filename == __file__
+    assert "long.xlsx" in said and "no nodes" in said and "120 s" in said
+    # Spelled as Python does: no option of the command line.
+    assert "ExecutionPolicy(seconds=3600)" in said and "--" not in said
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        again = analyze(data, "long.xlsx", execution=ExecutionPolicy(seconds=3600))
+    assert again.stats["totalFormulas"] == 9
+
+
+@pytest.mark.parametrize(
+    "given, retry, said",
+    [
+        (128, None, "leave memory_mb out of ExecutionPolicy"),
+        (None, 4_096, "ExecutionPolicy(memory_mb=4096)"),
+        (4_096, False, "ExecutionPolicy(memory_mb=4096) allowed"),
+    ],
+)
+def test_the_warning_about_memory_says_what_allows_more(
+    monkeypatch, given, retry, said
+):
+    from dataclasses import replace
+
+    from linexcel.contract import Code, QueryError
+    from linexcel.file_index import FileIndexes
+
+    def short_of_memory(files, index, question):
+        more = replace(files.request, memory_mb=retry or None)
+        raise QueryError(
+            "analyze",
+            Code.LIMIT,
+            "The calculation needed more memory than allowed.",
+            "calculation",
+            limit="--memory-mb",
+            value=given or 2_048,
+            unit="MiB",
+            retry=None if retry is False else more,
+        )
+
+    monkeypatch.setattr(FileIndexes, "report", short_of_memory)
+    with pytest.warns(RuntimeWarning) as record:
+        analyze(_one_sheet(), execution=ExecutionPolicy(memory_mb=given))
+    (found,) = record
+    assert said in str(found.message)
+    assert ("again" in str(found.message)) is (retry is not False)
+
+
+def test_a_limit_that_leaves_a_graph_does_not_warn(monkeypatch):
+    """What is missing from it is in its own warnings, as before."""
+    from linexcel.file_index import FileIndexes
+
+    inner = FileIndexes._calculated
+
+    def no_time(files, index, question):
+        return inner(files, index, {**question, "until": 0, "stepsUntil": 0})
+
+    monkeypatch.setattr(FileIndexes, "_calculated", no_time)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = analyze(_one_sheet())
+    assert result.graph["meta"]["execution"]["status"] == "timed_out"
+    assert result.nodes

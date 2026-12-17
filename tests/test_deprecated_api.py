@@ -178,7 +178,8 @@ def test_memory_retries_show_saved_values_when_calculating_takes_too_much(monkey
     assert (left["phase"], left["reason"]) == ("results", "memory_limit")
 
     asked.clear()
-    result = analyze(workbook(SMALL), execution=ExecutionPolicy())
+    with pytest.warns(RuntimeWarning, match="Out of memory"):
+        result = analyze(workbook(SMALL), execution=ExecutionPolicy())
     assert asked == [(None, False)] and result.nodes == []
 
 
