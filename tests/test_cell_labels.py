@@ -1,26 +1,14 @@
 """Labels remain source-checkable without calling a model or loading a sheet."""
 
-import json
-import zipfile
-from xml.etree import ElementTree as ET
-
 import pytest
 from openpyxl import Workbook
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.table import Table
 
-from linexcel.ai_validation import validate_documentation
-from linexcel.aidoc import build_dossier
-from linexcel.cell_labels import (
-    MAX_LABEL_CHARS,
-    SCAN_DISTANCE,
-    CellLabelIndex,
-    enrich_graph_labels,
-)
+from linexcel.cell_labels import MAX_LABEL_CHARS, SCAN_DISTANCE, CellLabelIndex
 from linexcel.doc_evidence import cell_label_evidence
 from linexcel.lazy import _id
 from linexcel.lazy_store import WorkbookIndex, build_index
-from linexcel.web_ai import _node
 
 
 def test_nearest_text_skips_blank_gaps_numbers_and_preserves_accents():
@@ -133,51 +121,6 @@ def fixture_book(tmp_path):
     return path
 
 
-def test_batch_and_immutable_index_share_labels_and_dossier_claims(tmp_path):
-    path = fixture_book(tmp_path)
-    nodes = [
-        dict(
-            id="Fiscalité!B2", kind="cell", sheet="Fiscalité", addr="B2", formula="=2*3"
-        ),
-        dict(
-            id="Fiscalité!D5", kind="cell", sheet="Fiscalité", addr="D5", formula="=B2"
-        ),
-    ]
-    enrich_graph_labels(path.read_bytes(), nodes)
-    db = tmp_path / "index.sqlite"
-    build_index(path, db)
-    with WorkbookIndex(db) as index:
-        for node in nodes:
-            lazy = index.node(_id(node["sheet"], node["addr"]))
-            assert lazy["cellLabels"] == node["cellLabels"]
-            assert _node(lazy)["cell_labels"] == cell_label_evidence(node)
-        section = next(
-            x for x in nodes[1]["cellLabels"] if x["text"] == "Résultat consolidé"
-        )
-        assert (section["method"], section["role"], section["merged_range"]) == (
-            "merged_heading",
-            "section",
-            "A4:D4",
-        )
-        assert (section["distance"], section["blank_gap"]) == (1, 0)
-        evidence = cell_label_evidence(nodes[1])
-        assert section in evidence["labels"]
-    dossier = build_dossier(dict(nodes=nodes, edges=[]), nodes[0]["id"])
-    text = "Le libellé du classeur est « Impôt différé »."
-    claims = [
-        dict(
-            statement=text,
-            classification="fact",
-            evidence=[
-                dict(pointer="/cell_labels/labels/2/text", value="Impôt différé")
-            ],
-        )
-    ]
-    response = text + "\n```json_claims\n" + json.dumps(claims) + "\n```"
-    report = validate_documentation(response, dossier)
-    assert report["factual_review"]["counts"]["supported"] == 1
-
-
 @pytest.mark.parametrize("direction", ["left", "above"])
 def test_blank_run_stops_at_section_boundary_and_numbers_break_the_run(direction):
     def point(distance):
@@ -239,33 +182,6 @@ def test_aligned_merged_heading_remains_a_row_or_column_header(direction):
         index.close()
 
 
-@pytest.mark.parametrize("occupied", [0, "=1", "#N/A"])
-def test_batch_and_lazy_preserve_occupied_cells_when_counting_blank_runs(
-    tmp_path, occupied
-):
-    book = Workbook()
-    sheet = book.active
-    sheet["A1"] = "Taxe"
-    sheet["A2"] = 0
-    sheet["A5"] = occupied
-    sheet["A7"] = "=A2+2"
-    path = tmp_path / "gaps.xlsx"
-    book.save(path)
-    node = dict(kind="cell", sheet="Sheet", addr="A7")
-    enrich_graph_labels(path.read_bytes(), [node])
-    label = node["cellLabels"][0]
-    assert (label["text"], label["method"], label["distance"], label["blank_gap"]) == (
-        "Taxe",
-        "above_text",
-        6,
-        3,
-    )
-    db = tmp_path / "gaps.sqlite"
-    build_index(path, db)
-    with WorkbookIndex(db) as index:
-        assert index.node("Sheet!A7")["cellLabels"] == node["cellLabels"]
-
-
 def test_bounded_untrusted_text_and_old_graphs():
     evidence = cell_label_evidence(
         dict(
@@ -310,39 +226,3 @@ def test_existing_version_two_index_keeps_working_without_merge_metadata(tmp_pat
     with WorkbookIndex(db) as index:
         node = index.node(_id("Fiscalité", "B2"))
         assert any(label["text"] == "Impôt différé" for label in node["cellLabels"])
-
-
-@pytest.mark.parametrize("storage", ["s", "str"])
-def test_source_string_storage_and_ooxml_escapes_agree_in_batch_and_lazy(
-    tmp_path, storage
-):
-    path = fixture_book(tmp_path)
-    with zipfile.ZipFile(path) as archive:
-        parts = {name: archive.read(name) for name in archive.namelist()}
-    root = ET.fromstring(parts["xl/worksheets/sheet1.xml"])
-    cell = next(
-        c for c in root.findall("{*}sheetData/{*}row/{*}c") if c.get("r") == "A2"
-    )
-    namespace = cell.tag.rsplit("}", 1)[0] + "}"
-    for child in list(cell):
-        cell.remove(child)
-    cell.set("t", storage)
-    ET.SubElement(cell, namespace + "v").text = (
-        "0" if storage == "s" else "Imp_x00F4_t différé"
-    )
-    if storage == "s":
-        parts["xl/sharedStrings.xml"] = (
-            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            "<si><r><t>Imp_x00F4_t</t></r><r><t> différé</t></r></si></sst>"
-        ).encode()
-    parts["xl/worksheets/sheet1.xml"] = ET.tostring(root)
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, payload in parts.items():
-            archive.writestr(name, payload)
-    node = dict(kind="cell", sheet="Fiscalité", addr="B2")
-    enrich_graph_labels(path.read_bytes(), [node])
-    assert any(label["text"] == "Impôt différé" for label in node["cellLabels"])
-    db = tmp_path / "index.sqlite"
-    build_index(path, db)
-    with WorkbookIndex(db) as index:
-        assert index.node(_id("Fiscalité", "B2"))["cellLabels"] == node["cellLabels"]

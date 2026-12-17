@@ -296,7 +296,7 @@ class TestChainedQueries:
             'shared Raw = Excel.CurrentWorkbook(){[Name="T"]}[Content];\n'
             "shared Clean = Table.SelectRows(Raw, each true);"
         )
-        monkeypatch.setattr(analyzer, "read_queries", _queries_from(section))
+        monkeypatch.setattr("linexcel.powerquery.read_queries", _queries_from(section))
         # The patched query reader belongs to this process, not an isolated worker.
         graph = analyzer.analyze_workbook(
             plain_workbook(), "main.xlsx", execution=ExecutionPolicy(isolated=False)
@@ -309,7 +309,7 @@ class TestChainedQueries:
         from linexcel import analyzer
 
         section = "section Section1;\nshared Sales = 1;\nshared sales = 2;"
-        monkeypatch.setattr(analyzer, "read_queries", _queries_from(section))
+        monkeypatch.setattr("linexcel.powerquery.read_queries", _queries_from(section))
         graph = analyzer.analyze_workbook(
             plain_workbook(), "main.xlsx", execution=ExecutionPolicy(isolated=False)
         )["graph"]
@@ -323,7 +323,7 @@ class TestChainedQueries:
             "section Section1; shared Sales = 1; shared sales = 2; "
             "shared Upper = Sales; shared Lower = sales;"
         )
-        monkeypatch.setattr(analyzer, "read_queries", _queries_from(section))
+        monkeypatch.setattr("linexcel.powerquery.read_queries", _queries_from(section))
         graph = analyzer.analyze_workbook(
             plain_workbook(), "main.xlsx", execution=ExecutionPolicy(isolated=False)
         )["graph"]

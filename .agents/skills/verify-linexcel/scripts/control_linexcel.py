@@ -100,6 +100,14 @@ def placeholders(run: str) -> dict[str, str]:
     }
 
 
+#: The commands whose files go to the user's ~/.linexcel by default.
+KEEPS_FILES = {
+    *("library", "doctor", "session-link", "analyze"),
+    *("inspect", "index", "sheets", "cell", "trace", "links"),
+    *("calc", "risks", "diff"),
+}
+
+
 def expand(run: str, text: str) -> str:
     for key, value in placeholders(run).items():
         text = text.replace("{" + key + "}", value)
@@ -129,6 +137,7 @@ def process_alive(pid: int) -> bool:
             ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
             capture_output=True,
             text=True,
+            errors="replace",  # tasklist writes in the console code page
         )
         return f'"{pid}"' in out.stdout
     try:
@@ -371,7 +380,7 @@ def cmd_cli(args) -> int:
         raise ControlError("give the linexcel arguments after `--`")
     if arguments[0] in {"serve"}:
         raise ControlError("start servers with `launch`, which records what to stop")
-    if arguments[0] in {"library", "doctor", "session-link"} and not any(
+    if arguments[0] in KEEPS_FILES and not any(
         a == "--data-dir" or a.startswith("--data-dir=") for a in arguments
     ):
         # The default data directory is the user's real ~/.linexcel.

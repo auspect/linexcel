@@ -10,10 +10,9 @@ from importlib.metadata import version
 
 import formualizer as fz
 import pytest
+from calculated import Calculated
 from openpyxl import Workbook
 from packaging.version import Version
-
-from linexcel.engine import _open_workbook
 
 FORMUALIZER_VERSION = Version(version("formualizer"))
 
@@ -32,11 +31,7 @@ def _evaluate_workbook(cells, mode):
     stream = io.BytesIO()
     book.save(stream)
     data = stream.getvalue()
-    engine = (
-        fz.Workbook.from_bytes(data)
-        if mode == "native"
-        else _open_workbook(data, parallel=False)
-    )
+    engine = fz.Workbook.from_bytes(data) if mode == "native" else Calculated(data)
     engine.evaluate_all()
     return engine
 
@@ -188,11 +183,7 @@ def _saved_dynamic_spill():
 
 def test_saved_dynamic_spill_recalculates(mode):
     data = _saved_dynamic_spill()
-    engine = (
-        fz.Workbook.from_bytes(data)
-        if mode == "native"
-        else _open_workbook(data, parallel=False)
-    )
+    engine = fz.Workbook.from_bytes(data) if mode == "native" else Calculated(data)
     engine.evaluate_all()
 
     assert [engine.get_value("S", row, 1) for row in (1, 2, 3)] == [1, 2, 3]
@@ -242,6 +233,11 @@ def test_runtime_cycle_detection_evaluates_untaken_if_loop_and_stamps_live_loop(
         },
         mode,
     )
+    if mode == "linexcel":
+        # The index sees the circle in the formulas, whichever branch is taken.
+        for column in (1, 2, 3, 4):
+            assert "Circular" in engine.why("S", 1, column)
+        return
     assert engine.get_value("S", 1, 1) == 10.0
     assert engine.get_value("S", 1, 2) == pytest.approx(11.0)
     assert engine.get_value("S", 1, 3) == {"type": "Error", "kind": "Circ"}

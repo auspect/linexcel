@@ -6,6 +6,7 @@ the declared OOXML table, independently of saved values or formula results.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
@@ -15,17 +16,27 @@ from linexcel.refs import Rect, parse_ref, split_sheet_prefix
 
 MAX_TABLE_PART_BYTES = 4 * 1024 * 1024
 
+#: What Excel leaves of a reference: ``#REF!A1`` when its sheet is deleted,
+#: ``Data!#REF!`` when its cells are. What follows the error names nothing.
+_PLACE = r"(?:#REF!|[$\w.\\]+\#?)"
+_LOST = re.compile(rf"#REF!{_PLACE}?(?::{_PLACE})*")
+_QUOTED_SHEET = re.compile(r"'(?:[^']|'')*'!")
+
 
 def formula_tokens(formula: str):
     """Keep escaped table brackets and spill suffixes literal for openpyxl.
 
     Reversible placeholders affect tokenization only; returned tokens retain
     the exact input spelling, including text literals and external references.
+
+    A reference that Excel lost is one ``ERROR`` operand, however it is written:
+    the ``A1`` of ``#REF!A1`` is no cell of this sheet. See ``native_error``.
     """
     marker = "_linexcel_literal_bracket_"
     while marker in formula:
         marker += "_"
     protected = []
+    lost = []
     index = 0
     depth = 0
     while index < len(formula):
@@ -54,6 +65,11 @@ def formula_tokens(formula: str):
                 protected.append(formula[index : index + 2])
                 index += 2
                 continue
+        if not depth and (found := _LOST.match(formula, index)):
+            lost.append(found[0])
+            protected.append("#REF!")
+            index = found.end()
+            continue
         if character == "[":
             depth += 1
         elif character == "]":
@@ -76,7 +92,22 @@ def formula_tokens(formula: str):
             .replace(marker + "close", "']")
             .replace(marker + "spill", "#")
         )
+        if token.type != "OPERAND" or token.subtype not in {"ERROR", "RANGE"}:
+            continue
+        quoted = _QUOTED_SHEET.match(token.value)
+        sheet = quoted[0] if quoted else ""
+        place = token.value[len(sheet) :]
+        if re.search(r"(?<!')#REF!", place):
+            token.subtype = "ERROR"
+            if lost and "[#REF!" not in place:
+                token.value = sheet + place.replace("#REF!", lost.pop(0), 1)
     return tokens
+
+
+def native_error(token) -> str:
+    """What an engine reads for a token: the error alone for a lost reference."""
+    lost = token.subtype == "ERROR" and "#REF!" in token.value
+    return "#REF!" if lost else token.value
 
 
 class TableReferenceError(ValueError):
@@ -231,144 +262,9 @@ def resolve_table_reference(
     return _resolve_table_reference(lookup, text, sheet, row, column)
 
 
-def batch_table_resolver(data: bytes):
-    """Read declared table metadata once, sharing the indexed resolver semantics."""
-    import hashlib
-    import io
-    import zipfile
-    from collections import defaultdict
-
-    from linexcel.loader import _parse_sheet_targets
-    from linexcel.tables import _part_rels
-
-    names, sheets = defaultdict(list), defaultdict(list)
-    metadata_error = None
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        paths = _parse_sheet_targets(
-            archive.read("xl/workbook.xml").decode("utf-8"),
-            archive.read("xl/_rels/workbook.xml.rels").decode("utf-8"),
-        )
-        digest = hashlib.sha256(data).hexdigest()
-        for sheet, part in paths.items():
-            for table_part in _part_rels(archive, part, kind="table").values():
-                try:
-                    table = read_table(archive, table_part, sheet, digest)
-                except (KeyError, ValueError, ET.ParseError) as exc:
-                    metadata_error = str(exc)
-                    continue
-                names[table["name"].casefold()].append(table)
-                sheets[sheet.casefold()].append(table)
-
-    def lookup(name, sheet, row, column):
-        if metadata_error:
-            raise TableReferenceError("table_metadata_invalid", metadata_error)
-        if name:
-            return names.get(name.casefold(), [])
-        return [
-            table
-            for table in sheets.get((sheet or "").casefold(), [])
-            if row is not None
-            and column is not None
-            and table["bounds"][0] <= row <= table["bounds"][2]
-            and table["bounds"][1] <= column <= table["bounds"][3]
-        ][:2]
-
-    def resolve(text, sheet, row=None, column=None):
-        _prefix, body = split_sheet_prefix(text)
-        if "[" not in body and body.casefold() not in names:
-            return None
-        return _resolve_table_reference(lookup, text, sheet, row, column)
-
-    return resolve, tuple(names)
-
-
 #: Refusals about the row of the cell holding the formula: another cell of the
 #: same copied formula may still resolve a reference that names its table.
 _ROW_REFUSALS = frozenset({"table_row_unavailable", "table_disjoint_rows"})
-
-#: Separate runs of rows one copied formula may read down one column span.
-#: Past it they are read as one range, from the first row to the last.
-MAX_ROW_RUNS = 8
-
-
-def _reads_its_cell(text: str) -> tuple[bool, bool]:
-    """Whether a table reference depends on the cell that holds it, and
-    whether it names its table.
-
-    It depends on the cell when it names no table, which means the table the
-    cell is in, or when it asks for the current row.
-    """
-    _prefix, body = split_sheet_prefix(text)
-    opening = body.find("[")
-    if opening <= 0:
-        return opening == 0, False
-    try:
-        parts, _separators, _end = _bracket(body, opening)
-    except TableReferenceError:
-        return False, True
-    return (
-        any(special and value.casefold() == "#this row" for value, special in parts),
-        True,
-    )
-
-
-def member_rectangles(
-    resolve, text: str, sheet: str, cells
-) -> tuple[list[Rect], bool] | None:
-    """What one table reference reads for the cells holding one copied formula.
-
-    ``resolve`` comes from ``batch_table_resolver``; ``cells`` are the
-    ``(row, column)`` positions of the formula. Returns ``None`` when ``text``
-    is not a table reference. Otherwise the rectangles read and whether every
-    cell resolved the reference.
-
-    The rectangles are merged down each column span where their rows touch.
-    More than ``MAX_ROW_RUNS`` separate runs down one span are read as one
-    range from the first row to the last, as a copied A1 reference is read
-    over the box of its cells: one precedent per row would bury the graph.
-
-    A refusal that cannot depend on the cell is asked about once. Which table
-    an unnamed reference means, and which row a current-row reference reads,
-    depend on the cell: after such a refusal the other cells are still asked.
-    The result is then incomplete, with what the other cells resolved.
-    """
-    reads_its_cell, names_its_table = _reads_its_cell(text)
-    if not reads_its_cell:
-        try:
-            selection = resolve(text, sheet)
-        except TableReferenceError:
-            return [], False
-        return None if selection is None else ([selection.rectangle], True)
-    found: set[Rect] = set()
-    complete = True
-    for row, column in cells:
-        try:
-            selection = resolve(text, sheet, row, column)
-        except TableReferenceError as error:
-            complete = False
-            if names_its_table and error.code not in _ROW_REFUSALS:
-                # The table or the column is refused, whatever the cell.
-                break
-            continue
-        if selection is None:
-            return None
-        found.add(selection.rectangle)
-    spans: dict[tuple[str | None, int, int], list[Rect]] = {}
-    for rect in sorted(found, key=lambda r: (r.sheet, r.c1, r.c2, r.r1, r.r2)):
-        runs = spans.setdefault((rect.sheet, rect.c1, rect.c2), [])
-        if runs and rect.r1 <= runs[-1].r2 + 1:
-            last = runs[-1]
-            runs[-1] = Rect(
-                last.sheet, last.r1, last.c1, max(last.r2, rect.r2), last.c2
-            )
-        else:
-            runs.append(rect)
-    merged: list[Rect] = []
-    for (span_sheet, c1, c2), runs in spans.items():
-        if len(runs) > MAX_ROW_RUNS:
-            runs = [Rect(span_sheet, runs[0].r1, c1, runs[-1].r2, c2)]
-        merged.extend(runs)
-    return merged, complete
 
 
 def _resolve_table_reference(lookup, text, sheet, row, column):

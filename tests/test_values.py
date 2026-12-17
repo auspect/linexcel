@@ -2,19 +2,21 @@
 
 import datetime
 import io
-import json
+from functools import partial
 from typing import Any
 
 import formualizer as fz
 import pytest
 from openpyxl import Workbook
 
+from linexcel import ExecutionPolicy
 from linexcel.analyzer import analyze_workbook
-from linexcel.decompose import SCRATCH_SENTINEL, _collect_step_exprs, _render_expr
-from linexcel.graph import _spread_cells
-from linexcel.loader import CachedValues, load_cached_values
-from linexcel.resolver import _Budget, _is_volatile, _ValueResolver
+from linexcel.decompose import _collect_step_exprs, _render_expr
 from linexcel.values import serial_to_date_text
+
+# The graph is what is tested here, not the process that builds it.
+here = ExecutionPolicy(isolated=False)
+analyze_workbook = partial(analyze_workbook, execution=here)
 
 SHEET = "S"
 
@@ -64,69 +66,13 @@ class _StubEngine:
         return self._evaluated.get((sheet, row, col))
 
 
-def resolver_for(
-    engine_values: dict,
-    cached: CachedValues,
-    warnings: list,
-    *,
-    evaluated: dict[tuple[str, int, int], Any] | None = None,
-    engine_alive: bool = True,
-) -> _ValueResolver:
-    resolver = _ValueResolver(
-        _StubEngine(engine_values, evaluated=evaluated),
-        {SHEET},
-        cached,
-        warnings,
-        _Budget(0),
-        scratch_ready=False,
-        engine_alive=engine_alive,
-    )
-    return resolver
-
-
-@pytest.mark.parametrize("stored_hour", [0, 12, 13])
-def test_datetime_object_verdict_survives_resolver_serialization(stored_hour):
-    raw = datetime.datetime(2026, 8, 7, 12)
-    stored = datetime.datetime(2026, 8, 7, stored_hour)
-    warnings = []
-    resolver = resolver_for(
-        {(SHEET, 1, 1): raw},
-        CachedValues({(SHEET, 1, 1): stored}, {(SHEET, 1, 1)}, False),
-        warnings,
-    )
-    fields = resolver.describe(SHEET, 1, 1)
-    assert fields["value"] == "2026-08-07 12:00:00"
-    assert fields["valueDate"] == "2026-08-07"
-    assert fields["cachedAgreement"] == ("same" if stored_hour == 12 else "differ")
-    assert bool(warnings) == (stored_hour != 12)
-    if warnings:
-        assert "2026-08-07 12:00:00" in warnings[0]
-        assert "differs from file value" in warnings[0]
-
-
-@pytest.mark.parametrize("microseconds", [0, 400, 500, 501, 1000])
-def test_time_rounding_verdict_survives_resolver_serialization(microseconds):
-    raw = datetime.time(12, microsecond=microseconds)
-    stored = datetime.time(12)
-    warnings = []
-    resolver = resolver_for(
-        {(SHEET, 1, 1): raw},
-        CachedValues({(SHEET, 1, 1): stored}, {(SHEET, 1, 1)}, False),
-        warnings,
-    )
-    fields = resolver.describe(SHEET, 1, 1)
-    assert fields["value"] == raw.isoformat()
-    assert fields["valueDate"] == raw.isoformat()
-    assert fields["cachedAgreement"] == ("same" if microseconds <= 500 else "differ")
-    assert bool(warnings) == (microseconds > 500)
-
-
 class TestGuardedErrors:
-    def test_native_missing_sheet_guard_evaluates_the_second_argument(self):
+    def test_a_guard_does_not_hide_a_missing_sheet(self):
+        """What the file does not hold is refused, whatever would be made of it."""
         graph = graph_of({"A1": "=IFERROR(NOSHEET!A1, 456)"})
         node = node_of(graph, "c:S!A1")
-        assert node["value"] == 456
-        assert node["valueSource"] == "engine"
+        assert node["value"] is None
+        assert "NOSHEET!A1" in node["notCalculated"]
 
     def test_native_error_guard_is_evaluated_by_the_engine(self):
         graph = graph_of({"A1": "=IFERROR(1/0, 42)"})
@@ -144,11 +90,9 @@ class TestGuardedErrors:
         assert node_of(graph, "c:S!A1")["value"] == 99
 
     def test_unguarded_missing_sheet_does_not_break_the_analysis(self):
-        """The native engine reports an unresolved sheet as Excel's #REF! value."""
-        graph = graph_of({"A1": "=NOSHEET!A1"})
-        node = node_of(graph, "c:S!A1")
-        assert node["value"] == "#REF!"
-        assert node["valueSource"] == "engine"
+        graph = graph_of({"A1": "=NOSHEET!A1", "B1": "=1+1"})
+        assert "NOSHEET!A1" in node_of(graph, "c:S!A1")["notCalculated"]
+        assert node_of(graph, "c:S!B1")["value"] == 2
 
 
 class TestResilience:
@@ -254,8 +198,9 @@ class TestChainedRefs:
         # Inputs!A1:A7 = 10 + 20 + 30 + 200 + 42 + 456 + 230, the guarded A6
         # contributing the value of its fallback branch
         node = node_of(self.graph(), "c:Calc!B1")
-        assert node["value"] == 988
-        assert node["valueSource"] == "engine"
+        # A6 reads a missing sheet: the sum is refused, not short of it.
+        assert node["value"] is None
+        assert "NOSHEET" in node["notCalculated"].upper()
 
     def test_cross_sheet_reference_to_a_guarded_formula(self):
         node = node_of(self.graph(), "c:Calc!C1")
@@ -264,8 +209,8 @@ class TestChainedRefs:
 
     def test_division_by_a_chained_range_sum(self):
         node = node_of(self.graph(), "c:Calc!C2")
-        assert node["value"] == pytest.approx(100 / 988, abs=1e-6)
-        assert node["valueSource"] == "engine"
+        assert node["value"] is None
+        assert "NOSHEET" in node["notCalculated"].upper()
 
     def test_guard_reading_a_cell_that_holds_an_error(self):
         # Errors!A1 is =1/0: the error travels to A3, whose guard catches it
@@ -294,10 +239,10 @@ class TestChainedRefs:
         # a reader of the report must never see that object rather than #DIV/0!
         assert node_of(self.graph(), "c:Errors!A1")["value"] == "#DIV/0!"
 
-    def test_the_unguarded_broken_reference_reports_ref_error(self):
+    def test_the_unguarded_broken_reference_says_what_is_missing(self):
         node = node_of(self.graph(), "c:Errors!A2")
-        assert node["value"] == "#REF!"
-        assert node["valueSource"] == "engine"
+        assert node["value"] is None
+        assert "Unresolved dependency" in node["notCalculated"]
 
     def test_a_self_referencing_formula_does_not_crash(self):
         # =B1+B2 written in B2: the cycle is cut, B2 reads as blank
@@ -350,17 +295,7 @@ class TestSiblingIsolation:
         assert node_of(graph, "c:A!A3")["value"] == 15
         assert node_of(graph, "c:B!B2")["value"] == 30
         assert node_of(graph, "c:C!C1")["value"] == 30
-        assert node_of(graph, "c:B!B1")["value"] == "#REF!"
-
-
-class TestNestedGuard:
-    def test_nested_guards_are_evaluated_by_the_engine(self):
-        # Excel lets the inner IFERROR absorb the missing sheet, giving SUM(0),
-        # and returns 0. Formualizer 0.10.1 evaluates both guards natively.
-        graph = graph_of({"A1": "=IFERROR(SUM(IFERROR(NOSHEET!A1,0)),1)"})
-        node = node_of(graph, "c:S!A1")
-        assert node["value"] == 0
-        assert node["valueSource"] == "engine"
+        assert "NOSHEET!A1" in node_of(graph, "c:B!B1")["notCalculated"]
 
 
 class TestDates:
@@ -400,102 +335,6 @@ class TestDates:
         assert serial_to_date_text("2026-08-07") is None
         assert serial_to_date_text(True) is None
 
-    def test_timestamp_keeps_its_time_of_day(self):
-        warnings: list[str] = []
-        cached = CachedValues(
-            {(SHEET, 1, 1): datetime.datetime(2026, 8, 7, 15, 30)},
-            {(SHEET, 1, 1)},
-            False,
-        )
-        resolver = resolver_for({}, cached, warnings)
-        assert resolver.describe(SHEET, 1, 1)["cachedValue"] == "2026-08-07 15:30:00"
-
-    def test_cached_values_are_loaded_from_the_file(self):
-        cached = load_cached_values(
-            build({"A1": datetime.date(2026, 8, 7), "A2": 3}, {"A2": "0.00"})
-        )
-        assert cached.get(SHEET, 1, 1) == datetime.datetime(2026, 8, 7)
-        assert cached.get(SHEET, 2, 1) == 3
-        assert cached.is_date(SHEET, 1, 1)
-        assert not cached.is_date(SHEET, 2, 1)
-        assert cached.epoch_1904 is False
-
-    def test_calamine_and_openpyxl_agree_on_values(self):
-        """The calamine fast path and the openpyxl fallback must return the
-        same values, date flags, and epoch flag for a representative workbook."""
-        from linexcel.loader import (
-            _detect_epoch_1904,
-            _load_cached_values_calamine,
-            _load_cached_values_openpyxl,
-        )
-
-        data = build(
-            {
-                "A1": datetime.date(2026, 8, 7),
-                "A2": datetime.datetime(2026, 8, 7, 15, 30),
-                "A3": 3,
-                "B1": 3.5,
-                "B2": "text",
-                "B3": True,
-            },
-            {"A1": "yyyy-mm-dd", "A2": "yyyy-mm-dd hh:mm:ss", "A3": "0.00"},
-        )
-        cal = _load_cached_values_calamine(data)
-        opx = _load_cached_values_openpyxl(data)
-        assert set(cal._values) == set(opx._values)
-        assert cal._date_cells == opx._date_cells
-        for key in opx._values:
-            cval, oval = cal._values[key], opx._values[key]
-            # Numbers: int vs float differ in type but compare equal.
-            if isinstance(cval, (int, float)) and isinstance(oval, (int, float)):
-                assert cval == oval or abs(float(cval) - float(oval)) < 1e-9
-            else:
-                assert cval == oval, (key, cval, oval)
-        assert cal.epoch_1904 == opx.epoch_1904
-        assert _detect_epoch_1904(data) is False
-        assert cal.epoch_1904 is False
-
-    def test_epoch_1904_is_detected_from_the_workbook_xml(self):
-        """A 1904-date-system workbook sets the epoch flag so the resolver
-        interprets engine serials with the right base date."""
-        from openpyxl.utils.datetime import MAC_EPOCH
-
-        from linexcel.loader import _detect_epoch_1904
-
-        wb = Workbook()
-        wb.active.title = SHEET
-        wb.epoch = MAC_EPOCH
-        wb.active["A1"] = datetime.date(2026, 8, 7)
-        buf = io.BytesIO()
-        wb.save(buf)
-        cached = load_cached_values(buf.getvalue())
-        assert cached.epoch_1904 is True
-        assert _detect_epoch_1904(buf.getvalue()) is True
-
-    def test_error_cached_values_handles_attribute_ordering_and_leading_slashes(self):
-        from linexcel.loader import _parse_sheet_targets
-
-        wb_xml = (
-            '<workbook xmlns:r="http://schemas.openxmlformats.org/'
-            'officeDocument/2006/relationships">'
-            '<sheets><sheet r:id="rId1" name="Données" sheetId="1"/>'
-            '<sheet sheetId="2" name="Calculs" r:id="rId2"/></sheets></workbook>'
-        )
-        rels_xml = (
-            '<Relationships xmlns="http://schemas.openxmlformats.org/'
-            'package/2006/relationships">'
-            '<Relationship Target="/xl/worksheets/sheet1.xml" Id="rId1" '
-            'Type="worksheet"/>'
-            '<Relationship Type="worksheet" Target="worksheets/sheet2.xml" '
-            'Id="rId2"/>'
-            "</Relationships>"
-        )
-        targets = _parse_sheet_targets(wb_xml, rels_xml)
-        assert targets == {
-            "Données": "xl/worksheets/sheet1.xml",
-            "Calculs": "xl/worksheets/sheet2.xml",
-        }
-
 
 class TestVolatileFormulas:
     """A volatile cell is reported as *not* recalculated, on purpose.
@@ -515,46 +354,11 @@ class TestVolatileFormulas:
         assert node["value"] is None
         assert node["valueSource"] == "volatile"
 
-    def test_the_stored_value_is_kept_when_the_file_has_one(self):
-        cached = CachedValues({(SHEET, 1, 1): 45000.0}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): 46240.0}, cached, [])
-        assert resolver.value(SHEET, 1, 1, "=TODAY()") == (45000.0, "volatile", None)
-
-    def test_no_divergence_is_reported_against_the_clock(self):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 1, 1): 45000.0}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): 46240.0}, cached, warnings)
-        resolver.value(SHEET, 1, 1, "=TODAY()")
-        assert warnings == []
-
     def test_a_volatile_cell_is_not_decomposed_either(self):
         """Steps under it would carry figures computed from today's clock."""
         node = node_of(graph_of({"A1": 1, "B1": "=A1+RAND()"}), "c:S!B1")
         assert node["valueSource"] == "volatile"
         assert node["steps"] is None
-
-    @pytest.mark.parametrize(
-        "formula",
-        ["=TODAY()", "=NOW()", "=RAND()", "=RANDBETWEEN(1,6)", "=A1*rand()"],
-    )
-    def test_the_volatile_functions_are_recognised(self, formula):
-        assert _is_volatile(formula)
-
-    @pytest.mark.parametrize(
-        "formula",
-        [
-            "=SUM(A1:A3)",
-            # volatile to Excel, but the same value for the same workbook
-            "=OFFSET(A1,1,1)",
-            '=INDIRECT("A" & 2)',
-            # a cell that merely talks about them
-            '="uses TODAY() somewhere"',
-            # a name that only starts like one
-            "=TODAYS_TOTAL",
-        ],
-    )
-    def test_a_stable_formula_is_still_recalculated(self, formula):
-        assert not _is_volatile(formula)
 
 
 class TestRootStep:
@@ -596,7 +400,7 @@ class TestRootStep:
 
     def test_a_guarded_value_from_the_engine_leaves_the_root_evaluated(self):
         """A native IFERROR result is the root expression's computed value."""
-        node = node_of(graph_of({"A1": "=IFERROR(NOSHEET!A1, 456)"}), "c:S!A1")
+        node = node_of(graph_of({"A1": "=IFERROR(1/0, 456)"}), "c:S!A1")
         assert node["valueSource"] == "engine"
         assert node["steps"]["label"] == "IFERROR"
         assert node["steps"]["evaluated"] is True
@@ -639,47 +443,6 @@ class _RefusingEngine:
 
     def evaluate_cells(self, targets: list[tuple[str, int, int]]) -> list[Any]:
         return [self.cells.get(t) for t in targets]
-
-
-class TestScratchIsolation:
-    """Steps share the scratch row, so each cell must be cleared before use.
-
-    ``set_formula`` does not raise on an expression the engine will not take.
-    It leaves the cell alone, and the batch then read back whatever the
-    *previous* node had computed in that column, reporting another cell's
-    value as this step's own. Seen on a workbook whose ``SUM(Sales[Revenue])``
-    step showed the text of an unrelated cell.
-    """
-
-    def resolver(self) -> _ValueResolver:
-        engine = _RefusingEngine("NoTable", {"1 + 2": 3})
-        return _ValueResolver(
-            engine,
-            {SHEET},
-            CachedValues({}, set(), False),
-            [],
-            _Budget(10),
-            scratch_ready=True,
-        )
-
-    def test_a_refused_expression_does_not_inherit_the_previous_value(self):
-        resolver = self.resolver()
-        resolver.preload_steps(["1 + 2"], SHEET)
-        assert resolver.eval_expr("1 + 2", SHEET) == (3, True)
-        # same scratch column, an expression the engine will not take
-        resolver.preload_steps(["SUM(NoTable[Amount])"], SHEET)
-        assert resolver.eval_expr("SUM(NoTable[Amount])", SHEET) == (None, False)
-
-    def test_the_sentinel_is_never_reported_as_a_value(self):
-        resolver = self.resolver()
-        resolver.preload_steps(["SUM(NoTable[Amount])"], SHEET)
-        value, evaluated = resolver.eval_expr("SUM(NoTable[Amount])", SHEET)
-        assert evaluated is False
-        assert value != SCRATCH_SENTINEL and value is None
-
-    def test_a_workbook_never_ships_the_sentinel(self):
-        graph = graph_of({"A1": "=1+2", "B1": "=SUM(NoSuchTable[Amount])"})
-        assert SCRATCH_SENTINEL not in json.dumps(graph)
 
 
 class TestStepExpressionRendering:
@@ -782,13 +545,6 @@ class TestStretchedSamples:
         samples = node_of(self.stretched(rows=3), "g:S!A2#3")["samples"]
         assert [s["addr"] for s in samples] == ["A2", "A3", "A4"]
 
-    def test_the_sampler_keeps_reading_order(self):
-        cells = [(r, c) for r in range(1, 11) for c in (1, 2)]
-        picked = _spread_cells(cells, 5)
-        assert picked == sorted(picked)
-        assert picked[0] == (1, 1)
-        assert picked[-1] == (10, 2)
-
 
 class TestAGroupVerdictIsItsWorstSample:
     """A group folds many cells behind one node and one banner.
@@ -871,21 +627,21 @@ class TestProvenance:
         assert node_of(graph, "c:S!A2")["valueSource"] == "engine"
 
     def test_guarded_node_reports_engine_provenance(self):
-        graph = graph_of({"A1": 1, "A2": "=IFERROR(NOSHEET!A1, 456)"})
+        graph = graph_of({"A1": 0, "A2": "=IFERROR(1/A1, 456)"})
         assert node_of(graph, "c:S!A2")["valueSource"] == "engine"
 
     def test_static_cell_carries_the_file_value(self):
         graph = graph_of({"A1": datetime.date(2026, 8, 7), "B1": "=A1+1"})
         node = node_of(graph, "i:S!A1")
         assert node["cachedValue"] == "2026-08-07"
-        assert node["values"][0]["source"] == "engine"
+        assert node["values"][0]["source"] == "file"
         assert node["values"][0]["date"] == "2026-08-07"
 
     def test_range_samples_carry_source_and_date(self):
         graph = graph_of({"A1": 1, "A2": 2, "A3": "=SUM(A1:A2)"})
         samples = node_of(graph, "i:S!A1:A2")["values"]
         assert [s["addr"] for s in samples] == ["A1", "A2"]
-        assert {s["source"] for s in samples} == {"engine"}
+        assert {s["source"] for s in samples} == {"file"}
         assert all(s["date"] is None for s in samples)
 
     def test_step_inputs_carry_the_date(self):
@@ -903,50 +659,6 @@ class TestProvenance:
             "value": "2026-08-07",
             "date": "2026-08-07",
         }
-
-    # A workbook written by openpyxl carries no cached value for formula cells,
-    # and its constants always agree with what the engine recomputes, so the
-    # divergence warning cannot be produced from a built file: it is exercised
-    # here on the resolver itself, which is where the comparison happens.
-    def test_date_divergence_is_warned(self):
-        warnings: list[str] = []
-        cached = CachedValues(
-            {(SHEET, 1, 1): datetime.datetime(2026, 8, 7)}, {(SHEET, 1, 1)}, False
-        )
-        resolver = resolver_for({(SHEET, 1, 1): 46240.0}, cached, warnings)
-        value, source, date_text = resolver.value(SHEET, 1, 1)
-        assert (value, source, date_text) == (46240.0, "engine", "2026-08-06")
-        assert warnings == [
-            "S!A1: recalculated 46240.0 differs from file value 2026-08-07"
-        ]
-
-    def test_number_divergence_respects_the_float_tolerance(self):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 1, 1): 5.0}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): 5.0000000001}, cached, warnings)
-        assert resolver.value(SHEET, 1, 1)[0] == 5.0000000001
-        assert warnings == []
-
-        warnings.clear()
-        resolver = resolver_for({(SHEET, 1, 1): 6.0}, cached, warnings)
-        assert resolver.value(SHEET, 1, 1)[0] == 6.0
-        assert warnings == ["S!A1: recalculated 6.0 differs from file value 5.0"]
-
-        # Large floats differing only by floating-point roundoff (e.g. 4B sum)
-        warnings.clear()
-        cached_large = CachedValues({(SHEET, 1, 1): 4_171_793_037.02}, set(), False)
-        resolver = resolver_for(
-            {(SHEET, 1, 1): 4_171_793_037.020002}, cached_large, warnings
-        )
-        assert resolver.value(SHEET, 1, 1)[0] == 4_171_793_037.020002
-        assert warnings == []
-
-    def test_file_value_is_used_when_the_engine_has_nothing(self):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 2, 1): "KO"}, set(), False)
-        resolver = resolver_for({}, cached, warnings)
-        assert resolver.value(SHEET, 2, 1) == ("KO", "file", None)
-        assert warnings == []
 
 
 def error(kind: str) -> dict:
@@ -970,32 +682,21 @@ class TestErrorValues:
             ("=NA()", "#N/A"),
             ("=SQRT(-1)", "#NUM!"),
             ('="a"+1', "#VALUE!"),
-            ("=NoSuchFunction(1)", "#NAME?"),
         ],
     )
     def test_an_error_reads_as_the_text_excel_shows(self, formula, text):
         assert node_of(graph_of({"A1": formula}), "c:S!A1")["value"] == text
 
-    def test_the_same_error_on_both_sides_is_not_a_divergence(self):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 1, 1): "#DIV/0!"}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): error("Div")}, cached, warnings)
-        assert resolver.value(SHEET, 1, 1) == ("#DIV/0!", "engine", None)
-        assert warnings == []
+    def test_a_function_the_engine_lacks_gives_no_error_of_its_own(self):
+        """``#NAME?`` would blame the workbook for what the engine cannot do."""
+        node = node_of(graph_of({"A1": "=NoSuchFunction(1)"}), "c:S!A1")
+        assert node["value"] is None
+        assert "NOSUCHFUNCTION" in node["notCalculated"]
 
-    def test_a_different_error_is_a_divergence_named_in_excel_terms(self):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 1, 1): "#VALUE!"}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): error("Num")}, cached, warnings)
-        assert resolver.value(SHEET, 1, 1)[0] == "#NUM!"
-        assert warnings == ["S!A1: recalculated #NUM! differs from file value #VALUE!"]
 
-    def test_an_error_recalculated_over_a_number_is_a_divergence(self):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 1, 1): 31}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): error("Ref")}, cached, warnings)
-        assert resolver.value(SHEET, 1, 1)[0] == "#REF!"
-        assert warnings == ["S!A1: recalculated #REF! differs from file value 31"]
+def unknown_function():
+    """A formula the engine has no function for, and one that reads it."""
+    return graph_of({"A1": "=NoSuchFunction(1)", "B1": "=1+NoSuchFunction(2)"})
 
 
 class TestUncomputableFormulas:
@@ -1007,63 +708,6 @@ class TestUncomputableFormulas:
     never happened, and puts it against the file's own figure as if the
     workbook were wrong.
     """
-
-    def test_an_unimplemented_formula_keeps_the_value_stored_in_the_file(self):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 1, 1): 31}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): error("NImpl")}, cached, warnings)
-        assert resolver.value(SHEET, 1, 1) == (31, "file", None)
-        assert warnings == []
-        assert resolver.uncomputed_warning() == (
-            "1 cell(s) could not be computed by the engine and keep the "
-            "value stored in the file: S!A1"
-        )
-
-    def test_a_per_cell_recovery_limit_is_named_in_the_warning(self, monkeypatch):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 1, 1): 31}, set(), False)
-        resolver = resolver_for(
-            {},
-            cached,
-            warnings,
-            evaluated={(SHEET, 1, 1): error("NImpl")},
-        )
-        monkeypatch.setattr(resolver, "_eval_formula", lambda *_args: (None, None))
-        assert resolver.value(SHEET, 1, 1, "=UNSUPPORTED()") == (31, "file", None)
-        assert resolver.uncomputed_warning() == (
-            "1 cell(s) could not be computed by the engine and keep the "
-            "value stored in the file: S!A1"
-        )
-
-    def test_a_scratch_recovery_limit_is_named_in_the_warning(self, monkeypatch):
-        warnings: list[str] = []
-        cached = CachedValues({(SHEET, 1, 1): 31}, set(), False)
-        resolver = resolver_for({}, cached, warnings, engine_alive=False)
-        monkeypatch.setattr(
-            resolver, "_eval_raw", lambda *_args: (error("NImpl"), True)
-        )
-        assert resolver.value(SHEET, 1, 1, "=UNSUPPORTED()") == (31, "file", None)
-        assert resolver.uncomputed_warning() == (
-            "1 cell(s) could not be computed by the engine and keep the "
-            "value stored in the file: S!A1"
-        )
-
-    def test_a_reference_cycle_is_not_reported_as_a_value(self):
-        cached = CachedValues({(SHEET, 1, 1): "#VALUE!"}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): error("Circ")}, cached, [])
-        assert resolver.value(SHEET, 1, 1) == ("#VALUE!", "file", None)
-
-    def test_an_unknown_error_kind_is_not_invented_into_a_value(self):
-        cached = CachedValues({(SHEET, 1, 1): 7}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): error("SomethingNew")}, cached, [])
-        assert resolver.value(SHEET, 1, 1) == (7, "file", None)
-
-    def test_a_spill_error_falls_back_to_the_stored_value(self):
-        """formualizer does not compute dynamic-array overflow, so it reports
-        #SPILL! even when Excel stored a real value. The file's value must win."""
-        cached = CachedValues({(SHEET, 1, 1): 7}, set(), False)
-        resolver = resolver_for({(SHEET, 1, 1): error("Spill")}, cached, [])
-        assert resolver.value(SHEET, 1, 1) == (7, "file", None)
 
     def test_the_range_intersection_operator_evaluates_natively(self):
         # formualizer 0.17.0 implements Excel's space intersection operator (#655).
@@ -1081,50 +725,23 @@ class TestUncomputableFormulas:
         assert node_of(graph, "c:S!B2")["value"] == "#NULL!"
         assert node_of(graph, "c:S!B2")["valueSource"] == "engine"
 
-    @staticmethod
-    def _graph_with_nimpl(monkeypatch):
-        """Inject a deterministic NImpl error from the native engine."""
-        import linexcel.engine as eng
-        from linexcel.execution import ExecutionPolicy
-
-        real_open = eng._open_workbook
-
-        def open_with_unimpl(data, parallel):
-            workbook = real_open(data, parallel)
-            workbook.register_function(
-                "TEST_UNIMPL",
-                lambda *_args: error("NImpl"),
-                min_args=0,
-                max_args=255,
-            )
-            return workbook
-
-        monkeypatch.setattr(eng, "_open_workbook", open_with_unimpl)
-        return analyze_workbook(
-            build({"A1": 1, "B1": "=TEST_UNIMPL(A1)"}),
-            "values.xlsx",
-            execution=ExecutionPolicy(isolated=False),
-        )["graph"]
-
-    def test_an_unimplemented_formula_claims_no_value(self, monkeypatch):
+    def test_an_unimplemented_formula_claims_no_value(self):
         # A workbook openpyxl wrote caches nothing, so there is no file value to
         # fall back to either: the cell must simply claim none.
-        graph = self._graph_with_nimpl(monkeypatch)
+        graph = unknown_function()
         node = node_of(graph, "c:S!B1")
         assert node["value"] is None
         assert "valueSource" not in node
 
-    def test_the_unimplemented_cells_are_named_in_the_warnings(self, monkeypatch):
-        graph = self._graph_with_nimpl(monkeypatch)
+    def test_the_unimplemented_cells_are_named_in_the_warnings(self):
+        graph = unknown_function()
         assert any(
-            "could not be computed by the engine" in w and "S!B1" in w
+            "could not be calculated" in w and "S!B1" in w
             for w in graph["meta"]["warnings"]
         )
 
-    def test_an_unimplemented_step_reads_as_not_evaluated(self, monkeypatch):
-        steps = node_of(self._graph_with_nimpl(monkeypatch), "c:S!B1")["steps"]
-        assert steps["evaluated"] is False
-        assert steps["value"] is None
+    def test_a_formula_without_a_result_has_no_steps(self):
+        assert node_of(unknown_function(), "c:S!B1")["steps"] is None
 
 
 class TestReadingsAgree:
@@ -1859,353 +1476,6 @@ def with_stored_results(
     return out.getvalue()
 
 
-@pytest.mark.parametrize("slow_reader", [False, True])
-@pytest.mark.parametrize(
-    ("recalculated", "stored", "verdict"),
-    [
-        ("#1", "1#", "differ"),
-        ("1#", "#1", "differ"),
-        ("#1#2", "1##2", "differ"),
-        ("#6.7", "6,7#", "differ"),
-        ("#1.2.3", "1.2.3#", "differ"),
-        ("#6.7#", "#6,7#", "format"),
-        ("#1.2.3; 6.7", "#1.2.3; 6,7", "format"),
-        ("#6.7#", "#6,8#", "differ"),
-        ("Version 1.2.3 total 6.7", "Version 1.2.3 total 6,7", "format"),
-        ("Version 1.2.3 total 6.7", "Version 1.2.4 total 6,7", "differ"),
-        ("Version 1.2.3 total 6.7", "Version 1.2.3 total 6,8", "differ"),
-        ("1,2,3; 6.7", "1,2,3; 6,7", "format"),
-        ("6.7; 1'2", "6,7; 1'2", "format"),
-        ("127.0.0.1: 6.7", "127.0.0.1: 6,7", "format"),
-        ("127.0.0.1: 6.7", "127.00.0.1: 6,7", "differ"),
-        ("1 234.5 6.7; 8.9", "1 234.5 6.7; 8,9", "format"),
-        ("1 234.5 6.7; 8.9", "1 234,5 6,7; 8,9", "differ"),
-        ("v01 6 8.9", "v01 6 8,9", "format"),
-        ("6 8.9 01beta", "6 8,9 01beta", "format"),
-        ("v01 6 8.9", "v1 6 8,9", "differ"),
-        ("v01 6 8.9", "v01 7 8,9", "differ"),
-        ("v01 6 8.9", "v01 6 8,8", "differ"),
-        ("1 234.5 6.7", "1 234,5 6,7", "differ"),
-        ("ID 1234567890", "ID 1234567891", "differ"),
-        ("Value 0.0000000001", "Value 0.0000000002", "differ"),
-        ("Rate .1", "Rate .01", "differ"),
-        ("Rate -,1", "Rate -,01", "differ"),
-        ("Rate .50", "Rate 0,5", "format"),
-        ("A.1", "A.01", "differ"),
-        ("A,1", "A,01", "differ"),
-        ("A.50", "A.5", "differ"),
-        ("A.1 total 6.7", "A.01 total 6,7", "differ"),
-        ("A.01 total 6.7", "A.01 total 6,7", "format"),
-        ("v1.0", "v01.0", "differ"),
-        ("A1", "A01", "differ"),
-        ("1.0beta", "01.0beta", "differ"),
-        ("v1.0 total 6.7", "v01.0 total 6,7", "differ"),
-        ("v1.0 total 6.7", "v1.0 total 6,7", "format"),
-        ("A-1", "A-01", "differ"),
-        ("1-beta", "01-beta", "differ"),
-        ("A\u2060-1", "A\u2060-01", "differ"),
-        ("A-01 total 6.7", "A-01 total 6,7", "format"),
-        ("-6.7 €", "-6,7 €", "format"),
-        ("A -6.7", "A -6,7", "format"),
-        (r"C:\1", r"C:\01", "differ"),
-        (r"\1", r"\01", "differ"),
-        (r"C:\6.7", r"C:\6,7", "differ"),
-        ("1\\", "01\\", "differ"),
-        (r"C:\01 total 6.7", r"C:\01 total 6,7", "format"),
-        (r"\01 total .50", r"\01 total 0,5", "format"),
-        (r"C:\ 6.7", r"C:\ 6,7", "format"),
-        ("C:/1", "C:/01", "differ"),
-        ("/1", "/01", "differ"),
-        ("C:/6.7", "C:/6,7", "differ"),
-        ("1/", "01/", "differ"),
-        ("C:/01 total 6.7", "C:/01 total 6,7", "format"),
-        ("/01 total .50", "/01 total 0,5", "format"),
-        ("C:/ 6.7", "C:/ 6,7", "format"),
-        (r"A\1", r"A\01", "differ"),
-        (r"1\beta", r"01\beta", "differ"),
-        (r"A/\-1", r"A/\-01", "differ"),
-        ("A\u2060\\1", "A\u2060\\01", "differ"),
-        (r"1\2", r"01\2", "differ"),
-        (r"A\01 total 6.7", r"A\01 total 6,7", "format"),
-        (r"A \ 6.7", r"A \ 6,7", "format"),
-        ("A/1", "A/01", "differ"),
-        ("1/beta", "01/beta", "differ"),
-        ("A/-1", "A/-01", "differ"),
-        ("A\u2060/1", "A\u2060/01", "differ"),
-        ("1/2", "01/2", "differ"),
-        ("A/01 total 6.7", "A/01 total 6,7", "format"),
-        ("A / 6.7", "A / 6,7", "format"),
-        ("A+1", "A+01", "differ"),
-        ("1+beta", "01+beta", "differ"),
-        ("A+-1", "A+-01", "differ"),
-        ("A\u2060+1", "A\u2060+01", "differ"),
-        ("A+01 total 6.7", "A+01 total 6,7", "format"),
-        ("+6.7 €", "+6,7 €", "format"),
-        ("A +6.7", "A +6,7", "format"),
-        ("e\u03011", "e\u030101", "differ"),
-        ("1\u0301x", "01\u0301x", "differ"),
-        ("का1", "का01", "differ"),
-        ("A\u20dd1", "A\u20dd01", "differ"),
-        ("e\u03011 total 6.7", "e\u03011 total 6,7", "format"),
-        ("A\u20601", "A\u206001", "differ"),
-        ("A\u200e1", "A\u200e01", "differ"),
-        ("1\u200fx", "01\u200fx", "differ"),
-        ("A\u2066.1", "A\u2066.01", "differ"),
-        ("A\u20601 total 6.7", "A\u20601 total 6,7", "format"),
-        ("A\u200c1", "A\u200c01", "differ"),
-        ("A\u200d1", "A\u200d01", "differ"),
-        ("1\u200cx", "01\u200cx", "differ"),
-        ("1\u200dx", "01\u200dx", "differ"),
-        ("A\u200d1 total 6.7", "A\u200d1 total 6,7", "format"),
-        ("1:2", "01:2", "differ"),
-        ("12:01", "12:1", "differ"),
-        ("A:1", "A:01", "differ"),
-        ("1:beta", "01:beta", "differ"),
-        ("A:-1", "A:-01", "differ"),
-        ("A:6.7", "A:6,7", "differ"),
-        ("A:01 total 6.7", "A:01 total 6,7", "format"),
-        ("Total: 6.7", "Total: 6,7", "format"),
-        ("A–1", "A–01", "differ"),
-        ("1—beta", "01—beta", "differ"),
-        ("A‑6.7", "A‑6,7", "differ"),
-        ("1–2", "1–02", "differ"),
-        ("A–+-1", "A–+-01", "differ"),
-        ("A–01 total 6.7", "A–01 total 6,7", "format"),
-        ("A –6.7", "A –6,7", "format"),
-        ("A– 6.7", "A– 6,7", "format"),
-        ("A−1", "A−01", "differ"),
-        ("1−beta", "01−beta", "differ"),
-        ("A−6.7", "A−6,7", "differ"),
-        ("1−2", "1−02", "differ"),
-        ("A−+-1", "A−+-01", "differ"),
-        ("A−01 total 6.7", "A−01 total 6,7", "format"),
-        ("A −6.7", "A −6,7", "format"),
-        ("A− 6.7", "A− 6,7", "format"),
-        ("A±1", "A±01", "differ"),
-        ("1±beta", "01±beta", "differ"),
-        ("A±6.7", "A±6,7", "differ"),
-        ("1±2", "1±02", "differ"),
-        ("A±+-1", "A±+-01", "differ"),
-        ("A±01 total 6.7", "A±01 total 6,7", "format"),
-        ("A ±6.7", "A ±6,7", "format"),
-        ("A± 6.7", "A± 6,7", "format"),
-        ("A∓1", "A∓01", "differ"),
-        ("1∓beta", "01∓beta", "differ"),
-        ("A∓6.7", "A∓6,7", "differ"),
-        ("1∓2", "1∓02", "differ"),
-        ("A∓+-1", "A∓+-01", "differ"),
-        ("A∓01 total 6.7", "A∓01 total 6,7", "format"),
-        ("A ∓6.7", "A ∓6,7", "format"),
-        ("A∓ 6.7", "A∓ 6,7", "format"),
-        ("A×1", "A×01", "differ"),
-        ("1×beta", "01×beta", "differ"),
-        ("A×6.7", "A×6,7", "differ"),
-        ("1×2", "1×02", "differ"),
-        ("A×+-1", "A×+-01", "differ"),
-        ("A×01 total 6.7", "A×01 total 6,7", "format"),
-        ("A ×6.7", "A ×6,7", "format"),
-        ("A× 6.7", "A× 6,7", "format"),
-        ("A÷1", "A÷01", "differ"),
-        ("1÷beta", "01÷beta", "differ"),
-        ("A÷6.7", "A÷6,7", "differ"),
-        ("1÷2", "1÷02", "differ"),
-        ("A÷+-1", "A÷+-01", "differ"),
-        ("A÷01 total 6.7", "A÷01 total 6,7", "format"),
-        ("A ÷6.7", "A ÷6,7", "format"),
-        ("A÷ 6.7", "A÷ 6,7", "format"),
-        ("A⋅1", "A⋅01", "differ"),
-        ("1⋅beta", "01⋅beta", "differ"),
-        ("A⋅6.7", "A⋅6,7", "differ"),
-        ("1⋅2", "1⋅02", "differ"),
-        ("A⋅+-1", "A⋅+-01", "differ"),
-        ("A⋅01 total 6.7", "A⋅01 total 6,7", "format"),
-        ("A ⋅6.7", "A ⋅6,7", "format"),
-        ("A⋅ 6.7", "A⋅ 6,7", "format"),
-        ("A·1", "A·01", "differ"),
-        ("1·beta", "01·beta", "differ"),
-        ("A·6.7", "A·6,7", "differ"),
-        ("1·2", "1·02", "differ"),
-        ("A·+-1", "A·+-01", "differ"),
-        ("A·01 total 6.7", "A·01 total 6,7", "format"),
-        ("A ·6.7", "A ·6,7", "format"),
-        ("A· 6.7", "A· 6,7", "format"),
-        ("A∙1", "A∙01", "differ"),
-        ("1∙beta", "01∙beta", "differ"),
-        ("A∙6.7", "A∙6,7", "differ"),
-        ("1∙2", "1∙02", "differ"),
-        ("A∙+-1", "A∙+-01", "differ"),
-        ("A∙01 total 6.7", "A∙01 total 6,7", "format"),
-        ("A ∙6.7", "A ∙6,7", "format"),
-        ("A∙ 6.7", "A∙ 6,7", "format"),
-        ("A•1", "A•01", "differ"),
-        ("1•beta", "01•beta", "differ"),
-        ("A•6.7", "A•6,7", "differ"),
-        ("1•2", "1•02", "differ"),
-        ("A•+-1", "A•+-01", "differ"),
-        ("A•01 total 6.7", "A•01 total 6,7", "format"),
-        ("A •6.7", "A •6,7", "format"),
-        ("A• 6.7", "A• 6,7", "format"),
-        ("A∶1", "A∶01", "differ"),
-        ("1∶beta", "01∶beta", "differ"),
-        ("A∶6.7", "A∶6,7", "differ"),
-        ("1∶2", "1∶02", "differ"),
-        ("A∶+-1", "A∶+-01", "differ"),
-        ("A∶01 total 6.7", "A∶01 total 6,7", "format"),
-        ("A ∶6.7", "A ∶6,7", "format"),
-        ("A∶ 6.7", "A∶ 6,7", "format"),
-        ("A∷1", "A∷01", "differ"),
-        ("1∷beta", "01∷beta", "differ"),
-        ("A∷6.7", "A∷6,7", "differ"),
-        ("1∷2", "1∷02", "differ"),
-        ("A∷+-1", "A∷+-01", "differ"),
-        ("A∷01 total 6.7", "A∷01 total 6,7", "format"),
-        ("A ∷6.7", "A ∷6,7", "format"),
-        ("A∷ 6.7", "A∷ 6,7", "format"),
-        ("A∗1", "A∗01", "differ"),
-        ("1∗beta", "01∗beta", "differ"),
-        ("A∗6.7", "A∗6,7", "differ"),
-        ("1∗2", "1∗02", "differ"),
-        ("A∗+-1", "A∗+-01", "differ"),
-        ("A∗01 total 6.7", "A∗01 total 6,7", "format"),
-        ("A ∗6.7", "A ∗6,7", "format"),
-        ("A∗ 6.7", "A∗ 6,7", "format"),
-        ("A*1", "A*01", "differ"),
-        ("1*beta", "01*beta", "differ"),
-        ("A*6.7", "A*6,7", "differ"),
-        ("1*2", "1*02", "differ"),
-        ("A*+-1", "A*+-01", "differ"),
-        ("A*01 total 6.7", "A*01 total 6,7", "format"),
-        ("A *6.7", "A *6,7", "format"),
-        ("A* 6.7", "A* 6,7", "format"),
-        ("A^1", "A^01", "differ"),
-        ("1^beta", "01^beta", "differ"),
-        ("A^6.7", "A^6,7", "differ"),
-        ("1^2", "1^02", "differ"),
-        ("A^+-1", "A^+-01", "differ"),
-        ("A^01 total 6.7", "A^01 total 6,7", "format"),
-        ("A ^6.7", "A ^6,7", "format"),
-        ("A^ 6.7", "A^ 6,7", "format"),
-        ("v01 6.7", "v01 6,7", "format"),
-        ("6.7 01beta", "6,7 01beta", "format"),
-        ("v01 1 234.5", "v01 1234,5", "format"),
-        ("v01 6.7", "v1 6,7", "differ"),
-        ("v01 6.7", "v01 6,8", "differ"),
-        ("v01 6.7 8.9", "v01 6,7 8,9", "format"),
-        ("6.7 8.9 01beta", "6,7 8,9 01beta", "format"),
-        ("v01 6.7 8.9", "v1 6,7 8,9", "differ"),
-        ("v01 6.7 8.9", "v01 6,7 8,8", "differ"),
-        ("A≠1", "A≠01", "differ"),
-        ("1≠beta", "01≠beta", "differ"),
-        ("A≠6.7", "A≠6,7", "differ"),
-        ("1≠2", "1≠02", "differ"),
-        ("A≠+-1", "A≠+-01", "differ"),
-        ("A≠01 total 6.7", "A≠01 total 6,7", "format"),
-        ("A ≠6.7", "A ≠6,7", "format"),
-        ("A≠ 6.7", "A≠ 6,7", "format"),
-        ("A≡1", "A≡01", "differ"),
-        ("1≡beta", "01≡beta", "differ"),
-        ("A≡6.7", "A≡6,7", "differ"),
-        ("1≡2", "1≡02", "differ"),
-        ("A≡+-1", "A≡+-01", "differ"),
-        ("A≡01 total 6.7", "A≡01 total 6,7", "format"),
-        ("A ≡6.7", "A ≡6,7", "format"),
-        ("A≡ 6.7", "A≡ 6,7", "format"),
-        ("A≤1", "A≤01", "differ"),
-        ("1≤beta", "01≤beta", "differ"),
-        ("A≤6.7", "A≤6,7", "differ"),
-        ("1≤2", "1≤02", "differ"),
-        ("A≤+-1", "A≤+-01", "differ"),
-        ("A≤01 total 6.7", "A≤01 total 6,7", "format"),
-        ("A ≤6.7", "A ≤6,7", "format"),
-        ("A≤ 6.7", "A≤ 6,7", "format"),
-        ("A≥1", "A≥01", "differ"),
-        ("1≥beta", "01≥beta", "differ"),
-        ("A≥6.7", "A≥6,7", "differ"),
-        ("1≥2", "1≥02", "differ"),
-        ("A≥+-1", "A≥+-01", "differ"),
-        ("A≥01 total 6.7", "A≥01 total 6,7", "format"),
-        ("A ≥6.7", "A ≥6,7", "format"),
-        ("A≥ 6.7", "A≥ 6,7", "format"),
-        ("A<1", "A<01", "differ"),
-        ("1<beta", "01<beta", "differ"),
-        ("A<6.7", "A<6,7", "differ"),
-        ("1<2", "1<02", "differ"),
-        ("A<+-1", "A<+-01", "differ"),
-        ("A<01 total 6.7", "A<01 total 6,7", "format"),
-        ("A <6.7", "A <6,7", "format"),
-        ("A< 6.7", "A< 6,7", "format"),
-        ("A>1", "A>01", "differ"),
-        ("1>beta", "01>beta", "differ"),
-        ("A>6.7", "A>6,7", "differ"),
-        ("1>2", "1>02", "differ"),
-        ("A>+-1", "A>+-01", "differ"),
-        ("A>01 total 6.7", "A>01 total 6,7", "format"),
-        ("A >6.7", "A >6,7", "format"),
-        ("A> 6.7", "A> 6,7", "format"),
-        ("A<=1", "A<=01", "differ"),
-        ("1<=beta", "01<=beta", "differ"),
-        ("A<=6.7", "A<=6,7", "differ"),
-        ("1<=2", "1<=02", "differ"),
-        ("A<=+-1", "A<=+-01", "differ"),
-        ("A<=01 total 6.7", "A<=01 total 6,7", "format"),
-        ("A <=6.7", "A <=6,7", "format"),
-        ("A<= 6.7", "A<= 6,7", "format"),
-        ("A>=1", "A>=01", "differ"),
-        ("1>=beta", "01>=beta", "differ"),
-        ("A>=6.7", "A>=6,7", "differ"),
-        ("1>=2", "1>=02", "differ"),
-        ("A>=+-1", "A>=+-01", "differ"),
-        ("A>=01 total 6.7", "A>=01 total 6,7", "format"),
-        ("A >=6.7", "A >=6,7", "format"),
-        ("A>= 6.7", "A>= 6,7", "format"),
-        ("A<>1", "A<>01", "differ"),
-        ("1<>beta", "01<>beta", "differ"),
-        ("A<>6.7", "A<>6,7", "differ"),
-        ("1<>2", "1<>02", "differ"),
-        ("A<>+-1", "A<>+-01", "differ"),
-        ("A<>01 total 6.7", "A<>01 total 6,7", "format"),
-        ("A <>6.7", "A <>6,7", "format"),
-        ("A<> 6.7", "A<> 6,7", "format"),
-        ("A=1", "A=01", "differ"),
-        ("1=beta", "01=beta", "differ"),
-        ("A=6.7", "A=6,7", "differ"),
-        ("1=2", "1=02", "differ"),
-        ("A=+-1", "A=+-01", "differ"),
-        ("A=01 total 6.7", "A=01 total 6,7", "format"),
-        ("A =6.7", "A =6,7", "format"),
-        ("A= 6.7", "A= 6,7", "format"),
-        ("A‧1", "A‧01", "differ"),
-        ("1‧beta", "01‧beta", "differ"),
-        ("A‧6.7", "A‧6,7", "differ"),
-        ("1‧2", "1‧02", "differ"),
-        ("A‧+-1", "A‧+-01", "differ"),
-        ("A‧01 total 6.7", "A‧01 total 6,7", "format"),
-        ("A ‧6.7", "A ‧6,7", "format"),
-        ("A‧ 6.7", "A‧ 6,7", "format"),
-        ("ID 9007199254740992", "ID 9 007 199 254 740 993", "differ"),
-        ("ID 9007199254740993", "ID 9 007 199 254 740 993", "format"),
-    ],
-)
-def test_text_digits_cache_verdict_and_warnings(
-    recalculated, stored, verdict, slow_reader, monkeypatch
-):
-    from linexcel import ExecutionPolicy
-
-    if slow_reader:
-        monkeypatch.setattr("linexcel.loader.MAX_DENSE_CELLS", 0)
-    data = with_stored_results(build({"A1": recalculated, "B1": "=A1"}), {"B1": stored})
-    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
-    node = node_of(graph, "c:S!B1")
-    assert node["valueSource"] == "engine"
-    assert node["value"] == recalculated
-    assert node["cachedValue"] == stored
-    assert node["cachedAgreement"] == verdict
-    warnings = [w for w in graph["meta"]["warnings"] if "S!B1:" in w]
-    assert bool(warnings) == (verdict == "differ")
-    if warnings:
-        assert recalculated in warnings[0] and stored in warnings[0]
-
-
 class TestAFrenchWorkbookEndToEnd:
     """The case a human found by saving a file in Excel and opening the report."""
 
@@ -2248,274 +1518,6 @@ class TestAFrenchWorkbookEndToEnd:
         assert node["cachedAgreement"] == "differ"
         (warning,) = [w for w in result.warnings if "B2" in w]
         assert "oui" in warning and "non" in warning
-
-
-@pytest.mark.parametrize("days", [-1, 0, 1])
-@pytest.mark.parametrize("offset", [-1000, -500, -250, 0, 250, 500, 1000])
-@pytest.mark.parametrize("as_text", [False, True])
-def test_duration_verdict_survives_resolver_serialization(days, offset, as_text):
-    stored = datetime.timedelta(days=days)
-    raw = stored + datetime.timedelta(microseconds=offset)
-    warnings = []
-    resolver = resolver_for(
-        {(SHEET, 1, 1): str(raw) if as_text else raw},
-        CachedValues({(SHEET, 1, 1): stored}, set(), False),
-        warnings,
-    )
-    fields = resolver.describe(SHEET, 1, 1)
-    agrees = not as_text and abs(offset) <= 500
-    assert fields["value"] == str(raw)
-    assert fields["cachedValue"] == str(stored)
-    assert fields["valueSource"] == "engine"
-    assert fields["cachedAgreement"] == ("same" if agrees else "differ")
-    assert bool(warnings) == (not agrees)
-    assert "valueDate" not in fields
-
-
-@pytest.mark.parametrize("days", [-1, 0, 1])
-def test_typed_duration_does_not_match_literal_cache_text(days):
-    raw = datetime.timedelta(days=days)
-    warnings = []
-    resolver = resolver_for(
-        {(SHEET, 1, 1): raw},
-        CachedValues({(SHEET, 1, 1): str(raw)}, set(), False),
-        warnings,
-    )
-    fields = resolver.describe(SHEET, 1, 1)
-    assert fields["value"] == fields["cachedValue"] == str(raw)
-    assert fields["cachedAgreement"] == "differ"
-    assert bool(warnings)
-
-
-@pytest.mark.parametrize(
-    "stored",
-    [
-        datetime.date(2026, 8, 7),
-        datetime.datetime(2026, 8, 7),
-        datetime.datetime(2026, 8, 7, 12, 34, 56, 123000),
-        datetime.time(0),
-        datetime.time(12, 34, 56, 123000),
-    ],
-)
-@pytest.mark.parametrize("source", ["engine", "file", "volatile"])
-def test_temporal_cache_retains_type_against_literal_text(stored, source):
-    from linexcel.values import _date_text_of, _fmt_value, _jsonable
-
-    key = (SHEET, 1, 1)
-    text = _fmt_value(stored)
-    warnings = []
-    resolver = resolver_for(
-        {key: text} if source != "file" else {},
-        CachedValues({key: stored}, {key}, False),
-        warnings,
-        engine_alive=source != "file",
-    )
-    fields = resolver.describe(
-        SHEET, 1, 1, formula="=NOW()" if source == "volatile" else None
-    )
-    assert fields["cachedValue"] == text
-    assert fields["value"] == (text if source == "engine" else _jsonable(stored))
-    assert fields["valueSource"] == source
-    assert fields["cachedAgreement"] == ("differ" if source == "engine" else "same")
-    assert bool(warnings) == (source == "engine")
-    if source == "engine":
-        assert "valueDate" not in fields
-        assert fields["valueKind"] == "text"
-    else:
-        assert fields["valueDate"] == _date_text_of(stored)
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        datetime.date(2026, 8, 7),
-        datetime.datetime(2026, 8, 7),
-        datetime.datetime(2026, 8, 7, 12, 34, 56, 123000),
-        datetime.time(0),
-        datetime.time(12, 34, 56, 123000),
-    ],
-)
-@pytest.mark.parametrize("source", ["engine", "file", "volatile"])
-def test_temporal_result_does_not_retype_literal_cache(raw, source):
-    from linexcel.values import _date_text_of, _fmt_value, _jsonable
-
-    key = (SHEET, 1, 1)
-    text = _fmt_value(raw)
-    warnings = []
-    resolver = resolver_for(
-        {key: raw} if source != "file" else {},
-        CachedValues({key: text}, {key}, False),
-        warnings,
-        engine_alive=source != "file",
-    )
-    fields = resolver.describe(
-        SHEET, 1, 1, formula="=NOW()" if source == "volatile" else None
-    )
-    assert fields["cachedValue"] == text
-    assert fields["value"] == (_jsonable(raw) if source == "engine" else text)
-    assert fields["valueSource"] == source
-    assert fields["cachedAgreement"] == ("differ" if source == "engine" else "same")
-    assert bool(warnings) == (source == "engine")
-    if source == "engine":
-        assert fields["valueDate"] == _date_text_of(raw)
-    else:
-        assert "valueDate" not in fields
-
-
-@pytest.mark.parametrize("slow_reader", [False, True])
-@pytest.mark.parametrize("epoch_1904", [False, True])
-@pytest.mark.parametrize(
-    ("serial", "stored"),
-    [(46054, "2026-02-01"), (46054.5, "2026-02-01 12:00:00")],
-)
-def test_date_formatted_formula_does_not_agree_with_literal_cache(
-    slow_reader, epoch_1904, serial, stored, monkeypatch
-):
-    from linexcel import ExecutionPolicy
-
-    if slow_reader:
-        monkeypatch.setattr("linexcel.loader.MAX_DENSE_CELLS", 0)
-    wb = Workbook()
-    if epoch_1904:
-        wb.epoch = datetime.datetime(1904, 1, 1)
-    ws = wb.active
-    ws.title = SHEET
-    ws["A1"] = serial - (1462 if epoch_1904 else 0)
-    ws["B1"] = "=A1"
-    ws["B1"].number_format = "yyyy-mm-dd hh:mm:ss"
-    buf = io.BytesIO()
-    wb.save(buf)
-    data = with_stored_results(buf.getvalue(), {"B1": stored})
-    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
-    node = node_of(graph, "c:S!B1")
-    assert node["valueSource"] == "engine"
-    assert node["cachedValue"] == stored
-    assert node["cachedAgreement"] == "differ"
-    assert any(
-        "S!B1:" in w and "differs from file" in w for w in graph["meta"]["warnings"]
-    )
-
-
-@pytest.mark.parametrize("raw", [float("nan"), float("inf"), float("-inf")])
-@pytest.mark.parametrize(
-    "cache_kind", ["same_number", "opposite_number", "text", "finite"]
-)
-def test_nonfinite_verdict_retains_numeric_types(raw, cache_kind):
-    import math
-
-    stored = {
-        "same_number": raw,
-        "opposite_number": -raw,
-        "text": str(raw),
-        "finite": 42,
-    }[cache_kind]
-    warnings = []
-    resolver = resolver_for(
-        {(SHEET, 1, 1): raw},
-        CachedValues({(SHEET, 1, 1): stored}, set(), False),
-        warnings,
-    )
-    fields = resolver.describe(SHEET, 1, 1)
-    agrees = cache_kind == "same_number" and not math.isnan(raw)
-    assert fields["value"] == str(raw)
-    assert fields["cachedAgreement"] == ("same" if agrees else "differ")
-    assert bool(warnings) == (not agrees)
-    # Display serialization must still produce valid JSON.
-    json.dumps(fields, allow_nan=False)
-
-
-@pytest.mark.parametrize("stored", [float("nan"), float("inf"), float("-inf")])
-def test_literal_result_does_not_agree_with_nonfinite_numeric_cache(stored):
-    warnings = []
-    resolver = resolver_for(
-        {(SHEET, 1, 1): str(stored)},
-        CachedValues({(SHEET, 1, 1): stored}, set(), False),
-        warnings,
-    )
-    fields = resolver.describe(SHEET, 1, 1)
-    assert fields["value"] == fields["cachedValue"] == str(stored)
-    assert fields["cachedAgreement"] == "differ"
-    assert warnings
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        float("nan"),
-        float("inf"),
-        float("-inf"),
-        datetime.date(2026, 8, 7),
-        datetime.datetime(2026, 8, 7, 12, 34, 56),
-        datetime.time(12, 34, 56),
-        datetime.timedelta(days=2, seconds=3),
-        42,
-        1.5,
-        True,
-    ],
-)
-@pytest.mark.parametrize("source", ["engine", "file", "volatile"])
-@pytest.mark.parametrize("literal_text", [False, True])
-def test_report_value_kinds_preserve_source_types(raw, source, literal_text):
-    from linexcel.values import _jsonable
-
-    key = (SHEET, 1, 1)
-    if literal_text:
-        raw = str(_jsonable(raw))
-    resolver = resolver_for(
-        {key: raw} if source != "file" else {},
-        CachedValues({key: raw}, set(), False, error_cells=set()),
-        [],
-        engine_alive=source != "file",
-    )
-    fields = resolver.describe(
-        SHEET, 1, 1, formula="=NOW()" if source == "volatile" else None
-    )
-    assert fields["valueSource"] == source
-    expected_kind = "text" if literal_text else "value"
-    assert fields["valueKind"] == expected_kind
-    assert fields["cachedValueKind"] == expected_kind
-    json.dumps(fields, allow_nan=False)
-
-
-@pytest.mark.parametrize(
-    ("raw", "kind"),
-    [
-        ("#DIV/0!", "text"),
-        ({"type": "Error", "kind": "Div"}, "error"),
-        ("", "text"),
-        ("hello", "text"),
-        (42, "value"),
-        (False, "value"),
-        (float("nan"), "value"),
-        (float("inf"), "value"),
-        (datetime.date(2026, 8, 7), "value"),
-        (datetime.datetime(2026, 8, 7, 12, 34), "value"),
-        (datetime.time(12, 34), "value"),
-        (datetime.timedelta(days=2), "value"),
-    ],
-)
-def test_uncached_result_retains_value_kind(raw, kind):
-    warnings = []
-    resolver = resolver_for(
-        {(SHEET, 1, 1): raw}, CachedValues({}, set(), False), warnings
-    )
-    for _ in range(2):
-        fields = resolver.describe(SHEET, 1, 1)
-        assert fields["valueKind"] == kind
-        assert fields["valueSource"] == "engine"
-        assert "cachedValue" not in fields
-        assert "cachedValueKind" not in fields
-        assert "cachedAgreement" not in fields
-        json.dumps(fields, allow_nan=False)
-    assert not warnings
-
-
-@pytest.mark.parametrize("sheet", [SHEET, None])
-def test_missing_result_has_no_value_kind(sheet):
-    resolver = resolver_for({}, CachedValues({}, set(), False), [])
-    fields = resolver.describe(sheet, 1, 1)
-    assert fields["value"] is None
-    assert "valueKind" not in fields
 
 
 def test_uncached_graph_distinguishes_error_from_error_like_text():

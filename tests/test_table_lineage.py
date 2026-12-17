@@ -13,8 +13,7 @@ import pytest
 from openpyxl import Workbook
 from openpyxl.worksheet.table import Table
 
-from linexcel import ExecutionPolicy, analyze, structured_refs
-from linexcel.refs import Rect
+from linexcel import ExecutionPolicy, analyze
 
 
 def saved(book):
@@ -106,14 +105,20 @@ def test_many_separate_rows_of_a_column_are_read_as_one_range():
 
 
 @pytest.mark.parametrize(
-    "formula",
+    "formula,sources",
     [
-        "=SUM(SalesTable[Jan]:SalesTable[Mar])",
+        (
+            "=SUM(SalesTable[Jan]:SalesTable[Mar])",
+            {"x:SalesTable[Jan]:SalesTable[Mar]"},
+        ),
         # The ends of the range are computed from the references.
-        "=SUM(INDEX(SalesTable[Jan],1):INDEX(SalesTable[Mar],2))",
+        (
+            "=SUM(INDEX(SalesTable[Jan],1):INDEX(SalesTable[Mar],2))",
+            {"i:Sales!B2:B3", "i:Sales!D2:D3", "x:…:INDEX(…)"},
+        ),
     ],
 )
-def test_a_range_between_two_table_references_stays_unresolved(formula):
+def test_a_range_between_two_table_references_stays_unresolved(formula, sources):
     # Jan:Mar reads Feb too, which neither end names. Linking the two ends
     # alone would show a formula that reads less than it does.
     book = Workbook()
@@ -125,15 +130,14 @@ def test_a_range_between_two_table_references_stays_unresolved(formula):
     report = book.create_sheet("Report")
     report["B1"] = formula
     result, edges = graph(saved(book))
-    assert precedents(edges, "c:Report!B1") == {
-        "x:SalesTable[Jan]",
-        "x:SalesTable[Mar]",
-    }
+    assert precedents(edges, "c:Report!B1") == sources
+    coverage = result.graph["meta"]["analysisCoverage"]
+    assert coverage["dependencyCompleteness"] == "incomplete"
 
 
-def test_a_reference_to_a_table_without_cells_stays_named():
-    # The table declares one data row the sheet holds no cell for: there is
-    # no cell to link to, and the formula must not look as if it read nothing.
+def test_a_reference_to_a_table_without_cells_reads_its_blank_row():
+    # The table declares one data row the sheet holds no cell for: the formula
+    # must not look as if it read nothing.
     book = Workbook()
     sheet = book.active
     sheet.title = "Input"
@@ -141,18 +145,19 @@ def test_a_reference_to_a_table_without_cells_stays_named():
     sheet.add_table(Table(displayName="Orders", ref="A1:C2"))
     book.create_sheet("Report")["B1"] = "=SUM(Orders[Qty])"
     result, edges = graph(saved(book))
-    assert precedents(edges, "c:Report!B1") == {"x:Orders[Qty]"}
+    assert precedents(edges, "c:Report!B1") == {"i:Input!B2"}
 
 
-def test_a_targeted_analysis_keeps_a_table_reference_it_did_not_trace():
-    # The unknown column makes the engine keep the saved value of B5, so the
-    # targeted trace never reaches the Total column: it stays named.
+def test_a_targeted_analysis_traces_past_a_reference_it_cannot_resolve():
+    # The unknown column keeps B5 from being calculated, not from being traced.
     data = sales_book({"B5": "=SUM(SalesTable[Total])+SUM(SalesTable[Missing])"})
     result, edges = graph(data, targets=["Report!B5"])
     assert precedents(edges, "c:Report!B5") == {
-        "x:SalesTable[Total]",
+        "g:Sales!D2#3",
         "x:SalesTable[Missing]",
     }
+    # The cells of Total read Qty and Price, two steps from the target.
+    assert precedents(edges, "g:Sales!D2#3") == {"i:Sales!B2:B4", "i:Sales!C2:C4"}
 
 
 def test_a_reference_the_resolver_refuses_stays_an_opaque_node():
@@ -207,7 +212,7 @@ def test_one_formula_copied_in_two_tables_reads_each_tables_own_columns():
     }
 
 
-def test_two_tables_side_by_side_are_not_a_long_chain():
+def test_two_tables_side_by_side_are_read_column_by_column():
     # Thirty cells hold one formula, fifteen in each table. None reads another:
     # the graph must not warn about thirty linked calculation steps.
     book = Workbook()
@@ -230,14 +235,6 @@ def test_two_tables_side_by_side_are_not_a_long_chain():
         "i:Sales!F2:F16",
         "i:Sales!G2:G16",
     }
-    assert not [w for w in result.warnings if "Long dependency chains" in w]
-
-
-def test_a_running_total_down_a_table_column_is_a_long_chain():
-    # Each cell reads the one above it through the table: thirty steps.
-    formulas = ["=[@Qty]"] + ["=[@Qty]+INDEX([Total],ROW()-2)"] * 30
-    result, edges = graph(column_book(formulas))
-    assert [w for w in result.warnings if "Long dependency chains" in w]
 
 
 def test_one_formula_in_two_tables_resolves_where_its_column_exists():
@@ -286,127 +283,17 @@ def test_invalid_table_metadata_keeps_opaque_nodes_and_says_why():
     assert any("Table name or rectangle is invalid" in w for w in result.warnings)
 
 
-# A refusal that cannot depend on the cell holding the formula is asked about
-# once, however many cells hold it. That covers a reference that reads the
-# same cells from anywhere, and a current-row reference that names its table
-# when what is refused is the table or the column, not the row.
-
-
-def counted(data):
-    resolve = structured_refs.batch_table_resolver(data)[0]
-    calls = []
-
-    def counting(text, sheet, row=None, column=None):
-        calls.append((text, row, column))
-        return resolve(text, sheet, row, column)
-
-    return counting, calls
-
-
-CELLS = [(row, 4) for row in range(2, 5)] + [(row, 9) for row in range(1, 200)]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "SalesTable[Missing]",  # unknown column
-        "Unknown[Qty]",  # unknown table
-        "SalesTable[[#Headers],[#Totals],[Qty]]",  # rows that do not touch
-        "SalesTable[@Missing]",  # current row of an unknown column
-        "Unknown[@Qty]",  # current row of an unknown table
-    ],
-)
-def test_a_refusal_that_cannot_depend_on_the_cell_is_asked_about_once(text):
-    resolve, calls = counted(sales_book())
-    assert structured_refs.member_rectangles(resolve, text, "Sales", CELLS) == (
-        [],
-        False,
-    )
-    assert len(calls) == 1, calls
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "[@Qty]",  # which table depends on the cell
-        "SalesTable[@Qty]",  # which row depends on the cell
-    ],
-)
-def test_a_refusal_that_depends_on_the_cell_does_not_stop_the_others(text):
-    resolve, calls = counted(sales_book())
-    # Every cell of the first list is refused under both writings: column 9
-    # is outside the table, and rows 5 to 199 are no data row of it. The
-    # three cells of the Total column come last and are still asked.
-    refused = [(row, 9) for row in range(5, 200)]
-    cells = refused + [(2, 4), (3, 4), (4, 4)]
-    assert structured_refs.member_rectangles(resolve, text, "Sales", refused) == (
-        [],
-        False,
-    )
-    del calls[:]
-    assert structured_refs.member_rectangles(resolve, text, "Sales", cells) == (
-        [Rect("Sales", 2, 2, 4, 2)],
-        False,
-    )
-    assert len(calls) == len(cells)
-
-
-def every_other_row(count):
-    """Cells of the Total column (B) of ``column_book``, one row in two."""
-    return [(2 + 2 * index, 2) for index in range(count)]
-
-
 def test_separate_rows_are_kept_apart_up_to_a_limit_then_read_as_one_range():
-    resolve, _calls = counted(column_book(["=[@Qty]"] * 60))
-    limit = structured_refs.MAX_ROW_RUNS
-    # Up to the limit: one rectangle per row, exactly what the cells read.
-    exact, complete = structured_refs.member_rectangles(
-        resolve, "[@Qty]", "Sales", every_other_row(limit)
-    )
-    assert complete
-    assert exact == [
-        Rect("Sales", 2 + 2 * index, 1, 2 + 2 * index, 1) for index in range(limit)
-    ]
-    # One more: a single range from the first row read to the last.
-    wide, complete = structured_refs.member_rectangles(
-        resolve, "[@Qty]", "Sales", every_other_row(limit + 1)
-    )
-    assert complete
-    assert wide == [Rect("Sales", 2, 1, 2 + 2 * limit, 1)]
+    def read(rows):
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Sales"
+        sheet.append(["Qty", "Double"])
+        for index in range(2 * rows):
+            sheet.append([index, "=[@Qty]*2" if index % 2 == 0 else index])
+        sheet.add_table(Table(displayName="Orders", ref=f"A1:B{2 * rows + 1}"))
+        _, edges = graph(saved(book))
+        return precedents(edges, f"g:Sales!B2#{rows}")
 
-
-def test_member_rectangles_of_table_references():
-    resolve, calls = counted(sales_book())
-    cells = [(2, 4), (3, 4), (4, 4)]
-    # Not a table reference: a defined name, an ordinary cell.
-    assert structured_refs.member_rectangles(resolve, "Rate", "Sales", cells) is None
-    assert (
-        structured_refs.member_rectangles(resolve, "Report!A1", "Sales", cells) is None
-    )
-    # A column does not depend on the reading cell: one question.
-    del calls[:]
-    assert structured_refs.member_rectangles(
-        resolve, "SalesTable[Qty]", "Report", cells
-    ) == (
-        [Rect("Sales", 2, 2, 4, 2)],
-        True,
-    )
-    assert len(calls) == 1
-    # The current row: one cell per member, merged where the rows touch.
-    assert structured_refs.member_rectangles(resolve, "[@Qty]", "Sales", cells) == (
-        [Rect("Sales", 2, 2, 4, 2)],
-        True,
-    )
-    assert structured_refs.member_rectangles(
-        resolve, "[@Qty]", "Sales", [(2, 4), (4, 4)]
-    ) == (
-        [Rect("Sales", 2, 2, 2, 2), Rect("Sales", 4, 2, 4, 2)],
-        True,
-    )
-    # A member on the totals row has no current row: incomplete.
-    assert structured_refs.member_rectangles(
-        resolve, "[@Qty]", "Sales", [(2, 4), (5, 4)]
-    ) == (
-        [Rect("Sales", 2, 2, 2, 2)],
-        False,
-    )
+    assert read(8) == {f"i:Sales!A{row}" for row in range(2, 17, 2)}
+    assert read(9) == {"i:Sales!A2:A18"}

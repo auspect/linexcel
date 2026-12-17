@@ -10,8 +10,6 @@ from openpyxl.worksheet.filters import AutoFilter, FilterColumn, Filters
 from openpyxl.worksheet.table import Table
 
 from linexcel import ExecutionPolicy, analyze
-from linexcel.engine import _open_workbook
-from linexcel.visibility import batch_visibility_resolver
 
 
 def package(formula, *, filtered=False, table_filter=False, stale_cache=False):
@@ -132,50 +130,3 @@ def test_inline_aggregate_nonresult_cannot_become_a_fallback(formula, targeted):
     for address in ("D1", "H1"):
         assert nodes[address]["value"] is None
         assert nodes[address].get("valueSource") != "engine"
-
-
-def test_failed_global_evaluation_cannot_recover_a_masked_nonresult(monkeypatch):
-    import linexcel.engine as engine_module
-
-    real_open = engine_module._open_workbook
-
-    def interrupted(data, parallel):
-        engine = real_open(data, parallel)
-
-        def fail():
-            raise RuntimeError("simulated evaluation interruption")
-
-        engine.evaluate_all = fail
-        return engine
-
-    monkeypatch.setattr(engine_module, "_open_workbook", interrupted)
-    result = analyze(
-        package("=IFERROR(AGGREGATE(12,5,Z1:Z2),99)"),
-        execution=ExecutionPolicy(isolated=False),
-    )
-    nodes = {node.get("addr"): node for node in result.nodes}
-    for address in ("D1", "H1"):
-        assert nodes[address]["value"] is None
-        assert nodes[address].get("valueSource") != "engine"
-
-
-def test_table_filter_visibility_applies_to_cells_outside_table_columns():
-    data = package("=SUBTOTAL(9,B2:B4)", table_filter=True)
-    engine = _open_workbook(data, parallel=False)
-    resolve = batch_visibility_resolver(data, engine)
-    metadata = resolve("dAtA!D2:D4", "Data")
-    assert metadata["activeFilters"]
-    assert metadata["hiddenRows"] == {3}
-    assert metadata["expression"] == "Data!D2:D4"
-
-
-def test_batch_visibility_resolution_keeps_empty_hidden_rows():
-    book = Workbook()
-    book.active.row_dimensions[2].hidden = True
-    stream = io.BytesIO()
-    book.save(stream)
-    data = stream.getvalue()
-    engine = _open_workbook(data, parallel=False)
-    metadata = batch_visibility_resolver(data, engine)("A1:A3", "Sheet")
-    assert metadata["hiddenRows"] == {2}
-    assert metadata["visibilityKnown"]

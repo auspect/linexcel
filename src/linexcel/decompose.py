@@ -13,33 +13,12 @@ decomposition. It is the engine sheet where guarded evaluations happen.
 from __future__ import annotations
 
 import itertools
-import uuid
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-import formualizer as fz
-
-from linexcel.external import parse_external_refs
-from linexcel.refs import parse_ref_detailed
-from linexcel.rewrite import qualify_sheet
-from linexcel.values import _jsonable
-
 if TYPE_CHECKING:  # type annotations only; never executed, so no import cycle
-    from linexcel.refs import Rect
-    from linexcel.resolver import _ValueResolver
+    pass
 
-SCRATCH_SHEET = "__lineage_scratch__"
-# Written into the scratch cell before each guarded evaluation: when the engine
-# fails to compute an expression it silently keeps the previous cell value
-# instead of raising, so an unchanged marker is how we detect that failure.
-SCRATCH_SENTINEL = "__linexcel_no_value__"
-
-
-def _scratch_marker() -> str:
-    """A fresh marker cannot collide with a normal, stable formula string."""
-    return f"{SCRATCH_SENTINEL}{uuid.uuid4().hex}"
-
-
-GUARD_FUNCTIONS = {"IFERROR", "IFNA"}
 
 MAX_STEPS_PER_FORMULA = 48
 
@@ -73,7 +52,10 @@ def typed_ast_dict(ast) -> dict:
     def annotate(node, mapping):
         kind = mapping.get("node_type")
         if kind in {"Literal", "Array"}:
-            mapping["source_literal"] = node.to_formula().removeprefix("=")
+            written = node.to_formula().removeprefix("=")
+            # In lower case, Excel's own spelling is what tells it from a name.
+            boolean = isinstance(mapping.get("value"), bool)
+            mapping["source_literal"] = written.upper() if boolean else written
         if kind == "Function":
             mappings = mapping.get("args", [])
         elif kind == "BinaryOp":
@@ -131,11 +113,15 @@ def _collect_step_exprs(ast_dict: dict, *, skip_root: bool = False) -> list[str]
     return exprs
 
 
-def _decompose(
+def step_expressions(ast_dict: dict) -> list[str]:
+    """The parts of a formula that ``decompose`` asks the value of."""
+    return list(dict.fromkeys(_collect_step_exprs(ast_dict, skip_root=True)))
+
+
+def decompose(
     ast_dict: dict,
-    sheet: str,
-    resolver: _ValueResolver,
-    defined_names: dict[str, list[Rect]] | None = None,
+    evaluate: Callable[[str], tuple[Any, bool]],
+    preview: Callable[[str], tuple[Any, str | None]],
     root_value: Any = None,
 ) -> dict | None:
     """Step tree: each function / operator becomes an evaluated step.
@@ -184,12 +170,8 @@ def _decompose(
                 ctype = child.get("node_type")
                 if ctype == "Reference":
                     ref = child.get("reference", "?")
-                    preview, date_text = (
-                        (None, None)
-                        if child_scope
-                        else _ref_preview(resolver, ref, sheet, defined_names)
-                    )
-                    entry: dict[str, Any] = {"ref": ref, "value": preview}
+                    read, date_text = (None, None) if child_scope else preview(ref)
+                    entry: dict[str, Any] = {"ref": ref, "value": read}
                     if child_scope:
                         entry["evaluationReason"] = "local-scope"
                     if date_text is not None:
@@ -206,7 +188,7 @@ def _decompose(
         elif depth == 0 and root_value is not None:
             value, evaluated = root_value, True
         else:
-            value, evaluated = resolver.eval_expr(expr, sheet)
+            value, evaluated = evaluate(expr)
         result = {
             "kind": ntype,
             "label": label,
@@ -296,92 +278,3 @@ def _needs_parens(node: dict, parent_precedence: int, right_side: bool) -> bool:
     return precedence < parent_precedence or (
         right_side and precedence == parent_precedence
     )
-
-
-def _scratch_eval(engine, expr: str, sheet: str) -> tuple[Any, bool]:
-    """Evaluate an expression on its own in the scratch sheet.
-
-    The cell is primed with a sentinel first: when the engine cannot compute
-    an expression it leaves the previous value in place instead of reporting
-    an error, and an unchanged sentinel is the only way to tell. The very
-    first evaluation on a workbook holding a broken reference raises, because
-    the engine walks the whole dirty graph, while later ones stay isolated,
-    hence the single retry.
-    """
-    try:
-        qualified = qualify_sheet(expr, sheet)
-        if hasattr(engine, "qualify_formula"):
-            qualified = engine.qualify_formula(qualified, sheet)
-    except Exception:
-        return None, False
-    writer = getattr(engine, "native", engine)
-    marker = _scratch_marker()
-    for _ in range(2):
-        try:
-            writer.set_formula(SCRATCH_SHEET, 1, 1, f'="{marker}"')
-            if engine.evaluate_cell(SCRATCH_SHEET, 1, 1) != marker:
-                continue
-            writer.set_formula(SCRATCH_SHEET, 1, 1, qualified)
-            value = engine.evaluate_cell(SCRATCH_SHEET, 1, 1)
-        except Exception:
-            continue
-        if value == marker:
-            return None, False
-        return value, True
-    return None, False
-
-
-def _guard_fallback_expr(expr: str) -> str | None:
-    """Fallback branch of a top-level IFERROR/IFNA, as Excel would show it."""
-    # ponytail: only a top-level guard is recovered. With a nested one, such as
-    # =IFERROR(SUM(IFERROR(NOSHEET!A1,0)),1), the whole expression fails to
-    # evaluate, so the outer fallback branch is taken (1) where Excel lets the
-    # inner guard absorb the broken reference and returns 0. That gap is the
-    # accepted ceiling of this recovery.
-    try:
-        ast_dict = typed_ast_dict(fz.parse(expr))
-    except Exception:
-        return None
-    if not isinstance(ast_dict, dict) or ast_dict.get("node_type") != "Function":
-        return None
-    if str(ast_dict.get("name", "")).upper() not in GUARD_FUNCTIONS:
-        return None
-    args = ast_dict.get("args") or []
-    if len(args) < 2:
-        return None
-    return "=" + _render_expr(args[1])
-
-
-def _ref_preview(
-    resolver: _ValueResolver,
-    ref: str,
-    sheet: str,
-    defined_names: dict[str, list[Rect]] | None = None,
-) -> tuple[Any, str | None]:
-    """Preview of a referenced cell or range: ``(value, date_text)``."""
-    # A reference into another workbook parses as nothing local; it still has a
-    # value whenever that workbook was read, and the step is unreadable without.
-    external = parse_external_refs(ref)
-    if external:
-        value, source = resolver.external_value(external[0])
-        if source is not None:
-            return _jsonable(value), None
-    detail = parse_ref_detailed(ref, default_sheet=sheet)
-    if detail is None:
-        # may be a defined name: show the value of its target
-        if defined_names:
-            for name, rects in defined_names.items():
-                if name.upper() == ref.upper() and rects:
-                    rect = rects[0]
-                    if rect.ncells == 1:
-                        value, _, date_text = resolver.value(
-                            rect.sheet or sheet, rect.r1, rect.c1
-                        )
-                        return value, date_text
-                    return {"range": rect.to_a1(), "n": rect.ncells}, None
-        return None, None
-    rect = detail.rect
-    if rect.ncells == 1:
-        value, _, date_text = resolver.value(rect.sheet or sheet, rect.r1, rect.c1)
-        return value, date_text
-    return {"range": rect.to_a1(), "n": rect.ncells}, None

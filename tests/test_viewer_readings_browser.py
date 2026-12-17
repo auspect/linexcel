@@ -97,11 +97,11 @@ def value_graph():
     }
 
 
-def open_values(browser, tmp_path, language, *, width=1440, fallback=False):
+def open_values(browser, tmp_path, language, *, width=1440, fallback=False, graph=None):
     page = browser.new_page(viewport={"width": width, "height": 900})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    html = render_html(value_graph(), language=language)
+    html = render_html(graph or value_graph(), language=language)
     if fallback:
         html = html.replace(
             "function boot() {", "function boot() { window.cytoscape = undefined;"
@@ -220,6 +220,87 @@ def test_named_reading_and_formula_keep_distinct_labels_in_the_live_graph(
         ].format(compared=1, shown=2)
         assert text["value_match"] not in panel.text_content()
         assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_result_resting_on_kept_values_names_their_workbook(
+    browser, tmp_path, language
+):
+    """Not only beside the link: the cells far from it have the same limit."""
+    from test_external import _link, linked_workbook
+
+    from linexcel import ExecutionPolicy
+    from linexcel.analyzer import analyze_workbook
+
+    data = linked_workbook(
+        {"A1": "='[1]Data'!B1+1", "A2": "=A1*2", "A3": "=1+1"},
+        [_link("Rates <b>.xlsx", "Data", {"B1": 7})],
+    )
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    page, errors = open_values(browser, tmp_path, language, graph=graph)
+    try:
+        said = UI_STRINGS[language]["value_external_cache_desc"].replace(
+            "{books}", "Rates <b>.xlsx"
+        )
+        for node, kept in {
+            "c:S!A2": True,
+            "c:S!A3": False,
+        }.items():
+            panel = select(page, node, fallback=False)
+            hints = panel.locator(".lin-hint").all_text_contents()
+            assert (said in hints) is kept, (node, hints)
+        assert not errors
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_a_stale_total_beside_a_link_is_shown_as_one(browser, tmp_path, language):
+    """In its card, and among the discrepancies: a link does not excuse it."""
+    from test_kept_links import model
+
+    from linexcel import ExecutionPolicy
+    from linexcel.analyzer import analyze_workbook
+
+    graph = analyze_workbook(model(), execution=ExecutionPolicy(isolated=False))
+    page, errors = open_values(browser, tmp_path, language, graph=graph["graph"])
+    text = UI_STRINGS[language]
+    try:
+        panel = select(page, "c:S!C16", fallback=False)
+        assert panel.locator(".lin-verdict").inner_text() == text["value_mismatch"]
+        assert panel.locator(".lin-vcard.is-diff").count() == 1
+        assert "Rates.xlsx" in panel.text_content()
+        page.locator("#lin-panel .lin-close").click()
+        page.click("#lin-diffs-only")
+        shown = page.evaluate(
+            "() => document.querySelector('#lin-cy')._cyreg.cy"
+            ".nodes(':visible').map(n => n.id())"
+        )
+        assert shown == ["c:S!C16"]
+        assert not errors
+    finally:
+        page.close()
+
+
+def test_a_formula_that_is_not_calculated_says_why(browser, tmp_path):
+    from test_external import _link, linked_workbook
+
+    from linexcel import ExecutionPolicy
+    from linexcel.analyzer import analyze_workbook
+
+    data = linked_workbook(
+        {"A1": "='[1]Data'!Z9", "A2": "=A1*2"}, [_link("Rates.xlsx", "Data")]
+    )
+    graph = analyze_workbook(data, execution=ExecutionPolicy(isolated=False))["graph"]
+    page, errors = open_values(browser, tmp_path, "en", graph=graph)
+    try:
+        panel = select(page, "c:S!A2", fallback=False)
+        hints = panel.locator(".lin-hint").all_inner_texts()
+        (said,) = [hint for hint in hints if "not supplied: Rates.xlsx" in hint]
+        assert said.startswith(UI_STRINGS["en"]["value_not_recalc"])
         assert not errors
     finally:
         page.close()

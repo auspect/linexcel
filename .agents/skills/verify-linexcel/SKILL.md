@@ -238,8 +238,9 @@ remove a run's scratch state with `ctl cleanup`.
 - Each run has its own port and data directory, so several runs can exist side
   by side. Use a different `--run` id per agent.
 - Never point anything at `~/.linexcel`, the default of `serve`, `library`,
-  `doctor` and `session-link`. It is the user's real workspace. `ctl cli` adds
-  the run's `--data-dir` to those commands when you omit it.
+  `doctor`, `session-link`, `analyze` and the questions (`cell`, `trace`...). It
+  is the user's real workspace. `ctl cli` adds the run's `--data-dir` to those
+  commands when you omit it.
 - Never drive a server you did not launch, including one on port 8765.
 - One data directory has one owner. While the server runs, `linexcel library …`
   on the same directory exits 2 with "This data directory already has a

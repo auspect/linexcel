@@ -13,7 +13,7 @@ The reviewed runtime and generated artifacts are bound by fingerprints.
 ## Execution and API contract
 
 The default API and CLI run analysis in a supervised worker, with a
-120-second analysis budget and a 2,048 MiB memory limit. Windows attaches a
+limit on its time and its memory ([their defaults](execution.md)). Windows attaches a
 Job Object before the suspended worker starts initialization and limits
 aggregate committed memory. POSIX applies a per-process virtual-address
 limit before importing linexcel. These are different memory measures,
@@ -28,12 +28,10 @@ recalculations. The lexical formula guard prevents known dangerous cell
 expressions from reaching native parsing/import, but does not prove that
 all native crashes are impossible.
 
-An isolated result has `result.engine is None`. This means no live native
-handle crosses the process boundary, not that the graph contains no engine
-results. `valueSource`, cache comparisons, execution metadata and coverage
-describe what was obtained. Explicit `ExecutionPolicy(isolated=False)`
-restores the live-engine API without the hard process time/memory protection;
-there is no automatic fallback to that mode.
+No live native handle crosses the process boundary. `valueSource`, cache
+comparisons, execution metadata and coverage describe what was obtained. Explicit
+`ExecutionPolicy(isolated=False)` works in the process of the caller, without the
+hard time and memory protection; there is no automatic fallback to that mode.
 
 Source-file reading, AI requests, screenshot rendering and HTML export are
 outside the analysis budget. Dynamic references can require work beyond a

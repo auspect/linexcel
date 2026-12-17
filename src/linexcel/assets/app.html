@@ -464,6 +464,7 @@ const UI_EN={
   "Comparaison historique non pertinente": "Historical comparison is not meaningful",
   "Formule volatile : le résultat peut changer selon la date ou à chaque calcul. Le cache historique n’est pas une référence de comparaison.": "Volatile calculation: the result may change over time or on each run. The historical cache is not a comparison baseline.",
   "Formule volatile : le cache historique n’est pas une référence de comparaison.": "Volatile calculation: the historical cache is not a comparison baseline.",
+  "Classeur non fourni. Calculé avec les valeurs qu’Excel en a gardées : ": "Workbook not supplied. Calculated from the values Excel kept of it: ",
   "Cette opération contient des dépendances volatiles ; les comparaisons au cache ne sont pas interprétées.": "This operation contains volatile dependencies; cache comparisons are not interpreted.",
   "Import structurel": "Structural import",
   "Capture": "Capture",
@@ -1412,6 +1413,7 @@ function inspectorAlertsHTML(n,s){
   +(!s.pending&&!s.submissionFailed&&s.last?.error?'<p class="notice error">'+esc(s.last.error.message)+'</p>':'')
   +nodeDiagnosticHTML(n,s.r)
   +(s.r?.volatile?'<p class="notice">'+uiText('Formule volatile : le cache historique n’est pas une référence de comparaison.')+'</p>':'')
+  +(s.r?.linkCache?.length?'<p class="notice">'+uiText('Classeur non fourni. Calculé avec les valeurs qu’Excel en a gardées : ')+esc(s.r.linkCache.join(', '))+'</p>':'')
   +(s.snapshot?'<details open><summary>'+uiText('Valeur de dépendance : ')+esc(show(s.snapshot.step.calculatedValue))+'</summary><p class="help">'+uiText('État moteur après le calcul de ')+esc(s.snapshot.task.nodeId)+' · '+esc(dateLabel(s.snapshot.task.finishedAt||s.snapshot.task.createdAt))+'. '+uiText('Ce n’est pas une opération autonome ni une trace des branches exécutées.')+'</p>'+(s.snapshot.task.result?.volatile?'<p class="notice volatile-operation">'+uiText('Cette opération contient des dépendances volatiles ; les comparaisons au cache ne sont pas interprétées.')+'</p>':'')+'</details>':'');
 }
 function inspectorProvenanceHTML(n,s){

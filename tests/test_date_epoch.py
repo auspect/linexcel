@@ -6,12 +6,11 @@ import re
 import zipfile
 
 import pytest
+from calculated import Calculated
 from openpyxl import Workbook
 from openpyxl.utils.datetime import to_excel
 
 from linexcel.analyzer import analyze_workbook
-from linexcel.engine import _open_workbook, boot_engine
-from linexcel.loader import _detect_epoch_1904, load_cached_values
 
 
 def epoch_workbook(epoch_1904=False, *, boolean_text=None, broken_reference=False):
@@ -54,13 +53,12 @@ def epoch_workbook(epoch_1904=False, *, boolean_text=None, broken_reference=Fals
 
 @pytest.mark.parametrize("epoch_1904", [False, True])
 def test_date_system_is_applied_before_the_engine_imports_cells(epoch_1904):
-    engine = _open_workbook(epoch_workbook(epoch_1904), parallel=False)
+    engine = Calculated(epoch_workbook(epoch_1904))
     serial = 44592 if epoch_1904 else 46054
     # The calculation boundary retains numeric Excel serials; display dates
     # come from source formatting, without corrupting serial arithmetic.
     assert engine.get_value("Dates", 1, 1) == serial
     assert engine.get_value("Dates", 1, 4) == serial
-    engine.evaluate_all()
     assert engine.get_value("Dates", 1, 2) == 2026
     assert engine.get_value("Dates", 1, 3) == 2026
     assert engine.get_value("Dates", 1, 7) == 2026
@@ -88,41 +86,3 @@ def test_date_formulas_and_scratch_steps_use_the_same_epoch(epoch_1904, targeted
     assert steps["children"][0]["children"][0]["value"] == serial + 1
     assert steps["children"][1]["children"][0]["value"] == serial
     assert not any("differs from file" in w for w in graph["meta"]["warnings"])
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"), [("1", True), ("true", True), ("0", False), ("false", False)]
-)
-def test_xml_boolean_spellings_are_shared_by_loader_and_engine(text, expected):
-    data = epoch_workbook(expected, boolean_text=text)
-    assert _detect_epoch_1904(data) is expected
-    assert load_cached_values(data).epoch_1904 is expected
-    engine = _open_workbook(data, parallel=False)
-    assert engine.get_value("Dates", 1, 1) == (44592 if expected else 46054)
-
-
-def test_quarantine_retry_preserves_the_workbook_epoch(monkeypatch):
-    import linexcel.engine as eng
-
-    warnings = []
-    real_open = eng._open_workbook
-    opened = 0
-
-    def fail_first_evaluation(data, parallel):
-        nonlocal opened
-        engine = real_open(data, parallel)
-        opened += 1
-        if opened == 1:
-
-            def fail():
-                raise RuntimeError("forced first-pass failure for retry coverage")
-
-            engine.evaluate_all = fail
-        return engine
-
-    monkeypatch.setattr(eng, "_open_workbook", fail_first_evaluation)
-    session = boot_engine(epoch_workbook(True, broken_reference=True), warnings)
-    assert session.quarantined
-    assert opened == 2
-    assert session.engine.get_value("Dates", 1, 2) == 2026
-    assert session.engine.get_value("Dates", 1, 3) == 2026

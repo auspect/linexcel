@@ -71,6 +71,18 @@ def main():
                     request["limit"],
                     lambda: wall_clock() >= request["until"],
                 )
+        elif request["operation"] == "report_graph":
+            from linexcel._process_budget import wall_clock
+            from linexcel.lazy_store import WorkbookIndex
+            from linexcel.report_graph import run
+
+            with WorkbookIndex(Path(request["index"])) as index:
+                result = run(
+                    index,
+                    request,
+                    lambda: wall_clock() >= request["until"],
+                    lambda: wall_clock() >= request["stepsUntil"],
+                )
         elif request["operation"] == "export_html":
             from linexcel.web_report import write_report
 

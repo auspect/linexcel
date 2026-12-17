@@ -1,11 +1,11 @@
 {
-  "captured": "2026-11-10",
+  "captured": "2026-12-17",
   "sources": {
     "scripts/capture_viewer.py": "bd39403a472a0f0307c918cb4965396a2b3d9fb6c5246f0bf5dd5e24237b9aca",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "src/linexcel/viewer.py": "3fcc5a78f628e9b472a10981e20a470369b4701dd008d3cb5546dd91d9485197",
-    "src/linexcel/assets/viewer.html": "e915e6a38858fa21be53848c9448fed2815c31ef8e09b69b80d0f61f6b3f1cc4",
-    "src/linexcel/i18n.py": "afe84938eb3d3d5fb25226df8ec0f92c8cce18c245193715b88c7294934f98ac"
+    "src/linexcel/assets/viewer.html": "2644f84524574550dc0b6b2894baae555129836671cab702eeea39b9687146a8",
+    "src/linexcel/i18n.py": "10013f1a186891bef615aa9b8c0c865f9c4a2aa6ca93dc9afe1d268524ec2fbe"
   },
   "images": {
     "viewer_graph.png": "Dependency graph, workbook-wide",
@@ -14,14 +14,14 @@
     "viewer_sheets_context.png": "Sales sheet context: source rendering, metadata and comments"
   },
   "image_sha256": {
-    "viewer_graph.png": "21b509a662824a2c1341c34ad2d5e26061d4621a25fc82f5e314dfc394c603be",
-    "viewer_node_documented.png": "16d8e2709d40e97cfc0d87718a3c9ac35b43e801e7e2128e3363ceda3bdab0a6",
+    "viewer_graph.png": "3763e6e2811ff3d4165ce34a0096e81b7454a5e9a0aaf8b0aca1da48486d93e8",
+    "viewer_node_documented.png": "616e818fbe6f470ca867467940b28c11ed63763e617ebaf5124031b96e6a7dbf",
     "viewer_workbook_overview.png": "7cea03dd79b1811d88bf02cf7c05d2310342cb30d7126afc6ec0f98153debd33",
     "viewer_sheets_context.png": "79a4ca124da643cd650abb135c8d91da7c15cc4b3d588e9323596975ed72cea4"
   },
   "report": {
-    "path": "validate_out_en.html",
-    "sha256": "33b52af3102fad7b9f217186fb8d3af2ebc8834ec3adb837191bf6c6495dad32"
+    "path": "validation_screenshots/readme-k3/validate_out_en.html",
+    "sha256": "6440f956c749f3b43620020b437deea32b23bd87c38641f871f7acf15df7c7c0"
   },
   "viewport": {
     "width": 1440,
@@ -32,6 +32,5 @@
     "aiNodeDocumentation": false,
     "aiWorkbookOverview": false,
     "aiImageDescriptions": false
-  },
-  "accepted_without_recapture": "2026-12-15"
+  }
 }

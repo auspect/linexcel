@@ -741,7 +741,6 @@ def test_calc_says_when_a_result_changes_at_each_calculation(reader):
     "ref, formula, saved, said",
     [
         ("Out put!A7", '=FILTERXML(A8,"//a")', "absent", "FILTERXML"),
-        ("Out put!A3", "='[1]Rates'!A1+1", "present", "rates.xlsx"),
         ("Out put!A4", "=NoSheet!A1", "absent", "NoSheet!A1"),
         ("Data!C1", "=C2+1", "absent", "Circular"),
     ],
@@ -1113,3 +1112,22 @@ def test_the_workbook_is_never_written(agent):
     agent.run("calc", "book.xlsx", "Data!B2")
     assert (book.read_bytes(), book.stat().st_mtime_ns) == before
     assert sorted(p.name for p in agent.folder.iterdir()) == ["book.xlsx", "data"]
+
+
+def test_a_range_with_a_computed_end_is_not_called_complete(tmp_path):
+    """``INDEX(A:A,1):INDEX(C:C,2)`` reads column B, which neither end names."""
+    book = Workbook()
+    sheet = book.active
+    for row in ((1, 2, 3), (4, 5, 6)):
+        sheet.append(row)
+    sheet["E1"] = "=SUM(INDEX(A1:A2,1):INDEX(C1:C2,2))"
+    sheet["E2"] = "=SUM(A1:INDEX(C1:C2,2))"
+    book.save(tmp_path / "book.xlsx")
+    agent = Agent(tmp_path)
+    for cell, first in (("Sheet!E1", "Sheet!A2"), ("Sheet!E2", "Sheet!A1")):
+        reply = agent.run("trace", "book.xlsx", cell)
+        assert reply["coverage"]["complete"] is False
+        assert any(cell in reason for reason in reply["coverage"]["reasons"])
+        assert first in {item["id"] for item in reply["items"]}
+        error = agent.error("calc", "book.xlsx", cell, code=3)
+        assert "one of which is computed" in error["message"]

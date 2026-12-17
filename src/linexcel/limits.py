@@ -10,8 +10,3 @@ def validate_limits(**limits: int | None) -> None:
             raise TypeError(f"{name} must be a non-negative integer or None")
         if value < 0:
             raise ValueError(f"{name} must be a non-negative integer or None")
-
-
-def limit_or_default(name: str, value: int | None, default: int) -> int:
-    validate_limits(**{name: value})
-    return default if value is None else value

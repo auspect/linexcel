@@ -65,7 +65,9 @@ def test_quarantined_cache_is_attributed_to_the_file(targets):
     by_addr = {node.get("addr"): node for node in result.nodes}
     assert by_addr["B1"]["value"] == 3000
     assert by_addr["B1"]["valueSource"] == "file"
-    assert by_addr["C1"]["value"] == 3005
+    # Nothing is calculated from a saved result: how old it is, nobody knows.
+    assert by_addr["C1"]["value"] is None
+    assert "complexity limit" in by_addr["C1"]["notCalculated"]
 
 
 def test_unresolved_external_formula_does_not_claim_its_cache_as_recalculated():
@@ -73,44 +75,3 @@ def test_unresolved_external_formula_does_not_claim_its_cache_as_recalculated():
     node = next(node for node in result.nodes if node.get("addr") == "B1")
     assert node["value"] == 3000
     assert node["valueSource"] == "file"
-
-
-def test_incomplete_dependent_trace_keeps_formula_readings_conservative():
-    from linexcel.engine import _uncached_dependents
-
-    class MissingTrace:
-        def get_value(self, *cell):
-            return None
-
-        def trace(self, *args, **kwargs):
-            raise ValueError("trace unavailable")
-
-    warnings = []
-    unavailable = _uncached_dependents(
-        MissingTrace(), deep_workbook(), {("S", 1, 2): "=deep"}, warnings
-    )
-    assert unavailable == {("S", 1, col) for col in range(2, 7)}
-    assert "could not be fully traced" in warnings[0]
-
-
-def test_failed_evaluation_rebuild_does_not_restore_an_unsafe_formula(monkeypatch):
-    import linexcel.engine as engine_module
-
-    real_open = engine_module._open_workbook
-
-    class FailedEvaluation:
-        def __init__(self, data, parallel):
-            self.engine = real_open(data, parallel)
-
-        def __getattr__(self, name):
-            return getattr(self.engine, name)
-
-        def evaluate_all(self):
-            raise ValueError("evaluation failed")
-
-    monkeypatch.setattr(engine_module, "_open_workbook", FailedEvaluation)
-    monkeypatch.setattr(engine_module, "_formulas_gone", lambda *args: True)
-    session = engine_module.boot_engine(deep_workbook(), [])
-    assert ("S", 1, 2) in session.quarantined
-    assert not session.engine.get_formula("S", 1, 2)
-    assert session.engine.get_value("S", 1, 2) == {"type": "Error", "kind": "NImpl"}

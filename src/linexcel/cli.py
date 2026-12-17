@@ -10,11 +10,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
 from linexcel import __version__, agent_cli
+from linexcel.contract import Exit, QueryError, Request
+from linexcel.execution import DEFAULT_ANALYSIS_SECONDS
 from linexcel.i18n import LANGUAGES
+from linexcel.report_graph import DEFAULT_NODES, MAX_NODES
 from linexcel.web_limits import DEFAULT_WORKERS, MAX_TASK_SECONDS
 
 STORAGE_HELP = (
@@ -283,48 +287,56 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     analyze.add_argument(
+        "--nodes",
+        type=int,
+        default=DEFAULT_NODES,
+        help="Most formulas, each with its copies, that get a node of their own "
+        f"(default {DEFAULT_NODES}, at most {MAX_NODES}). The others are counted "
+        "in one node of their sheet, and a warning says so.",
+    )
+    analyze.add_argument(
         "--time-budget",
         type=float,
         metavar="SECONDS",
         help=(
-            "Ceiling on the step-by-step decomposition (default 300). Past it "
-            "cells keep their values and lose only their breakdown, and the "
-            "report says so. Raise it for a workbook of long formula chains; "
-            "0 skips the decomposition entirely."
+            "Ceiling on the step-by-step decomposition (default 300), within "
+            "--seconds. Past it cells keep their values and lose only their "
+            "breakdown, and the report says so; 0 skips the decomposition."
         ),
     )
     analyze.add_argument(
+        "--seconds",
         "--analysis-seconds",
         type=float,
-        default=120,
-        help="Hard isolated analysis budget in seconds (default 120); "
+        default=DEFAULT_ANALYSIS_SECONDS,
+        help="Time allowed to the analysis, most of it to build the index of the "
+        f"workbook (default {DEFAULT_ANALYSIS_SECONDS}, at most {MAX_TASK_SECONDS}); "
         "excludes AI, screenshots and export.",
     )
     analyze.add_argument(
         "--memory-mb",
         type=int,
-        default=2048,
-        help="Isolated worker memory limit in MiB (default 2048).",
+        help="Memory allowed to its isolated process, in MiB (default: a quarter "
+        "of this machine's, at least 1024).",
     )
     analyze.add_argument(
-        "--memory-retries",
+        "--storage-mb",
         type=int,
-        choices=(0, 1, 2),
-        default=2,
-        help="After memory exhaustion, attempt a bounded source-only report "
-        "without recalculation (default 2 attempts, shared time/memory budgets; "
-        "0 disables).",
+        help="Most the data directory may hold, in MiB (default: what it holds "
+        "and the free space of its disk, less a reserve).",
+    )
+    analyze.add_argument(
+        "--data-dir",
+        help="Where the index is kept, for this command and the questions that "
+        "follow (default ~/.linexcel).",
     )
     analyze.add_argument(
         "--target",
         action="append",
         metavar="SHEET!A1",
         help=(
-            "Limit the analysis to the cells feeding this one (repeatable; "
-            "several comma-separated cells accepted in one flag). The engine "
-            "boots without a global evaluation, the upstream subgraph is "
-            "traced and evaluated, and the rest of the workbook is omitted "
-            "from the lineage. Without --target, everything is evaluated."
+            "Limit the graph to the cells feeding this one (repeatable; "
+            "several comma-separated cells accepted in one flag)."
         ),
     )
     analyze.add_argument(
@@ -340,12 +352,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help=(
-            "Say what the file declares — sheets, size, linked workbooks, "
-            "which ceilings will apply — and stop without analysing it."
+            "Say what the file declares — sheets, size, linked workbooks — "
+            "and stop without analysing it. linexcel inspect says more."
         ),
     )
     analyze.add_argument(
-        "-v", "--verbose", action="store_true", help="Per-phase timing on stderr."
+        "-v", "--verbose", action="store_true", help="Progress on stderr."
     )
 
     mode = analyze.add_mutually_exclusive_group()
@@ -401,37 +413,37 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _report_dry_run(workbook: Path, facts: dict) -> None:
-    """Print what the file claims, and what that means for the run.
+    """Print what the file claims.
 
     Written to stdout: unlike the progress and the statistics, this *is* the
     output of the command, and someone will pipe it.
     """
-    ceilings = facts["ceilings"]
-    print(f"{workbook.name}  {facts['bytes'] / 1_048_576:.1f} MB")
-    print(f"{len(facts['sheets'])} sheet(s), {facts['declaredCells']:,} cells declared")
+    print(f"{workbook.name}  {workbook.stat().st_size / 1_048_576:.1f} MB")
+    sizes = [sheet["declared"] or {"cells": 0} for sheet in facts["sheets"]]
+    cells = sum(size["cells"] for size in sizes)
+    print(f"{len(sizes)} sheet(s), {cells:,} cells declared")
     for sheet in facts["sheets"]:
         state = "" if sheet["state"] == "visible" else f" [{sheet['state']}]"
-        flag = "  ← over the ceiling, will be cut short" if sheet["truncated"] else ""
-        print(
-            f"  {sheet['name']}{state}: {sheet['rows']:,} × {sheet['cols']:,} "
-            f"= {sheet['cells']:,} cells{flag}"
-        )
+        size = sheet["declared"]
+        said = f"{size['range']}, {size['cells']:,} cells" if size else "no size"
+        print(f"  {sheet['name']}{state}: {said}")
     if facts["externalWorkbooks"]:
         names = ", ".join(facts["externalWorkbooks"])
         print(f"reads {len(facts['externalWorkbooks'])} other workbook(s): {names}")
         print("  pass --refs-dir DIR to resolve them against a folder")
-    if facts["densePathRefused"]:
-        print(
-            "a sheet declares more than this can read densely: values will be "
-            "read the slow way, and some may be missing. If the sheet does not "
-            "really hold that much, delete the empty rows below and columns "
-            "right of the data and save."
-        )
     print(
-        f"ceilings: {ceilings['cellsPerSheet']:,} cells and "
-        f"{ceilings['nodesPerSheet']:,} nodes per sheet"
+        "Analysis duration is unknown; it stops by itself after "
+        f"{DEFAULT_ANALYSIS_SECONDS} seconds unless --seconds says otherwise."
     )
-    print("Analysis duration is unknown; the standard analysis budget is 120 seconds.")
+
+
+def _rich_console():
+    """A rich console on stderr, or ``None`` if rich is not installed."""
+    try:
+        from rich.console import Console
+    except ImportError:
+        return None
+    return Console(stderr=True)
 
 
 def _print_summary(result, *, fancy: bool) -> None:
@@ -448,8 +460,6 @@ def _print_summary(result, *, fancy: bool) -> None:
     if not fancy:
         print(line, file=sys.stderr)
         return
-    from linexcel.progress import _rich_console
-
     console = _rich_console()
     if console is None:
         print(
@@ -517,21 +527,57 @@ def _report_recommendations(
         print(f"hint: {hint}", file=sys.stderr)
 
 
-#: The analysis worker has its own cap and names it when it stops; this is the
-#: process that reads the worker's graph back and writes the reports.
+#: The worker that builds the graph has its own cap and names it when it stops;
+#: this is the process that writes the reports.
 PARENT_OUT_OF_MEMORY = (
     "linexcel: memory_limit: the linexcel process ran out of memory after the "
-    "analysis, while reading its graph back or writing the reports. Its limit "
-    "is the memory free on this machine: --memory-mb caps only the analysis "
-    "worker, and no linexcel option raises this one. Free memory, or ask for "
-    "less: --no-html skips the HTML report, and --target SHEET!A1 keeps only "
-    "the cells that feed one cell. Only the reports listed above are complete."
+    "analysis, while reading its graph back or writing the reports. Its limit is "
+    "the memory free on this machine: --memory-mb caps only the analysis, and no "
+    "linexcel option raises this one. Free memory, or ask for less: --no-html "
+    "skips the HTML report, --nodes N draws fewer formulas and --target SHEET!A1 "
+    "keeps only the cells that feed one cell. Only the reports listed above are "
+    "complete."
 )
 
 
-def _run_analyze(args: argparse.Namespace) -> int:
-    from linexcel import analyze as analyze_workbook
-    from linexcel.structure import inspect_workbook
+def _retry(argv: list[str], error: QueryError) -> list[str] | None:
+    """The command that failed with the limits of the one to run next."""
+    if error.retry is None:
+        return None
+    if error.retry.op != "analyze":
+        return list(error.retry.argv())
+    words, raised = ["linexcel", *argv], []
+    for name, spellings in (
+        ("seconds", ("--seconds", "--analysis-seconds")),
+        ("memory_mb", ("--memory-mb",)),
+        ("storage_mb", ("--storage-mb",)),
+    ):
+        # Any unambiguous beginning of an option stands for it.
+        kept, skip = [], False
+        for word in words:
+            option = word.partition("=")[0]
+            if skip:
+                skip = False
+            elif len(option) > 4 and any(s.startswith(option) for s in spellings):
+                skip = "=" not in word
+            else:
+                kept.append(word)
+        words = kept
+        value = getattr(error.retry, name)
+        if value is not None:
+            raised += [spellings[0], f"{value:g}"]
+    return [*words, *raised]
+
+
+def _fail(argv: list[str], error: QueryError) -> None:
+    print(f"linexcel: {error}", file=sys.stderr)
+    if retry := _retry(argv, error):
+        print(f"retry: {shlex.join(retry)}", file=sys.stderr)
+
+
+def _run_analyze(args: argparse.Namespace, argv: list[str]) -> int:
+    from linexcel.analyzer import ReportOptions, analyze_file, parse_targets
+    from linexcel.result import LineageResult
 
     if args.dry_run:
         if args.workbook.suffix.lower() in {".xla", ".xlam"}:
@@ -542,9 +588,10 @@ def _run_analyze(args: argparse.Namespace) -> int:
                     raise ValueError("Expected an OOXML .xlam or OLE .xla add-in")
             print("Add-in report: static VBA only; worksheet analysis is unavailable.")
             return 0
-        _report_dry_run(args.workbook, inspect_workbook(args.workbook.read_bytes()))
+        from linexcel.structure import declared_workbook
+
+        _report_dry_run(args.workbook, declared_workbook(args.workbook))
         return 0
-    from linexcel.execution import ExecutionPolicy
 
     if args.vision_docs and args.screenshots is None:
         raise ValueError(
@@ -556,44 +603,58 @@ def _run_analyze(args: argparse.Namespace) -> int:
             "--vision-docs sends the screenshots to a model, which "
             "--deterministic-only rules out."
         )
+    if not 0 <= args.nodes <= MAX_NODES:
+        raise ValueError(
+            f"--nodes {args.nodes} is out of bounds: from 0 to {MAX_NODES}."
+        )
 
-    result = analyze_workbook(
-        args.workbook,
-        verbose=args.verbose,
-        refs_dir=args.refs_dir,
-        step_seconds=args.time_budget,
-        targets=args.target,
-        execution=ExecutionPolicy(
-            seconds=args.analysis_seconds,
-            memory_mb=args.memory_mb,
-            memory_retries=args.memory_retries,
-        ),
+    request = Request(
+        "analyze",
+        str(args.workbook),
+        refs_dir=args.refs_dir and str(args.refs_dir),
+        data_dir=args.data_dir,
+        seconds=args.seconds,
+        memory_mb=args.memory_mb,
+        storage_mb=args.storage_mb,
     )
-    execution = result.graph.get("meta", {}).get("execution", {})
-    execution_status = execution.get("status")
+    graph, error = analyze_file(
+        request,
+        ReportOptions(
+            parse_targets(args.target or ()),
+            args.nodes,
+            step_seconds=args.time_budget,
+        ),
+        verbose=args.verbose,
+    )
+    execution = graph["meta"]["execution"]
+    if error is not None:
+        # The whole command again, not only what the analysis knows of it.
+        execution["error"]["retry"] = _retry(argv, error)
+        _fail(argv, error)
+    result = LineageResult(
+        graph,
+        source_data=args.workbook.read_bytes() if graph["nodes"] else None,
+        filename=args.workbook.name,
+    )
     if args.diagnostics:
         args.diagnostics.write_text(
             json.dumps(execution, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         print(f"Diagnostics: {args.diagnostics}", file=sys.stderr)
-    if execution_status == "cancelled":
-        print("Analysis cancelled; optional stages were not started.", file=sys.stderr)
-        return 130
-    if execution_status not in {None, "completed"}:
+    if execution["status"] == "cancelled":
+        return int(Exit.CANCELLED)
+    if error is not None and not graph["nodes"]:
+        print("No report was written: it would be empty.", file=sys.stderr)
+        return int(error.exit)
+    if error is not None:
         args.ai_docs = False
         args.vision_docs = False
         args.screenshots = None
         print(
-            "Incomplete analysis: exporting diagnostic evidence only; "
+            "Incomplete analysis: exporting what is known; "
             "AI and rendering were not started.",
             file=sys.stderr,
         )
-        if not args.diagnostics:
-            print(
-                "hint: use --diagnostics FILE to retain the operation, exit code, "
-                "runtime versions and native stderr without exporting the graph.",
-                file=sys.stderr,
-            )
 
     screenshots = None
     screenshot_error: str | None = None
@@ -682,17 +743,15 @@ def _run_analyze(args: argparse.Namespace) -> int:
     if args.ai_docs or args.vision_docs:
         print(f"AI:    {result.token_usage}", file=sys.stderr)
     for warning in result.warnings:
-        print(f"warning: {warning}", file=sys.stderr)
+        if error is None or warning != str(error):
+            print(f"warning: {warning}", file=sys.stderr)
     _report_recommendations(
         result,
         screenshots_asked=args.screenshots is not None,
         screenshots_failed=screenshot_error is not None,
         refs_dir=args.refs_dir,
     )
-    status = (
-        result.graph.get("meta", {}).get("execution", {}).get("status", "completed")
-    )
-    return 0 if status == "completed" else 130 if status == "cancelled" else 3
+    return int(Exit.OK if error is None else error.exit)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -751,7 +810,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.output.write_text(text, encoding="utf-8")
             return 3 if report["status"] == "partial" else 0
         try:
-            return _run_analyze(args)
+            return _run_analyze(args, argv)
+        except QueryError as error:
+            _fail(argv, error)
+            return int(error.exit)
         except MemoryError:
             print(PARENT_OUT_OF_MEMORY, file=sys.stderr)
             return 2

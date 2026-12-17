@@ -9,19 +9,16 @@ from __future__ import annotations
 
 import copy
 import datetime
-import io
 from collections import defaultdict, deque
 from functools import lru_cache
 from importlib.metadata import version
+from types import SimpleNamespace
 from typing import Any
 
 import formualizer as fz
-from openpyxl import Workbook
-from openpyxl.utils.datetime import CALENDAR_MAC_1904
-from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.utils.datetime import to_excel
 
-from linexcel.engine import _open_workbook, is_too_deep
-from linexcel.formula_scope import reference_occurrences
+from linexcel.engine import is_too_deep
 
 # Expected results use Excel's number-before-text comparison ordering and
 # date serial arithmetic. Literal and referenced operands are both exercised.
@@ -42,15 +39,6 @@ _CASES = (
     ("date_difference", "date_functions", "=DATE(2024,1,2)-DATE(2024,1,1)", 1),
     ("legacy_standard_normal", "legacy_normal", "=NORMSDIST(0)", 0.5),
     ("legacy_normal", "legacy_normal", "=NORMDIST(0,0,1,TRUE)", 0.5),
-    ("name_numeric_constant", "defined_name_constant", "=GlobalRate*10", 20),
-    (
-        "name_text_constant",
-        "defined_name_constant",
-        "=CompanyName",
-        "Synthetic Company",
-    ),
-    ("name_local_constant", "defined_name_constant", "=ScopedRate*10", 30),
-    ("name_reference", "defined_name_reference", "=InputAmount+1", 11),
 )
 
 
@@ -75,34 +63,32 @@ def _literal_kind(node: dict[str, Any]) -> str | None:
 
 @lru_cache(maxsize=1)
 def _probe_engine_capabilities() -> dict[str, Any]:
+    """Each case in an engine opened as the evaluator of the index opens it.
+
+    Defined names are no case: the index resolves them before the engine.
+    """
+    from linexcel.calculation_context import evaluation_context
+    from linexcel.lazy import _engine_value, _open_engine
+
     checks = []
     for epoch in ("1900", "1904"):
-        workbook = Workbook()
-        if epoch == "1904":
-            workbook.epoch = CALENDAR_MAC_1904
-        sheet = workbook.active
-        assert sheet is not None
-        sheet.title = "Probe"
-        sheet["A1"] = datetime.datetime(2024, 1, 1)
-        sheet["A2"] = datetime.datetime(2024, 1, 2)
-        sheet["B1"], sheet["B2"], sheet["B3"] = 10, " ", "0"
-        workbook.defined_names.add(DefinedName("GlobalRate", attr_text="2"))
-        workbook.defined_names.add(
-            DefinedName("CompanyName", attr_text='"Synthetic Company"')
+        workbook = SimpleNamespace(meta={"dateSystem": epoch, "sheets": ["Probe"]})
+        engine, start = _open_engine(workbook, evaluation_context(None))
+        days = [to_excel(datetime.datetime(2024, 1, day), start) for day in (1, 2)]
+        engine.set_cells(
+            "Probe",
+            [(1, 1, days[0]), (1, 2, 10), (2, 1, days[1]), (2, 2, " "), (3, 2, "0")],
         )
-        workbook.defined_names.add(DefinedName("ScopedRate", attr_text="9"))
-        sheet.defined_names.add(DefinedName("ScopedRate", attr_text="3"))
-        workbook.defined_names.add(DefinedName("InputAmount", attr_text="Probe!$B$1"))
         for row, (_key, _feature, formula, _expected) in enumerate(_CASES, 1):
-            sheet.cell(row, 3, formula)
-        output = io.BytesIO()
-        workbook.save(output)
-        engine = _open_workbook(output.getvalue(), parallel=False)
-        engine.evaluate_all()
+            engine.set_formula("Probe", row, 3, formula)
         for row, (key, feature, formula, expected) in enumerate(_CASES, 1):
             if key == "date_serial_subtraction" and epoch == "1904":
                 expected = -1462
-            observed = engine.get_value("Probe", row, 3)
+            raw = engine.evaluate_cell("Probe", row, 3)
+            try:
+                observed = _engine_value(raw)
+            except ValueError:
+                observed = raw
             matched = _matches(observed, expected)
             checks.append(
                 {
@@ -112,9 +98,7 @@ def _probe_engine_capabilities() -> dict[str, Any]:
                     "formula": formula,
                     "expected": expected,
                     "observedType": type(observed).__name__,
-                    "observed": observed
-                    if isinstance(observed, (dict, str, int, float, bool, type(None)))
-                    else {"type": type(observed).__name__, "value": str(observed)},
+                    "observed": observed,
                     "status": "passed" if matched else "known_mismatch",
                 }
             )
@@ -133,26 +117,6 @@ def _probe_engine_capabilities() -> dict[str, Any]:
             "B2": " ",
             "B3": "0",
         },
-        "definedNames": [
-            {"name": "GlobalRate", "scope": "workbook", "expression": "2"},
-            {
-                "name": "CompanyName",
-                "scope": "workbook",
-                "expression": '"Synthetic Company"',
-            },
-            {"name": "ScopedRate", "scope": "workbook", "expression": "9"},
-            {
-                "name": "ScopedRate",
-                "scope": "sheet",
-                "scope_sheet": "Probe",
-                "expression": "3",
-            },
-            {
-                "name": "InputAmount",
-                "scope": "workbook",
-                "expression": "Probe!$B$1",
-            },
-        ],
     }
 
 
@@ -162,62 +126,6 @@ def engine_capabilities() -> dict[str, Any]:
         return copy.deepcopy(_probe_engine_capabilities())
     except Exception as exc:
         return {"status": "unavailable", "checks": [], "reason": str(exc)}
-
-
-def _constant_name_references(
-    ast: dict[str, Any], evidence: dict[str, Any], sheet: str | None
-) -> bool:
-    """Identify proven numeric/text constants with source and lexical scope.
-
-    Partial metadata cannot rule out an omitted sheet-local definition that
-    shadows a recorded global name. Do not infer support from missing evidence.
-    """
-    if evidence.get("status") != "complete":
-        return False
-    definitions = {
-        (
-            (item.get("scope_sheet") or "").casefold()
-            if item.get("scope") == "sheet"
-            else "",
-            (item.get("name") or "").casefold(),
-        ): item
-        for item in evidence.get("definitions", [])
-        if item.get("scope") in {"sheet", "workbook"}
-    }
-    sheets = {name.casefold() for name in evidence.get("sheets", []) if name}
-    for reference, local in reference_occurrences(ast):
-        if local:
-            continue
-        qualifier, separator, name = reference.rpartition("!")
-        if not separator:
-            name = reference
-            active_sheet = (sheet or "").casefold()
-        else:
-            if qualifier.startswith("'") and qualifier.endswith("'"):
-                qualifier = qualifier[1:-1].replace("''", "'")
-            active_sheet = qualifier.casefold()
-            if active_sheet not in sheets:
-                continue
-        definition = definitions.get((active_sheet, name.casefold()))
-        if definition is None:
-            definition = definitions.get(("", name.casefold()))
-        expression = definition.get("expression") if definition else None
-        if isinstance(expression, str) and not is_too_deep(expression):
-            try:
-                parsed = fz.parse(
-                    expression if expression.startswith("=") else "=" + expression
-                ).to_dict()
-            except Exception:
-                continue
-            if _literal_kind(parsed) in {"number", "text"}:
-                return True
-            if (
-                parsed.get("node_type") == "UnaryOp"
-                and parsed.get("operator") in {"+", "-"}
-                and _literal_kind(parsed.get("operand", {})) == "number"
-            ):
-                return True
-    return False
 
 
 def annotate_semantic_risks(
@@ -257,10 +165,6 @@ def annotate_semantic_risks(
             ast = fz.parse(formula).to_dict()
         except Exception:
             continue
-        if "defined_name_constant" in failures and _constant_name_references(
-            ast, meta.get("definedNameEvidence", {}), node.get("sheet")
-        ):
-            affected[key].add("defined_name_constant")
         stack = [ast]
         has_arithmetic = False
         has_date_function = False

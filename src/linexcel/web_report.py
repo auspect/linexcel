@@ -484,6 +484,18 @@ def write_report(snapshot: dict, task_root: Path) -> dict:
                     + _when(calculation["createdAt"])
                     + "</p>"
                 )
+                if kept := calculation["result"].get("linkCache"):
+                    emit(
+                        "<p>"
+                        + tr(
+                            "Classeur non fourni. Calculé avec les valeurs "
+                            "qu’Excel en a gardées : ",
+                            "Workbook not supplied. Calculated from the values "
+                            "Excel kept of it: ",
+                        )
+                        + _escape(", ".join(kept))
+                        + "</p>"
+                    )
                 for note in refusals(row, tr):
                     emit("<p>" + note + "</p>")
             else:

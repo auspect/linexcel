@@ -172,3 +172,61 @@ def test_the_size_of_a_difference_is_written_with_one_sign(export):
     raw = with_saved_results(book, {"S": {"A1": "200"}})
     _, rows, _ = export(raw, ["S!A1"], ["S!A1"])
     assert "+$100 +50%" in row_of(rows, "S!A1") and "++" not in rows[0]
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_a_row_says_whose_kept_values_its_result_rests_on(export, language):
+    """And a value that Excel did not keep is named in the language of the report."""
+    from test_external import _link, linked_workbook
+    from test_kept_links import _saved
+
+    cells = {
+        "A1": "='[1]Data'!B1*2",
+        "A2": "=A1+1",
+        "A3": "='[1]Data'!Z9",
+        "A4": "=1+1",
+    }
+    raw = linked_workbook(cells, [_link("Rates.xlsx", "Data", {"B1": 7})])
+    chosen = [f"S!{cell}" for cell in cells]
+    _, rows, _ = export(_saved(raw, "A2", 99), chosen, chosen, language=language)
+    word = {"en": "Cell", "fr": "Cellule"}[language]
+
+    def of(cell):
+        (found,) = [row for row in rows if f"{word} {cell} " in row]
+        return found
+
+    said = {
+        "en": "Calculated from the values Excel kept of Rates.xlsx, not supplied.",
+        "fr": "Calculée avec les valeurs qu’Excel a gardées de Rates.xlsx, non fourni.",
+    }[language]
+    assert [said in of(cell) for cell in chosen] == [True, True, False, False]
+    stale = of("S!A2")
+    assert "99" in stale and "15" in stale
+    refused = of("S!A3")
+    if language == "fr":
+        assert "le classeur Rates.xlsx n’a pas été fourni." in refused
+        assert "Ce fichier ne garde aucune valeur de sa cellule Z9." in refused
+        assert "keeps no value" not in refused
+    else:
+        assert "This file keeps no value of its Z9" in refused
+
+
+def test_a_cell_met_on_the_way_says_so_too_if_it_rests_on_kept_values(export):
+    """Both differ and were met while calculating A4; only one reads the link."""
+    from test_external import _link, linked_workbook
+    from test_kept_links import _saved
+
+    cells = {
+        "A1": "='[1]Data'!B1*2",
+        "A2": "=SUM(A1:A1)+1",
+        "A3": "=1+1",
+        "A4": "=A2+A3",
+    }
+    raw = linked_workbook(cells, [_link("Rates.xlsx", "Data", {"B1": 7})])
+    raw = _saved(_saved(raw, "A2", 99), "A3", 98)
+    _, rows, _ = export(raw, ["S!A4"], ["S!A4"])
+    said = "Calculated from the values Excel kept of Rates.xlsx, not supplied."
+    met = "Found while calculating S!A4."
+    assert said in row_of(rows, "S!A4") and met not in row_of(rows, "S!A4")
+    assert said in row_of(rows, "S!A2") and met in row_of(rows, "S!A2")
+    assert said not in row_of(rows, "S!A3") and met in row_of(rows, "S!A3")

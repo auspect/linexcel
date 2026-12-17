@@ -72,8 +72,8 @@ def test_xla_source_graph_keeps_properties_and_explicit_coverage(legacy_source):
     nodes = {n["id"]: n for n in result.nodes}
     assert len([n for n in nodes.values() if n["kind"] == "vba"]) == 4
     assert result.graph["meta"]["macroOnly"]
-    assert result.graph["meta"]["analysisCoverage"]["worksheetCells"] == "not_analyzed"
-    assert result.engine is None
+    assert result.graph["meta"]["analysisCoverage"]["requested"] == "macro_source_only"
+
     assert result.workbook_context["sheets"] == []
     assert any(
         e["kind"] == "call" and e["target"] == "vp:Module1.Helper" for e in result.edges
@@ -169,7 +169,7 @@ def test_actual_xlam_content_type_uses_static_addin_api():
     )
     assert result.graph["meta"]["macroOnly"]
     assert result.stats["vbaProcs"] > 0
-    assert result.graph["meta"]["analysisCoverage"]["worksheetCells"] == "not_analyzed"
+    assert result.graph["meta"]["analysisCoverage"]["requested"] == "macro_source_only"
 
 
 def test_macro_stream_collision_keeps_all_origins_and_warning(monkeypatch):
@@ -209,7 +209,7 @@ def test_macros_cli_writes_complete_source_report(legacy_source, tmp_path):
 
 
 def test_static_xla_rejects_cell_target(legacy_source):
-    with pytest.raises(ValueError, match="Cell targets"):
+    with pytest.raises(ValueError, match="no cells to target"):
         linexcel.analyze(
             legacy_source[0],
             filename="tool.xla",

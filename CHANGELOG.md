@@ -7,6 +7,93 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `linexcel analyze --nodes` (Python: `max_nodes`) sets the most formulas that get a
+  node of their own, 2,000 by default. The sheets share them, the others are counted
+  in one node of their sheet, and a warning names the limit. The command also takes
+  `--seconds`, `--storage-mb` and `--data-dir`, as the other commands do.
+- A formula that is not calculated says why in `notCalculated`, in the graph and in
+  its samples, with the reason that `linexcel calc` gives.
+
+### Changed
+
+- `linexcel analyze` and `linexcel.analyze()` read the index of `linexcel serve` and
+  of the questions, and calculate with the evaluator of `linexcel calc`: one answer
+  for a cell, wherever it is asked. The graph keeps its shape and the names of its
+  nodes. What changes in it:
+  - `OFFSET` and `INDIRECT` are linked to the cells they lead to, and an unrelated
+    link to another workbook no longer keeps them from being calculated.
+  - A formula that `calc` refuses keeps its saved value, where `analyze` gave a
+    result of its own. That is one that reads a sheet or a name that does not exist;
+    a function the engine lacks, which was `#NAME?`; an implicit intersection that
+    does not give the saved result; a circular reference that does not converge, or
+    does only from its saved values.
+  - These gave a right result and are refused too, as by `calc`: a range with a
+    computed end, such as `A1:INDEX(A:A,5)` or `A1:OFFSET(A1,4,0)`; an `OFFSET` whose
+    size is a function, as in `OFFSET(A1,0,0,COUNTA(A:A),1)`, also behind a defined
+    name; `CELL`, `SHEET` and `SHEETS`; an array formula that depends on more than
+    20,000 formulas. Each says why in `notCalculated`, which the report shows.
+  - Typed values have the `valueSource` `file`, not `engine`: they are read, not
+    calculated. `formula` is spelled as in the file, not as the engine rewrites it.
+  - What a copied formula reads in another workbook is one node for all its cells,
+    such as `x:[Rates.xlsx]Data!A1:A40`.
+  - Each sheet of `meta.stats.sheets` also has its `formulas` and `inputs`.
+  - The warning about long dependency chains is gone: chains of any length are
+    followed.
+  - `meta.execution` has the `error` that stopped the analysis, with the command to
+    run next, and `phaseSeconds`. They replace `failure`, `diagnostic`, `operation`,
+    `attempts` and `phaseMetrics`.
+- `linexcel analyze` and `linexcel.analyze()` still stop after 120 seconds, and their
+  memory is a quarter of the machine's, at least 1,024 MiB, as for the other commands.
+  A command that a limit stops names the limit, prints the command that allows more,
+  writes what it has and exits with status 3. When it has nothing, it writes no
+  report. `--analysis-seconds` is still accepted for `--seconds`.
+- The first analysis of a very large workbook builds its index and takes longer than
+  before: a million copied formulas no longer fit in 120 seconds. The message says how
+  much time to allow. The next commands about the same workbook reuse the index.
+- A second `linexcel analyze` of the same workbook reuses its index, as do the
+  questions that follow.
+- `linexcel calc` and `linexcel serve` calculate a formula that reads a workbook that
+  was not supplied from the values Excel kept of it, as `linexcel analyze` does, and
+  say so: `linkCache` names the workbooks, the coverage of `calc` is not complete,
+  and the report and the application tell it beside the result. Such a result has
+  the `valueSource` `external-cache` in the graph. Without a kept value for every
+  cell that is read, the formula is still refused, and the first missing cell named.
+  This also holds for a link through a defined name, which can now be calculated
+  from a supplied workbook too.
+
+### Deprecated
+
+- Six names of the Python API still work and give a `DeprecationWarning` that names
+  what to use instead. linexcel 2.0 will remove them:
+  - `LineageResult.engine`: read the values of `result.nodes`, or run
+    `linexcel calc`.
+  - `ExecutionPolicy(memory_retries=...)`: allow more with `memory_mb`. It now gives
+    a smaller graph with the saved values when the calculations take too much memory.
+  - `max_cells_per_sheet` of `linexcel.analyze()`: use `max_nodes_per_sheet`.
+  - `max_chain_depth` and `max_dense_cells` of `linexcel.analyze()`: use the limits
+    of `ExecutionPolicy`. They are accepted but no longer do anything, as their
+    warning says, for the reader they bounded is gone.
+  - `linexcel.analyzer.inspect_workbook()`: run `linexcel inspect`.
+
+### Removed
+
+- The option `--memory-retries` of `linexcel analyze`: the sample of cells it read
+  after a memory failure is no longer needed, for `linexcel cell` reads any cell.
+
+### Fixed
+
+- A reference that Excel lost is an error and nothing else. `#REF!A1`, left by a
+  deleted sheet, is no longer taken for the cell `A1` of the sheet that holds the
+  formula, in `trace`, `cell`, `serve` and the report. A formula with `Data!#REF!`,
+  left by deleted cells, is calculated: `=IFERROR(Data!#REF!,0)` gives 0.
+- The report compares with the saved value a result that rests on another workbook,
+  supplied or not: a stale total is marked, and is among **Discrepancies only**.
+- `linexcel trace` no longer calls its answer complete when a formula reads all
+  between two references and a function gives one of them, as
+  `INDEX(A:A,1):INDEX(C:C,9)` reads column B. For `A1:INDEX(C:C,9)` it now lists `A1`.
+
 ## [1.23.0] — 2026-12-17
 
 This release adds bounded commands for scripts and coding agents (`inspect`,

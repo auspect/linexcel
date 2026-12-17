@@ -17,6 +17,8 @@ from linexcel.values import SpreadsheetError
 _BOOK = re.compile(r"\[([^\]]+)\]")
 _A1 = re.compile(r"\$?[A-Za-z]{1,3}\$?[1-9]\d*(?::\$?[A-Za-z]{1,3}\$?[1-9]\d*)?")
 FACTS_VERSION = 2
+#: Notes of the index: its Power Query queries, and its defined names as written.
+QUERIES_NOTE, NAMES_NOTE = "powerQueries", "definedNameEvidence"
 
 
 def _cached_cells(book, rect):
@@ -47,7 +49,10 @@ def reference_facts(formula, books):
     try:
         tokens = formula_tokens(formula)
         operands = [
-            t.value for t in tokens if t.type == "OPERAND" and t.subtype == "RANGE"
+            t.value
+            for t in tokens
+            if t.type == "OPERAND"
+            and (t.subtype == "RANGE" or t.subtype == "ERROR" and "[" in t.value)
         ]
     except Exception:
         # A malformed formula still discloses external workbook markers.
@@ -155,13 +160,30 @@ def index_facts(path, store, metadata):
     """)
     books = read_external_links(path)
     metadata["externalFactsVersion"] = FACTS_VERSION
-    from linexcel.powerquery import read_destinations
+    from linexcel.doc_evidence import read_defined_name_evidence
+    from linexcel.powerquery import read_destinations, read_queries
 
     metadata["powerQueryDestinations"] = [
         {"query": name, "sheet": dest.sheet, "ref": dest.ref, "table": dest.table}
         for name, destinations in read_destinations(path).items()
         for dest in destinations
     ]
+    # Only a report reads these two: beside the metadata, which every reply reads.
+    store.set_note(
+        QUERIES_NOTE,
+        _dump(
+            [
+                {
+                    "name": query.name,
+                    "code": query.source,
+                    "loadedTo": [found.as_dict() for found in query.loaded_to],
+                    "sources": [source.as_dict() for source in query.sources],
+                }
+                for query in read_queries(path)
+            ]
+        ),
+    )
+    store.set_note(NAMES_NOTE, _dump(read_defined_name_evidence(path)))
     metadata["externalBooks"] = [
         {
             "bookKey": b.key,

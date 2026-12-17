@@ -57,7 +57,8 @@ DYNAMIC = (
     Case("F1", "=OFFSET(F2,1,0)", 42, ("S!F2", "S!F3")),
     Case("F4", '=INDIRECT("A5")', 5, ("S!A5",)),
 )
-LINK = Case("C5", "='[1]Rates'!A1+1", 8, (EXTERNAL,), 8, refusal="rates.xlsx")
+# From the 7 that the file keeps of it, or the 9 of the supplied workbook.
+LINK = Case("C5", "='[1]Rates'!A1+1", 8, (EXTERNAL,), 8)
 BOOK = (
     Case("B1", "=SUM(A1:A3)", 6, RANGE, 6),
     Case("B2", "=B1*2", 12, ("S!B1",), 999),
@@ -99,7 +100,7 @@ SHADOW = (
 CASES = {
     "book": BOOK,
     "dynamic": DYNAMIC,
-    "supplied": (replace(LINK, value=10, refusal=None),),
+    "supplied": (replace(LINK, value=10),),
     "implicit": (LEGACY,),
     "cached": (replace(LEGACY, saved=3),),
     "shadow": SHADOW,
@@ -170,7 +171,10 @@ def _write(path, book, cases):
 
 @pytest.fixture(scope="module")
 def books(tmp_path_factory):
-    root = tmp_path_factory.mktemp("oracle")
+    return write_books(tmp_path_factory.mktemp("oracle"))
+
+
+def write_books(root):
     book = Workbook()
     sheet = book.active
     sheet.title = "S"
@@ -218,6 +222,8 @@ def _analyze(path, *args):
             "--json",
             "-",
             "--no-html",
+            "--data-dir",
+            path.with_name("analyzed"),
             *args,
         ],
         capture_output=True,
@@ -313,32 +319,36 @@ def test_analyze_formula_and_result(report, name, case):
     assert node.get("cachedValue") == case.saved
     if case.array:
         assert node["formulaProvenance"]["xmlAttributes"]["ref"] == case.array
-    if name == "book" and case in DYNAMIC and node["value"] is None:
-        assert any(
-            case.address in warning and "Dynamic" in warning
-            for warning in graph["meta"]["warnings"]
-        )
-        return
-    assert node["value"] == case.value
-    assert node["valueSource"] == ("external" if EXTERNAL in case.sources else "engine")
-    if case.saved is not None:
-        assert node["cachedAgreement"] == (
-            "same" if case.value == case.saved else "differ"
-        )
     if case.saved == "#DIV/0!":
-        assert node["cachedValueKind"] == node["valueKind"] == "error"
+        assert node["cachedValueKind"] == "error"
     if EXTERNAL in case.sources:
         link = _node(graph, "x:" + EXTERNAL)
         expected = (7, "external-cache") if name == "book" else (9, "external")
         assert (link["value"], link["valueSource"]) == expected
+    if case.refusal:
+        # What serve refuses is refused here, and the saved value stands.
+        assert node["value"] == case.saved
+        assert node.get("valueSource") == (None if case.saved is None else "file")
+        assert case.refusal in node["notCalculated"]
+        return
+    assert node["value"] == case.value
+    if EXTERNAL not in case.sources:
+        assert node["valueSource"] == "engine"
+    elif name == "book":
+        assert node["valueSource"] == "external-cache"
+        assert node["linkCache"] == ["rates.xlsx"]
+    else:
+        assert node["valueSource"] == "external"
+        assert "linkCache" not in node
+    assert node["valueKind"] == ("error" if case.value == "#DIV/0!" else "value")
+    if case.saved is not None:
+        assert node["cachedAgreement"] == (
+            "same" if case.value == case.saved else "differ"
+        )
 
 
 def _check_sources(graph, case):
-    actual = _sources(graph, "c:" + case.address)
-    # Only the last (dynamic) address has a known gap. A lost anchor,
-    # missing address input or spurious source must still fail today.
-    required = case.sources[:-1] if case in DYNAMIC else case.sources
-    assert set(required) <= actual <= set(case.sources)
+    assert _sources(graph, "c:" + case.address) == set(case.sources)
 
 
 @pytest.mark.parametrize("name,case", ALL)
@@ -361,11 +371,6 @@ def test_analyze_target_sources(report, case):
     _check_sources(report("dynamic", case.address), case)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="#148: analyze omits the cell read by OFFSET or INDIRECT",
-)
 @pytest.mark.parametrize("name", ["book", "dynamic", "target"])
 @pytest.mark.parametrize("case", DYNAMIC, ids=lambda c: c.cell)
 def test_analyze_dynamic_source(report, name, case):
@@ -373,11 +378,6 @@ def test_analyze_dynamic_source(report, name, case):
     assert case.sources[-1] in _sources(graph, "c:" + case.address)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="An unrelated external link suppresses all dynamic recalculations",
-)
 @pytest.mark.parametrize("case", DYNAMIC, ids=lambda c: c.cell)
 def test_analyze_dynamic_value_with_unrelated_link(report, case):
     assert _node(report("book"), "c:" + case.address)["value"] == case.value

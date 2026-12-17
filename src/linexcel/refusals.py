@@ -31,6 +31,10 @@ _FRENCH = (
         "Le classeur externe utilise un autre calendrier de dates.",
     ),
     ("Unresolved dependency: ", "Dépendance non résolue : {0}"),
+    (
+        "Reads all between two references, one of which is computed: ",
+        "Elle lit tout ce qui sépare deux références, dont une est calculée : {0}",
+    ),
     ("Unresolved dynamic source reference: ", "Référence dynamique non résolue : {0}"),
     ("Dynamic/workbook-sensitive dependency: ", "Dépendance dynamique : {0}"),
     ("Dynamic references in external", "Référence dynamique dans un classeur externe."),
@@ -100,6 +104,7 @@ _FRENCH = (
     ("Table metadata", "La définition d’un tableau est absente ou illisible."),
     ("Native table metadata", "Le moteur refuse la définition d’un tableau."),
 )
+_NOT_KEPT = re.compile(r"\. This file keeps no value of its (\w+)$")
 _FUNCTION = re.compile(r"The calculation engine has no function (\S+?):")
 
 
@@ -107,6 +112,9 @@ def in_french(note: str) -> str:
     """``note`` in French, with the cell it starts with, if any."""
     if found := _FUNCTION.match(note):
         return f"Le moteur de calcul n’a pas la fonction {found[1]}."
+    if found := _NOT_KEPT.search(note):
+        said = in_french(note[: found.start()])
+        return f"{said} Ce fichier ne garde aucune valeur de sa cellule {found[1]}."
     # A remark starts with its cell, as in ``S!A1: …``: no sheet name holds a colon.
     head, colon, rest = note.partition(": ")
     for place, text in (("", note), (f"{head} : ", rest)):

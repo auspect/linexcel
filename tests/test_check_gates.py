@@ -146,6 +146,18 @@ def browser_arguments(command: str) -> list[str]:
     return [word for word in words if word.startswith("tests/")]
 
 
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
+def test_every_test_file_a_workflow_names_exists(path):
+    """pytest ends at once on one that was deleted, and runs none of the others."""
+    named = {
+        word.split("::")[0]
+        for command in workflow_commands(path)
+        for word in browser_arguments(command)
+    }
+    gone = sorted(name for name in named if not list(ROOT.glob(name)))
+    assert not gone, f"{path.name} runs tests that do not exist: {gone}"
+
+
 def test_every_browser_test_runs_in_the_browser_job():
     """A browser test left out of `viewer-browser` never runs on slowed pages,
     and its reads of a page not yet finished go unseen: eight files were."""

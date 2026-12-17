@@ -304,6 +304,9 @@ def discrepancy_row(
         row["unreadable"] = True
     if within:
         row["foundIn"] = node_name(within[0], index.get(within[0]))
+    own = calculated[node_id] if within else result or {}
+    if kept := own.get("linkCache"):
+        row["linkCache"] = kept
     if code == "group":
         return row
     found = compare(node, result or {}, epoch1904, language)

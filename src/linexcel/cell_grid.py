@@ -916,6 +916,16 @@ class GridReader:
         ):
             yield row
 
+    def last_column(self, sheet: str) -> int:
+        """The last column that holds a literal cell, 0 when there is none."""
+        info = self.sheets.get(sheet)
+        if info is None or not info.cells:
+            return 0
+        far = self.db.execute(
+            "SELECT max(col) FROM grid_wide WHERE sheet_no=?", (info.no,)
+        ).fetchone()[0]
+        return max(info.width, far or 0)
+
     def count(self, sheet: str, bounds=None) -> int:
         info = self.sheets.get(sheet)
         if info is None or not info.cells:

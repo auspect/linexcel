@@ -1,9 +1,9 @@
 """Excel workbook data lineage analysis.
 
-Pipeline: formula extraction (formualizer, Rust engine), then stretched pattern
-grouping (R1C1 canonicalization), then dependency graph (cells, ranges, defined
-names, VBA), then composite function decomposition with step-by-step evaluation,
-and finally optional AI documentation, from the provider of your choice,
+Pipeline: an index of the workbook on disk, shared by every command, then a graph
+of its copied formulas and what they read (cells, ranges, defined names, VBA,
+Power Query), calculated with formualizer (Rust engine) and decomposed step by
+step, and finally optional AI documentation, from the provider of your choice,
 grounded in deterministic lineage.
 
 Usable as a standalone library (marimo, Jupyter, scripts), without
@@ -20,8 +20,7 @@ a FastAPI server or AI key:
 from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
 from importlib.metadata import version as _installed_version
 
-from linexcel.analyzer import analyze_workbook
-from linexcel.execution import ExecutionPolicy
+from linexcel.analyzer import ExecutionPolicy, analyze_workbook
 from linexcel.insights import WorkbookRenderError
 from linexcel.result import LineageResult, analyze, read_macros
 

@@ -1,14 +1,13 @@
 """Local variables cannot be evaluated as independent scratch expressions."""
 
 import io
-from unittest.mock import Mock
 
 import formualizer as fz
 import pytest
 from openpyxl import Workbook
 
 from linexcel.analyzer import analyze_workbook
-from linexcel.decompose import _collect_step_exprs, _decompose
+from linexcel.decompose import _collect_step_exprs
 
 
 @pytest.mark.parametrize("targeted", [False, True])
@@ -33,21 +32,6 @@ def test_let_keeps_its_result_without_fabricating_name_errors_in_steps(targeted)
         assert step["value"] is None
         assert not step["evaluated"]
         assert step["evaluationReason"] == "local-scope"
-
-
-@pytest.mark.parametrize(
-    "binding", ["LET(x,2,x+1)", "LAMBDA(x,x+1)", "_xlfn.LET(x,2,x+1)"]
-)
-def test_local_scope_never_reads_shadowed_workbook_names_or_uses_scratch(binding):
-    ast = fz.parse("=" + binding).to_dict()
-    resolver = Mock()
-    tree = _decompose(ast, "Model", resolver, root_value=3)
-    assert tree["value"] == 3
-    assert _collect_step_exprs(ast, skip_root=True) == []
-    resolver.eval_expr.assert_not_called()
-    resolver.value.assert_not_called()
-    assert tree["children"][0]["value"] is None
-    assert not tree["children"][0]["evaluated"]
 
 
 def test_nested_scope_does_not_leak_into_an_ordinary_sibling():

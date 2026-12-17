@@ -12,6 +12,7 @@ subprocess, and reports timings; this is the part that belongs in CI.
 
 import io
 import zipfile
+from functools import partial
 from importlib.metadata import version
 
 import formualizer as fz
@@ -19,15 +20,12 @@ import pytest
 from openpyxl import Workbook
 from packaging.version import Version
 
-from linexcel import analyze
+from linexcel import ExecutionPolicy, analyze
 from linexcel.engine import MAX_AST_DEPTH, ast_depth, is_too_deep
-from linexcel.external import read_workbook_values
-from linexcel.loader import (
-    MAX_CELLS_PER_SHEET,
-    MAX_DENSE_CELLS,
-    declared_cells,
-    load_cached_values,
-)
+
+# The graph is what is tested here, not the process that builds it.
+here = ExecutionPolicy(isolated=False)
+analyze = partial(analyze, execution=here)
 
 
 def workbook(cells: dict[str, object], sheet: str = "S") -> bytes:
@@ -53,38 +51,9 @@ def stray_corner() -> bytes:
 
 
 @pytest.fixture(scope="module")
-def corner_read(stray_corner):
-    """One reading of the corner workbook, shared: it costs seconds.
-
-    Sweeping up to the ceiling is the price of not trusting the declaration,
-    and it is paid per call, so the assertions below share one call rather
-    than each buying their own.
-    """
-    warnings: list[str] = []
-    return load_cached_values(stray_corner, warnings), warnings
-
-
-@pytest.fixture(scope="module")
 def corner_result(stray_corner):
     """Likewise for the full analysis."""
     return analyze(stray_corner, filename="corner.xlsx")
-
-
-class TestDeclaredRange:
-    """What a sheet *claims* to use, read before anything reads the cells."""
-
-    def test_the_corner_cell_is_seen_without_reading_the_sheet(self, stray_corner):
-        assert declared_cells(stray_corner) == 16_384 * 1_048_576
-
-    def test_an_ordinary_sheet_declares_what_it_holds(self):
-        assert declared_cells(workbook({"A1": 1, "B2": 2})) == 4
-
-    def test_a_single_cell_range_is_read_too(self):
-        """``<dimension ref="A1"/>`` has no colon and still means one cell."""
-        assert declared_cells(workbook({"A1": 1})) == 1
-
-    def test_something_that_is_not_a_package_declares_nothing(self):
-        assert declared_cells(b"not a zip at all") == 0
 
 
 class TestTheFastPathIsSkippedRatherThanCrashing:
@@ -102,57 +71,20 @@ class TestTheFastPathIsSkippedRatherThanCrashing:
     ):
         assert corner_result.stats["totalFormulas"] == 1
 
-    def test_the_values_are_still_read(self, corner_read):
-        cached, _ = corner_read
-        assert len(cached) >= 1
-
-    def test_the_report_says_the_used_range_is_the_problem(self, corner_read):
-        _, warnings = corner_read
-        (warning,) = warnings
-        assert "17,179,869,184 cells" in warning
-
-    def test_and_says_what_to_do_about_it(self, corner_read):
-        _, warnings = corner_read
-        assert "delete" in warnings[0] and "save" in warnings[0]
-
-    def test_an_ordinary_workbook_is_not_slowed_down_by_the_check(self):
-        warnings: list[str] = []
-        cached = load_cached_values(workbook({"A1": 1, "A2": "=A1"}), warnings)
-        assert warnings == []
-        assert len(cached) >= 1
-
-    @pytest.mark.slow
-    def test_the_warning_reaches_the_result(self, corner_result):
-        assert any("used range" in w for w in corner_result.warnings)
-
 
 class TestALinkedWorkbookThatCannotBeRead:
-    """The same hazard, one file away, and there refusing is the answer."""
+    """The same hazard, one file away."""
 
-    def test_a_declared_range_too_large_is_refused_by_name(
-        self, tmp_path, stray_corner
-    ):
-        path = tmp_path / "Ref.xlsx"
-        path.write_bytes(stray_corner)
-        with pytest.raises(ValueError, match="used range"):
-            read_workbook_values(path)
-
-    def test_the_refusal_becomes_a_warning_naming_the_file(
+    def test_one_far_cell_does_not_keep_the_file_from_being_read(
         self, tmp_path, stray_corner
     ):
         (tmp_path / "Ref.xlsx").write_bytes(stray_corner)
-        graph = analyze(
-            workbook({"B1": "='[Ref.xlsx]Data'!B2"}),
+        result = analyze(
+            workbook({"B1": "='[Ref.xlsx]S'!A1+1"}),
             filename="main.xlsx",
             refs_dir=tmp_path,
         )
-        (warning,) = [w for w in graph.warnings if "could not be read" in w]
-        assert "Ref.xlsx" in warning
-        assert "used range" in warning
-
-    def test_a_workbook_of_ordinary_size_is_read(self, tmp_path):
-        (tmp_path / "Ref.xlsx").write_bytes(workbook({"B2": 21}, sheet="Data"))
-        assert read_workbook_values(tmp_path / "Ref.xlsx")[("Data", 2, 2)] == 21
+        assert result.stats["externalWorkbooksRead"] == 1
 
     @pytest.mark.parametrize(
         ("name", "content"),
@@ -174,30 +106,6 @@ class TestALinkedWorkbookThatCannotBeRead:
         )
         assert result.stats["externalWorkbooksRead"] == 0
         assert any("Ref.xlsx" in w for w in result.warnings), name
-
-
-class TestTheTwoCeilings:
-    """They bound different things, and conflating them misreports honest files."""
-
-    def test_the_sweep_budget_is_past_any_real_sheet_and_still_bounded(self):
-        """A full-height sheet 60 columns wide fits; the corner case does not."""
-        assert 1_048_576 * 60 < MAX_CELLS_PER_SHEET < 16_384 * 1_048_576
-
-    def test_the_dense_budget_is_a_memory_bound_so_it_sits_lower(self):
-        """At ~32 bytes a cell, this is what calamine may try to allocate."""
-        assert MAX_DENSE_CELLS < MAX_CELLS_PER_SHEET
-        assert MAX_DENSE_CELLS * 32 < 1_000_000_000
-
-    def test_an_honest_sheet_over_the_sweep_budget_is_not_called_a_liar(
-        self, monkeypatch
-    ):
-        """Shrinking the sweep budget must not make the fast path complain."""
-        from linexcel import sweep
-
-        monkeypatch.setattr(sweep, "MAX_CELLS_PER_SHEET", 30)
-        warnings: list[str] = []
-        load_cached_values(workbook({"A1": 1, "J40": 2}), warnings)
-        assert warnings == []
 
 
 class TestTheDecompositionIsBoundedInTime:
@@ -244,11 +152,8 @@ class TestTheDecompositionIsBoundedInTime:
         assert len(cut.edges) == len(whole.edges)
         # the value of the cell survives; only its decomposition does not
         assert self.value_of(cut, "A3") == self.value_of(whole, "A3") == 10
-        cut_root = next(n["steps"] for n in cut.nodes if n.get("addr") == "A3")
-        # the root step keeps its value, because it is the cell's own and needs
-        # no scratch pass, while the sub-steps below it go
-        assert self.evaluated_steps(cut) < self.evaluated_steps(whole)
-        assert cut_root["evaluated"] is True
+        assert self.evaluated_steps(cut) == 0 < self.evaluated_steps(whole)
+        assert any("--time-budget" in warning for warning in cut.warnings)
 
     @staticmethod
     def value_of(result, addr):
@@ -276,41 +181,6 @@ class TestTheDecompositionIsBoundedInTime:
         )
         (warning,) = [w for w in result.warnings if "decomposition stopped" in w]
         assert "--time-budget" in warning
-
-    def test_the_batch_path_takes_from_the_budget(self):
-        """The call it slipped past for two releases."""
-        from linexcel.resolver import _Budget
-
-        budget = _Budget(10)
-        assert budget.take(4) is True
-        assert budget.left == 6
-        assert budget.take(20) is False
-        assert budget.spent == "calls"
-
-    def test_a_batch_too_big_is_refused_without_poisoning_the_rest(self):
-        """One node asking for more than is left must not starve the next."""
-        from linexcel.resolver import _Budget
-
-        budget = _Budget(1)
-        assert budget.take(5) is False
-        assert budget.take(1) is True
-
-    def test_a_deadline_stops_the_decomposition_and_not_the_values(self):
-        """The distinction the zero-deadline test was written to hold."""
-        from linexcel.resolver import _Budget
-
-        budget = _Budget(10_000, seconds=0)
-        assert budget.expired is True
-        assert budget.spent == "time"
-        # value recovery goes on: it is the answer, not the detail
-        assert budget.take() is True
-
-    def test_a_budget_with_room_says_nothing(self):
-        from linexcel.resolver import _Budget
-
-        budget = _Budget(10, seconds=60)
-        assert budget.take(3) is True
-        assert budget.warning() is None
 
 
 _SHEET_HEAD = (
@@ -375,17 +245,6 @@ def workbook_with_cached_error(
     return buf.getvalue()
 
 
-def test_cached_formula_error_is_read_not_dropped():
-    """A formula whose cached value is an error must not read as 'Not stored'."""
-    data = workbook_with_cached_error("A1")
-    warnings: list[str] = []
-    values = load_cached_values(data, warnings)
-    # calamine drops the cell; the error reader gives it back as a stored value.
-    assert values.get("S", 1, 1) == "#DIV/0!"
-    # the sibling non-error formula is unaffected
-    assert values.get("S", 1, 2) == 49
-
-
 class TestAFormulaTooDeepToEvaluate:
     """A formula past the parser or evaluator's native complexity budgets.
 
@@ -433,7 +292,6 @@ class TestAFormulaTooDeepToEvaluate:
             workbook({"A1": deep, "B1": 5, "B2": "=B1*2"}), filename="deep.xlsx"
         )
         (warning,) = [w for w in result.warnings if "complexity limit" in w]
-        assert "evaluator depth" in warning
         assert "S!A1" in warning
         # the deep cell keeps a node: degraded, readable, and without a crash
         node = next(n for n in result.nodes if n.get("addr") == "A1")
@@ -526,35 +384,6 @@ class TestAWorkbookWithAChartsheet:
             workbook_with_chartsheet({"A1": 2, "A2": "=A1*10"}),
             filename="chart.xlsx",
         )
-        (warning,) = [w for w in result.warnings if "Chartsheet" in w]
-        assert "Chart" in warning
+        assert result.stats["totalFormulas"] == 1
         # the worksheets are analysed as if the chartsheet were not there
         assert next(n["value"] for n in result.nodes if n.get("addr") == "A2") == 20
-
-
-class TestParallelEvaluation:
-    """The engine's parallel mode is wired, documented, and has an off switch.
-
-    ``enable_parallel`` is formualizer's own default since 0.9; linexcel
-    states it explicitly (:data:`linexcel.engine.PARALLEL_EVALUATION`) so the
-    choice is deliberate and a workbook that misbehaves under parallel
-    evaluation can be booted with ``parallel=False`` instead of a patched
-    engine.
-    """
-
-    def test_parallel_is_the_documented_default(self):
-        from linexcel.engine import PARALLEL_EVALUATION
-
-        assert PARALLEL_EVALUATION is True
-
-    def test_both_modes_boot_and_agree_on_values(self):
-        from linexcel.engine import boot_engine
-
-        book = workbook({"A1": 2, "A2": "=A1*10", "B1": "=A2+5", "B2": "=SUM(A1:B1)"})
-        for parallel in (True, False):
-            warnings: list[str] = []
-            session = boot_engine(book, warnings, parallel=parallel)
-            assert session.engine_alive
-            assert session.engine.get_value("S", 2, 1) == 20
-            assert session.engine.get_value("S", 1, 2) == 25
-            assert session.engine.get_value("S", 2, 2) == 27

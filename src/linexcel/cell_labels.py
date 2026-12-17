@@ -6,13 +6,9 @@ Metadata rectangles use a spatial index; a lookup never enumerates sheet cells.
 
 from __future__ import annotations
 
-import io
 import sqlite3
-import zipfile
 from collections.abc import Callable, Iterable
 from typing import Any
-
-from openpyxl.utils.cell import coordinate_to_tuple
 
 from linexcel.refs import a1, parse_ref
 
@@ -208,115 +204,3 @@ class CellLabelIndex:
                     add(value, r, c, method, role, **extra)
                     break
         return result
-
-
-def enrich_graph_labels(data: bytes, nodes: Iterable[dict]) -> None:
-    """One sparse source pass per sheet for a batch; no scan per node.
-
-    Only the bounded probe cells are retained, and only referenced shared
-    strings are decoded. Formula caches cannot become labels.
-    """
-    from linexcel.doc_evidence import read_defined_name_evidence
-    from linexcel.formula_source import _cells, _worksheet_parts
-    from linexcel.lazy_store import _decode_xstring, _stream_elements
-    from linexcel.tables import _declared_tables
-
-    targets = []
-    for node in nodes:
-        if node.get("kind") not in {"cell", "group", "input", "array_result"}:
-            continue
-        sheet, address = node.get("sheet"), node.get("addr", node.get("cell"))
-        if not sheet or not isinstance(address, str):
-            continue
-        try:
-            row, column = coordinate_to_tuple(address)
-        except ValueError:
-            continue
-        targets.append((node, sheet, row, column))
-    if not targets:
-        return
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        parts = dict(_worksheet_parts(archive))
-        merges = []
-        for sheet, part in parts.items():
-            for element in _stream_elements(archive, part, "mergeCell"):
-                rect = parse_ref(element.get("ref", ""))
-                if rect:
-                    merges.append((sheet, (rect.r1, rect.c1, rect.r2, rect.c2)))
-        tables = [
-            dict(
-                sheet=sheet,
-                bounds=(t["header_row"], t["first_col"], t["last_row"], t["last_col"]),
-                headers=t["headers"],
-                headerRows=t["first_row"] - t["header_row"],
-            )
-            for sheet, entries in _declared_tables(data).items()
-            for t in entries
-        ]
-        cells: dict[tuple, Any] = {}
-        index = CellLabelIndex(
-            lambda s, r, c: cells.get((s, r, c)),
-            merges=merges,
-            tables=tables,
-            names=read_defined_name_evidence(data).get("definitions", []),
-        )
-        try:
-            probes: dict[str, set[str]] = {}
-            for _, sheet, row, column in targets:
-                wanted = probes.setdefault(sheet, set())
-                for dr, dc in ((0, -1), (-1, 0)):
-                    for distance in range(1, SCAN_DISTANCE + 1):
-                        r, c = row + dr * distance, column + dc * distance
-                        if min(r, c) > 0:
-                            anchor = index.anchor(sheet, r, c)
-                            if anchor:
-                                wanted.add(a1(*anchor))
-            shared: dict[int, list[tuple]] = {}
-            for sheet, wanted in probes.items():
-                if sheet not in parts:
-                    continue
-                for element, address in _cells(archive, parts[sheet]):
-                    if address not in wanted:
-                        continue
-                    key = (sheet, *coordinate_to_tuple(address))
-                    if element.find("{*}f") is not None:
-                        cells[key] = NON_TEXT_CELL
-                        continue
-                    kind = element.get("t")
-                    if kind == "s":
-                        try:
-                            shared.setdefault(
-                                int(element.findtext("{*}v", "")), []
-                            ).append(key)
-                        except ValueError:
-                            pass
-                    elif kind in {"inlineStr", "str"}:
-                        cells[key] = _decode_xstring(
-                            "".join(
-                                t.text or ""
-                                for t in element.findall("{*}is/{*}t")
-                                + element.findall("{*}is/{*}r/{*}t")
-                            )
-                            if kind == "inlineStr"
-                            else element.findtext("{*}v", "")
-                        )
-                    elif element.findtext("{*}v") not in {None, ""}:
-                        cells[key] = NON_TEXT_CELL
-            if shared and "xl/sharedStrings.xml" in archive.namelist():
-                for number, element in enumerate(
-                    _stream_elements(archive, "xl/sharedStrings.xml", "si")
-                ):
-                    if number in shared:
-                        text = _decode_xstring(
-                            "".join(
-                                t.text or ""
-                                for t in element.findall("{*}t")
-                                + element.findall("{*}r/{*}t")
-                            )
-                        )
-                        for key in shared[number]:
-                            cells[key] = text
-            for node, sheet, row, column in targets:
-                node["cellLabels"] = index.labels(sheet, row, column)
-        finally:
-            index.close()

@@ -5,10 +5,11 @@ import math
 
 import formualizer as fz
 import pytest
+from calculated import Calculated
 from openpyxl import Workbook
 
 from linexcel.analyzer import analyze_workbook
-from linexcel.engine import _open_workbook, _register_legacy_normal_functions
+from linexcel.engine import _register_legacy_normal_functions
 
 
 def workbook_bytes(formulas):
@@ -86,16 +87,14 @@ def test_non_conflict_registration_errors_are_not_hidden():
     ],
 )
 def test_normsdist_delegates_scalar_range_coercion_and_errors(argument):
-    engine = _open_workbook(
+    engine = Calculated(
         workbook_bytes(
             {
                 "B1": f"=NORMSDIST({argument})",
                 "C1": f"=NORM.S.DIST({argument},TRUE)",
             }
         ),
-        True,
     )
-    engine.evaluate_all()
     assert engine.get_value("Model", 1, 2) == engine.get_value("Model", 1, 3)
 
 
@@ -118,16 +117,14 @@ def test_normsdist_delegates_scalar_range_coercion_and_errors(argument):
     ],
 )
 def test_normdist_delegates_all_four_native_arguments(arguments):
-    engine = _open_workbook(
+    engine = Calculated(
         workbook_bytes(
             {
                 "B1": f"=NORMDIST({arguments})",
                 "C1": f"=NORM.DIST({arguments})",
             }
         ),
-        True,
     )
-    engine.evaluate_all()
     assert engine.get_value("Model", 1, 2) == engine.get_value("Model", 1, 3)
 
 
@@ -154,7 +151,6 @@ def test_aliases_are_calculated_through_guards_and_keep_original_formulas(target
         "C1": 0.5,
         "D1": 7,
         "E1": 7,
-        "H1": 9,
     }.items():
         assert nodes[address]["value"] == pytest.approx(expected)
         assert nodes[address]["valueSource"] == "engine"
@@ -162,8 +158,10 @@ def test_aliases_are_calculated_through_guards_and_keep_original_formulas(target
             fz.parse(nodes[address]["formula"]).to_dict()
             == fz.parse(formulas[address]).to_dict()
         )
-    assert nodes["F1"]["value"] == "#NAME?"
-    assert nodes["G1"]["value"] == "#NAME?"
+    assert "UNKNOWN_STATISTIC" in nodes["F1"]["notCalculated"]
+    assert "MissingName" in nodes["G1"]["notCalculated"]
+    # What a guard makes of a function the engine lacks is not Excel's result.
+    assert "UNKNOWN_STATISTIC" in nodes["H1"]["notCalculated"]
     normal = next(
         s for s in nodes["B1"]["steps"]["children"] if s["label"] == "NORMDIST"
     )
@@ -171,15 +169,14 @@ def test_aliases_are_calculated_through_guards_and_keep_original_formulas(target
     assert normal["value"] == pytest.approx(1 / math.sqrt(2 * math.pi))
 
 
-def test_separate_workbooks_and_repeated_calls_do_not_reuse_stale_arguments():
-    data = workbook_bytes({"A1": 0, "B1": "=NORMSDIST(A1)"})
-    first, second = _open_workbook(data, True), _open_workbook(data, False)
-    for value in [1, -1, 0, 2]:
-        first.set_value("Model", 1, 1, value)
-        assert first.evaluate_cell("Model", 1, 2) == pytest.approx(
+def test_repeated_calls_do_not_reuse_stale_arguments():
+    inputs = {f"A{row}": value for row, value in enumerate([1, -1, 0, 2], 1)}
+    formulas = {f"B{row}": f"=NORMSDIST(A{row})" for row in range(1, 5)}
+    engine = Calculated(workbook_bytes({**inputs, **formulas}))
+    for row, value in enumerate([1, -1, 0, 2], 1):
+        assert engine.get_value("Model", row, 2) == pytest.approx(
             (1 + math.erf(value / math.sqrt(2))) / 2
         )
-        assert second.evaluate_cell("Model", 1, 2) == 0.5
 
 
 def test_targeting_only_a_dependent_keeps_the_legacy_precedent_in_scope():
@@ -206,6 +203,5 @@ def test_targeting_only_a_dependent_keeps_the_legacy_precedent_in_scope():
     ["=NORMSDIST()", "=NORMSDIST(1,2)", "=NORMDIST(0,0,1)", "=NORMDIST(0,0,1,TRUE,2)"],
 )
 def test_invalid_arity_remains_an_error(formula):
-    engine = _open_workbook(workbook_bytes({"A1": formula}), True)
-    engine.evaluate_all()
+    engine = Calculated(workbook_bytes({"A1": formula}))
     assert engine.get_value("Model", 1, 1)["type"] == "Error"

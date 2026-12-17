@@ -47,6 +47,7 @@ from linexcel.facts import (
     calculated_value,
     cell_facts,
     node_name,
+    relabelled,
     short,
     typed_value,
     with_notes,
@@ -356,6 +357,16 @@ def _calc(request: Request) -> Reply:
             complete = result["coverage"]["status"] == "complete"
             if not complete:
                 reasons = ["Some cells it depends on gave no value to check."]
+            if kept := result.get("linkCache"):
+                item["linkCache"] = _books(kept)
+                complete = False
+                reasons.append(
+                    Advice(
+                        "In place of a workbook not supplied (see --refs-dir), the "
+                        "values Excel kept of it: {}.",
+                        ", ".join(item["linkCache"]),
+                    )
+                )
         cursors = Cursors(request, (node_id, request.fields), index.revision)
         sheet = [index.store.meta["sheetDetails"][number]]
         draft = _draft(cursors, index, "target_closure", sheet)
@@ -403,7 +414,7 @@ def _risks(request: Request) -> Reply:
                 reason = (
                     f"{count} saved result{'s' if count > 1 else ''} could not be "
                     f"checked by a calculation, the first in {first}: "
-                    + short(_relabelled(index, why))
+                    + short(relabelled(index.store, why))
                 )
             elif open_before:
                 reason = (
@@ -636,7 +647,16 @@ OPERATIONS = {
     "calc": Operation(
         _calc,
         "Calculate one cell and compare the result with the saved value.",
-        ("formula", "saved", "calculated", "comparison", "volatile", "array", "notes"),
+        (
+            "formula",
+            "saved",
+            "calculated",
+            "comparison",
+            "volatile",
+            "linkCache",
+            "array",
+            "notes",
+        ),
         ("numberFormat",),
         parameters=("refs", "limit", "cursor"),
         one_ref=True,
@@ -655,6 +675,7 @@ OPERATIONS = {
             "functions",
             "workbooks",
             "calculated",
+            "linkCache",
             "notes",
         ),
         ("array", "numberFormat"),
@@ -932,18 +953,10 @@ def _readers(request: Request, index: Index, after: int) -> Iterator[Reader]:
 # Calculations ---------------------------------------------------------------
 
 
-def _relabelled(index: Index, note: str) -> str:
-    """``external:…: why``, where the evaluator names a node of the index."""
-    node = next((n for n in _prefixes(note) if n in index.store), None)
-    return _label(index, node) + note[len(node) :] if node else note
-
-
-def _prefixes(note: str) -> Iterator[str]:
-    """What comes before each ``: `` of a note."""
-    at = note.find(": ")
-    while at > 0:
-        yield note[:at]
-        at = note.find(": ", at + 1)
+def _books(names: list[str]) -> list[str]:
+    """The first of the workbooks, and how many more there are."""
+    more = len(names) - MAX_LISTED_BOOKS
+    return names[:MAX_LISTED_BOOKS] + ([f"{more} more"] if more > 0 else [])
 
 
 def _uncalculated(
@@ -955,7 +968,7 @@ def _uncalculated(
     """
     unique = []
     for note in dict.fromkeys(notes):
-        unique.append(short(_relabelled(index, note)))
+        unique.append(short(relabelled(index.store, note)))
     error = QueryError(
         request.op,
         Code.UNSUPPORTED,
@@ -973,10 +986,8 @@ def _uncalculated(
 # Requests -------------------------------------------------------------------
 
 
-def _checked(request: Request) -> Request:
-    """Refuse what cannot work, before anything is read or built."""
-    if request.op not in OPERATIONS:
-        raise _usage(request, f"Unknown command {request.op!r}.")
+def check_limits(request: Request) -> Request:
+    """Refuse a limit out of its bounds, with the command that has it at one."""
     for name, unit, least, most in (
         ("limit", "items", 1, MAX_ITEMS),
         ("max_bytes", "bytes", 1, MAX_BYTES),
@@ -1008,6 +1019,14 @@ def _checked(request: Request) -> Request:
             unit=unit,
             retry=replace(request, **{name: bound}) if bound else None,
         )
+    return request
+
+
+def _checked(request: Request) -> Request:
+    """Refuse what cannot work, before anything is read or built."""
+    if request.op not in OPERATIONS:
+        raise _usage(request, f"Unknown command {request.op!r}.")
+    check_limits(request)
     operation = OPERATIONS[request.op]
     if request.kind is not None:
         unknown = [name for name in request.kind if name not in operation.kinds]

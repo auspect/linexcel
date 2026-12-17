@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "capturedAt": "2026-12-16T21:41:13.151942+00:00",
+  "capturedAt": "2026-12-17T01:41:36.852366+00:00",
   "uiLanguage": "en",
   "documentation": {
     "status": "skipped",
@@ -15,7 +15,7 @@
     "scale": 2
   },
   "sources": {
-    "src/linexcel/assets/app.html": "6e883dfad15327a834a1807974df24d91710ac1e02d7418274479f76c17068e7",
+    "src/linexcel/assets/app.html": "1809a266b1d290d23de93da22ab8d3a4edd717b2bee899b74f9954e6d588167b",
     "src/linexcel/assets/app-graph.js": "daa7ced1d68c92154d51a50c5cbae678f0e2633ce93d85aed4cc86baa351ce49",
     "src/linexcel/assets/app-graph.css": "a5ca9db7aef0f2b8d6c8145818c7d2c1f2e359f863f853391527c5c234e0cc3b",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
@@ -23,7 +23,7 @@
   },
   "fixture": {
     "name": "fy26_commercial_review.xlsx",
-    "sha256": "754a91dead7f68aaf469d77a457b518e288bf4138f5945985a0b7c10286be019",
+    "sha256": "fccd606a4319ea87f11b486e6d02f98ae3ef3890a772ae7e5dc604e6ee6e5427",
     "generator": "validation_workbooks.build_sales_workbook",
     "generatorSha256": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
     "verification": "All nonempty cells and formulas match the synthetic generator; recalculated caches are allowed."
@@ -55,7 +55,7 @@
     },
     "app_captures.png": {
       "caption": "Sheet capture gallery and the selected full-resolution image",
-      "sha256": "c314bc7669e50c2460cc960191c079121c34e9a01097d5b3c3b66cdf4ce1feaa",
+      "sha256": "93113530ab264494faf573a270c044192c3f424d7cf79c669545beb1ca210909",
       "pixels": [
         2880,
         1800
@@ -63,7 +63,7 @@
     },
     "app_import.png": {
       "caption": "Workbook dialog with main-workbook and reference-file selection",
-      "sha256": "d0092101307a067a3e2672b2e47bd05cb83a8486918fb28f4ff833f5fd6dce23",
+      "sha256": "de19ce4c684a0240f84c57824502359e8b4a13c15ec02b1da7c9a33ce94c3c52",
       "pixels": [
         2880,
         1800
@@ -71,7 +71,7 @@
     }
   },
   "capture": {
-    "taskId": "8b2c468251b84d4e8797e7385344bf72",
+    "taskId": "4851ccdd39284c89a43ac380aeeee675",
     "imageCount": 4
   },
   "modelRequestsDuringCapture": 0

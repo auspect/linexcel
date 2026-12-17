@@ -7,16 +7,14 @@ Legacy XLA worksheet formulas/values are outside this reader's scope.
 
 from __future__ import annotations
 
-import datetime as dt
 import hashlib
-import uuid
 import zipfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 from linexcel.external import macro_files
-from linexcel.vba import analyze_vba, extract_vba_modules
+from linexcel.vba import analyze_vba, extract_vba_modules, resolve_call
 
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 MAX_CODE_CHARACTERS = 6000
@@ -90,8 +88,6 @@ def read_macro_project(data: bytes, filename: str) -> dict[str, Any]:
 def _macro_graph(
     data: bytes | None, filename: str, refs_dir=None, *, source_hash=None
 ) -> dict:
-    from linexcel.graph import _resolve_call
-
     main = (
         read_macro_project(data, filename)
         if data is not None
@@ -176,7 +172,7 @@ def _macro_graph(
             for callee in proc["calls"]:
                 # A qualified reference belongs to this project's module space.
                 callee = f"{prefix}{callee}" if "." in callee else callee
-                target = _resolve_call(callee, module, ids, by_name)
+                target = resolve_call(callee, module, ids, by_name)
                 if target is not None:
                     edge(nid, target, "call")
                 else:
@@ -199,6 +195,12 @@ def _macro_graph(
                         "label": text,
                         "reference": text,
                         "referenceType": "vba_literal_unresolved_context",
+                        "literal": {
+                            "file": project["filename"],
+                            "workbook": ref["workbook"],
+                            "sheet": ref["sheet"],
+                            "reference": ref["reference"],
+                        },
                         "provenance": "static_vba_literal",
                         "value": None,
                         "dependencies": [],
@@ -230,58 +232,6 @@ def _macro_graph(
             "limitations": main["limitations"],
         },
     }
-
-
-def analyze_macro_addin(data, filename, *, refs_dir=None, targets=None):
-    """Add-in report: static macro graph, explicitly no worksheet analysis."""
-    if targets:
-        raise ValueError("Cell targets are unavailable for a macro-only add-in report")
-    graph = _macro_graph(data, filename, refs_dir)
-    macro = graph.pop("vba")
-    warnings = list(macro["warnings"])
-    scope = (
-        "Legacy XLA" if filename.lower().endswith(".xla") else "Add-in source report"
-    )
-    warnings.append(
-        f"{scope}: static VBA only; worksheet cells, cached values "
-        "and UDF execution were not analyzed."
-    )
-    graph["sheets"] = []
-    graph["meta"] = {
-        "filename": filename,
-        "sourceSha256": hashlib.sha256(data).hexdigest(),
-        "analyzedAt": dt.datetime.now(dt.UTC).isoformat(),
-        "engine": "oletools.olevba (static source)",
-        "macroOnly": True,
-        "warnings": warnings,
-        "vba": macro,
-        "analysisCoverage": {
-            "requested": "macro_source_only",
-            "extractedFormulaCells": None,
-            "worksheetCells": "not_analyzed",
-            "evaluation": "not_requested",
-            "dependencyCompleteness": "not_certified",
-            "omissions": [
-                {"phase": "worksheet lineage", "reason": "addin_macro_source_only"}
-            ],
-        },
-        "stats": {
-            "sheets": [],
-            "totalFormulas": 0,
-            "totalNodes": len(graph["nodes"]),
-            "totalEdges": len(graph["edges"]),
-            "groupedPatterns": 0,
-            "vbaModules": macro["modules"],
-            "vbaProcs": macro["procedures"],
-            "definedNames": 0,
-            "tables": 0,
-            "externalWorkbooks": 0,
-            "externalWorkbooksRead": 0,
-            "queries": 0,
-            "queriesLoaded": 0,
-        },
-    }
-    return {"graph": graph, "engine": None, "analysisId": uuid.uuid4().hex}
 
 
 def index_vba(store, path: Path, refs_dir=None, *, filename=None) -> dict:

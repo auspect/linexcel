@@ -4,13 +4,13 @@ A lineage graph describes extracted relationships. Extraction, reference
 resolution, calculation and agreement with Excel are separate capabilities.
 Read the calculation status and declared omissions alongside the graph.
 
-## Indexed application and batch analysis
+## One index, one calculation
 
-`linexcel serve` builds a disk-backed structural index and calculates selected
-dependency closures. `linexcel analyze` and `LineageResult` use the batch path.
-The two paths have different loading, calculation and volatile-value policies.
-The following table describes the indexed application's tested subset; it does
-not extend historical batch measurements or establish full Excel equivalence.
+`linexcel serve`, `linexcel analyze`, `LineageResult` and the questions of the
+command line read the same disk-backed index, and calculate with the same
+evaluator. A report draws one node for a copied formula where `serve` shows each
+cell. The table describes what this calculation supports; it does not establish
+full Excel equivalence.
 
 | Feature | Indexed calculation | Remaining limits |
 | --- | --- | --- |
@@ -24,30 +24,20 @@ not extend historical batch measurements or establish full Excel equivalence.
 | Volatile functions | Recorded UTC operation clock and random seed for replay | Random sequence parity with Excel is not established |
 | Iterative cycles | Source iteration settings and explicit native convergence telemetry | Disabled/malformed settings, nonconvergence and incompatible external settings |
 
-Batch calculation also resolves declared table references and applies the bounded
-visibility adapter and supported 3D aggregate expansion. Its graph follows a
-declared table reference to the cells it reads. A formula copied down a table
-column is one group node, linked to the rows its cells read in each column it
-names; more than eight separate runs of rows are read as one range. A
-reference stays an unresolved node when the table resolver refuses it, when it
-takes part in a range operator such as `Table[Jan]:Table[Mar]` or
-`INDEX(Table[Jan],1):INDEX(Table[Mar],3)`, or when none of the cells it reads
-is on the graph (a table without cells, cells a targeted analysis did not
-trace). A table reference built by `INDIRECT` has no
-precedent in the graph. The step-by-step decomposition can still show a table
-reference without its value, with or without `#This Row`. `FORMULATEXT`
-retains the saved reading with an explicit limitation, because
-engine-normalized syntax does not establish Excel's original formula text. External ranges retain their types and dimensions, with external
-reading provenance carried through their dependent calculations; this batch
-path reads supplied files' saved values rather than recalculating their closure.
+A formula copied down a table column is one node of a report, linked to the rows
+its cells read in each column it names; a column read in more than eight separate
+runs of rows is taken from end to end. A reference stays an unresolved node,
+under its own name, when the index cannot resolve it: an unknown column, a range
+between two references such as `Table[Jan]:Table[Mar]`, or one whose end is
+computed, as in `INDEX(A:A,1):INDEX(C:C,9)`, which reads a column that neither
+end names. A formula that holds one is not calculated.
 
-Excel-saved dynamic-array children (`cm` / `XLDAPR`) are ignored natively by
-formualizer so their anchor calculates a fresh spill, while legacy CSE arrays
-(`<f t="array">` without dynamic-array metadata) evaluate within their declared
-extent; the original workbook and saved values remain available for provenance.
-Changed spill extents and unsupported visibility readings invalidate dependent
-calculations, including error-handler fallbacks. Active filters still prevent
-include-hidden modes from distinguishing filtered rows from rows hidden manually.
+Excel-saved dynamic-array children (`cm` / `XLDAPR`) and legacy CSE arrays are
+calculated from their anchor, whose spill must cover exactly the region the file
+declares. Changed spill extents and unsupported visibility readings invalidate
+dependent calculations, including error-handler fallbacks. Active filters still
+prevent include-hidden modes from distinguishing filtered rows from rows hidden
+manually.
 
 The versioned `capabilities` metadata lists extraction, resolution, calculation,
 verification and limitations independently. Unsupported prerequisites produce an
@@ -68,7 +58,7 @@ executed or refreshed by linexcel.
 
 | | |
 | --- | --- |
-| Formulas | Extracted formula source, calculation status and available decomposition. Batch analysis can group cells sharing an R1C1 pattern; the index retains individual cells with separate pattern metadata |
+| Formulas | Extracted formula source, calculation status and available decomposition. A report groups the copies of a formula in one node; the index retains each cell |
 | Cells and ranges | Precedent and dependent edges, including across sheets |
 | Defined names | Workbook-scoped and sheet-scoped, resolved to the cells they point at |
 | VBA | Procedures as nodes, their internal call graph, and the ranges they read and write when the reference is written literally, such as `Range("A1")`, `Cells(2, 3)`, `[A1:B4]`, and `Worksheets("X").Range(...)` |
@@ -80,7 +70,8 @@ executed or refreshed by linexcel.
 Unresolved dependencies remain explicit graph nodes and diagnostics. Common
 examples include:
 
-- links to a workbook that was not supplied, such as `'[1]Annual'!B4`
+- links to a workbook that was not supplied, such as `'[1]Annual'!B4`; their
+  formulas are calculated from the values Excel kept of it, and flagged as such
 - 3-D references outside the supported aggregate contexts, such as `Sheet1:Sheet3!A1`
 - structured table references outside the supported source metadata
 - a defined name pointing outside the workbook
@@ -137,19 +128,18 @@ Since formualizer 0.17.0, the range intersection operator (for example
 `TODAY()`, `NOW()`, `RAND()`, `RANDBETWEEN()` and `RANDARRAY()` answer
 differently every time they are computed, so there is nothing to check them
 against: a value recomputed today can never agree with a file saved last week.
-The batch analysis policy preserves them. The card shows the value the file stores and
-says *Not recalculated (volatile)* in the other column, and the cell is not
-decomposed step by step, because every step would carry a figure from today's clock.
+A report keeps them, and the cells that read them, as they were saved. The card
+shows the value the file stores and says *Not recalculated (volatile)* in the
+other column, and the cell is not decomposed step by step, because every step
+would carry a figure from today's clock.
 
 `OFFSET`, `INDIRECT`, `CELL` and `INFO` are volatile to Excel in that they
 recalculate on every edit, but they return the same value for the same
 workbook, so those are still computed.
 
-In the indexed application, an explicit targeted calculation instead records
-its operation clock and seed. Its value is a fresh engine reading, with a
-separate comparison to the saved cache. Dynamic and metadata-sensitive
-functions follow the bounded support contract above; batch behavior must not
-be assumed for this path.
+`linexcel calc` and the calculation of one cell in `serve` do calculate them, and
+record the clock and the seed they used. The value is a fresh engine reading, with
+a separate comparison to the saved one.
 
 ### Other workbooks
 
@@ -160,7 +150,7 @@ in decreasing order of certainty:
 | | |
 | --- | --- |
 | **named** | Always. `xl/externalLinks` carries the file name and the path the workbook declares, and the node is labelled with them. |
-| **cached** | when Excel saved the values it last read across the link, they are used and labelled as coming from that cache |
+| **cached** | when Excel saved the values it last read across the link, they are shown and labelled as coming from that cache. Nothing is calculated from them: the formulas that read the link keep their saved value |
 | **read** | with `--refs-dir` (`refs_dir=`), the referenced workbook is opened from that folder and the reference evaluates to the value it stands for |
 
 The panel lists every linked workbook of a cell with its path and which of the

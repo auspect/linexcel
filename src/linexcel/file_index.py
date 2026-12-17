@@ -71,7 +71,9 @@ _LIMIT_OPTIONS = {
 }
 #: Raised when the questions need more of an index than its schema says. An
 #: index built with another one is built again, and never read.
-_CONTENT = 2
+_CONTENT = 5
+#: The part of the time of a report that building its index may take.
+_INDEX_SHARE = 0.7
 _BUILD_NOTE = "fileBuild"
 #: The phase of a command that a build or a calculation keeps waiting.
 _WAITING = "waiting"
@@ -246,11 +248,15 @@ class FileIndexes:
         #: The request with the limits of this build: the second of two has the
         #: time that the first left.
         self.allowed = request
+        #: Of the time of the request, what its build has.
+        self.share = 1.0
         #: The index of the first of two, closed while the second waits its turn.
         self.held: Index | None = None
         # One for the whole command, whatever it has to build first.
         seconds = DEFAULT_SECONDS if request.seconds is None else request.seconds
         self.seconds, self.deadline = seconds, time.monotonic() + seconds
+        #: What the workers were measured to use, the most of all.
+        self.evidence: dict[str, Any] = {}
         # What it may wait for others, all told, besides that time.
         self.patience = seconds
         self.data_dir = long_path(data_dir(request))
@@ -294,6 +300,29 @@ class FileIndexes:
             raise
         self._remember(index.snapshot)
         return index
+
+    def open_for_report(self) -> Index:
+        """The index, built in a part of the time: a report takes the rest."""
+        seconds = max(1, math.floor(self.seconds * _INDEX_SHARE))
+        if seconds < self.seconds:
+            self.allowed = replace(self.request, seconds=seconds)
+            self.share = _INDEX_SHARE
+        return self.open()
+
+    @property
+    def memory_mb(self) -> int:
+        return Limits.of(self.request).memory_mb
+
+    def _measured(self, run: WorkerRun) -> None:
+        peaks = [
+            found["memoryPeakMiB"]
+            for found in (self.evidence, run.evidence)
+            if found.get("memoryPeakMiB") is not None
+        ]
+        self.evidence = {
+            **run.evidence,
+            **({"memoryPeakMiB": max(peaks)} if peaks else {}),
+        }
 
     def _references(self) -> list[Path]:
         if self.request.refs_dir is None:
@@ -489,6 +518,7 @@ class FileIndexes:
             over_storage=lambda: directory_bytes(self.data_dir) > quota,
             cancelled=self.request.cancelled,
         )
+        self._measured(run)
         self.request.check_cancelled()
         failure = run.failure(task)
         if failure is None:
@@ -526,6 +556,28 @@ class FileIndexes:
             until = wall_clock() + left * share - min(2, left / 10)
             return self._calculated(index, {**question, "until": until})
 
+    def report(self, index: Index, question: dict[str, Any]) -> dict[str, Any]:
+        """The graph of ``report_graph``, built in that worker.
+
+        Its results take most of the time left, the steps of its formulas a
+        part of the rest: what is missing then is said in the graph.
+        """
+        with self._locked(_ONE_WORKER, index):
+            left = max(0, self.deadline - time.monotonic())
+            now = wall_clock()
+            steps = min(left * 0.8, left * 0.6 + (question["stepSeconds"] or 0))
+            if question["stepSeconds"] is None:
+                steps = left * 0.8
+            return self._calculated(
+                index,
+                {
+                    "operation": "report_graph",
+                    **question,
+                    "until": now + left * 0.6,
+                    "stepsUntil": now + steps,
+                },
+            )
+
     def _calculated(self, index: Index, question: dict[str, Any]) -> dict[str, Any]:
         """What the worker answers, with the index open here: nothing replaces it
         under the worker. What the worker writes leaves with its folder.
@@ -549,6 +601,7 @@ class FileIndexes:
                 over_storage=lambda: False,
                 cancelled=self.request.cancelled,
             )
+            self._measured(run)
             self.request.check_cancelled()
             result, failure = None, run.failure(task)
             if failure is None:
@@ -778,15 +831,17 @@ class FileIndexes:
         more = ""
         if index.stopped.option == "--seconds":
             estimate = index.store.meta.get("importEstimate")
+            # A report gives a build only a part of its time.
+            needed = math.ceil(estimate["seconds"] / self.share) if estimate else 0
             if estimate is None:
                 time_needed = f"it can take up to {MAX_TASK_SECONDS} s"
-            elif estimate["beyondMaximum"]:
+            elif estimate["beyondMaximum"] or needed > MAX_TASK_SECONDS:
                 time_needed = (
                     f"the whole workbook needs more than {MAX_TASK_SECONDS} s, the "
                     "longest allowed, which reads as much of it as possible"
                 )
             else:
-                time_needed = f"allow it about {estimate['seconds']} s"
+                time_needed = f"allow it about {needed} s"
             more = (
                 " What was read is kept, but a build starts from the beginning: "
                 f"{time_needed}, with a tool that waits as long or in the background."
@@ -805,7 +860,11 @@ class FileIndexes:
         if stop.option == "--seconds":
             unit, message = "s", "The time allowed ran out"
             if self.allowed != request and stop.at < self.seconds:
-                whose = f"The second workbook had {stop.at:g} s left. "
+                whose = (
+                    f"The second workbook had {stop.at:g} s left. "
+                    if request.new_workbook
+                    else f"The index had {stop.at:g} s of it. "
+                )
                 stop = replace(stop, at=self.seconds)
             larger = [replace(request, seconds=MAX_TASK_SECONDS)]
             otherwise = "This is the longest allowed."

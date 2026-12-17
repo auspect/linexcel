@@ -1882,21 +1882,18 @@ def test_real_first_midnight_displays_consistently(
 
 
 @pytest.mark.parametrize("width,height", [(1440, 900)])
-@pytest.mark.parametrize("slow_reader", [False, True])
 @pytest.mark.parametrize(
     "epoch_1904,boundary", [(False, 61), (True, 61), (True, -1401)]
 )
 @pytest.mark.parametrize("remaining_ms", [0.25, 0.49, 0.51, 1])
 def test_real_phantom_end_displays_consistently(
-    report, width, height, slow_reader, epoch_1904, boundary, remaining_ms, monkeypatch
+    report, width, height, epoch_1904, boundary, remaining_ms
 ):
     from test_negative_date_cache import workbook_bytes
 
     from linexcel import ExecutionPolicy
     from linexcel.analyzer import analyze_workbook
 
-    if slow_reader:
-        monkeypatch.setattr("linexcel.loader.MAX_DENSE_CELLS", 0)
     serial = boundary - remaining_ms / 86_400_000
     data = workbook_bytes(
         epoch_1904, serial, "yyyy-mm-dd hh:mm:ss.000", cache_serial=boundary

@@ -9,17 +9,10 @@ the displayed cells and samples, with a second streamed pass for their masters.
 
 from __future__ import annotations
 
-import hashlib
-import io
 import posixpath
-import re
 import zipfile
-from collections.abc import Iterable
 from typing import Any
 from xml.etree import ElementTree as ET
-
-from openpyxl.formula.translate import Translator
-from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
 
 def cell_source_fields(
@@ -126,43 +119,6 @@ def cell_source_fields(
     return result
 
 
-def _cells(archive: zipfile.ZipFile, part: str):
-    """Stream complete cells while detaching cell and row objects."""
-    with archive.open(part) as source:
-        stack = []
-        row_number = 0
-        previous_column = 0
-        for event, element in ET.iterparse(source, events=("start", "end")):
-            if event == "start":
-                stack.append(element)
-                if element.tag.rsplit("}", 1)[-1] == "row":
-                    try:
-                        row_number = int(element.get("r", str(row_number + 1)))
-                    except ValueError:
-                        row_number = 0
-                    previous_column = 0
-                continue
-            tag = element.tag.rsplit("}", 1)[-1]
-            if tag == "c":
-                address = element.get("r")
-                if address is None and row_number > 0:
-                    address = get_column_letter(previous_column + 1) + str(row_number)
-                if address:
-                    try:
-                        previous_column = coordinate_to_tuple(address)[1]
-                    except ValueError:
-                        address = None
-                yield element, address
-                if len(stack) > 1:
-                    stack[-2].remove(element)
-                element.clear()
-            elif tag == "row":
-                if len(stack) > 1:
-                    stack[-2].remove(element)
-                element.clear()
-            stack.pop()
-
-
 def _worksheet_parts(archive: zipfile.ZipFile):
     workbook = ET.fromstring(archive.read("xl/workbook.xml"))
     relations = {
@@ -185,128 +141,3 @@ def _worksheet_parts(archive: zipfile.ZipFile):
             else posixpath.join("xl", target)
         )
         yield sheet.get("name"), part
-
-
-def enrich_graph_sources(
-    data: bytes, nodes: Iterable[dict[str, Any]], warnings: list[str]
-) -> None:
-    """Attach source evidence to retained cells/samples, never rewrite formula."""
-    digest = hashlib.sha256(data).hexdigest()
-    wanted: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    array_results = set()
-    for node in nodes:
-        if node.get("kind") not in {"cell", "group", "input", "array_result"}:
-            continue
-        sheet = node.get("sheet")
-        if not isinstance(sheet, str):
-            continue
-        records = [node, *(node.get("samples") or []), *(node.get("values") or [])]
-        for record in records:
-            cell = record.get("addr", record.get("cell"))
-            if not isinstance(cell, str) or not re.fullmatch(
-                r"[A-Z]{1,3}[1-9]\d*", cell
-            ):
-                continue
-            wanted.setdefault((sheet, cell), []).append(record)
-            if node["kind"] == "array_result":
-                array_results.add((sheet, cell))
-            if record.get("formula"):
-                record["canonicalFormula"] = record["formula"]
-            if record.get("steps") is not None:
-                record["decompositionFormulaBasis"] = "canonicalFormula"
-    if not wanted:
-        return
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            for sheet, part in _worksheet_parts(archive):
-                addresses = {cell for name, cell in wanted if name == sheet}
-                if not addresses:
-                    continue
-                captured = {}
-                shared_ids = set()
-                for element, address in _cells(archive, part):
-                    if address not in addresses:
-                        continue
-                    captured[address] = ET.fromstring(ET.tostring(element))
-                    formula = element.find("{*}f")
-                    if (
-                        formula is not None
-                        and formula.get("t") == "shared"
-                        and not formula.text
-                    ):
-                        shared_ids.add(formula.get("si"))
-                masters = {}
-                if shared_ids:
-                    for element, address in _cells(archive, part):
-                        formula = element.find("{*}f")
-                        if (
-                            formula is not None
-                            and formula.get("t") == "shared"
-                            and formula.get("si") in shared_ids
-                            and formula.text
-                        ):
-                            masters[formula.get("si")] = (
-                                address,
-                                formula.text,
-                            )
-                for address in addresses:
-                    element = captured.get(address, ET.Element("c"))
-                    formula = element.find("{*}f")
-                    master = (
-                        masters.get(formula.get("si")) if formula is not None else None
-                    )
-                    translation = None
-                    translated = None
-                    if (
-                        formula is not None
-                        and formula.get("t") == "shared"
-                        and not formula.text
-                    ):
-                        translation = "missing_master"
-                        if master:
-                            try:
-                                translated = Translator(
-                                    "=" + master[1], origin=master[0]
-                                ).translate_formula(address)
-                                translation = "translated"
-                            except Exception:
-                                translation = "failed"
-                    for record in wanted[(sheet, address)]:
-                        canonical = record.get(
-                            "formula", record.get("canonicalFormula")
-                        )
-                        record.update(
-                            cell_source_fields(
-                                element,
-                                workbook_sha256=digest,
-                                worksheet_part=part,
-                                sheet=sheet,
-                                cell=address,
-                                canonical_formula=canonical,
-                                canonical_origin="engine"
-                                if canonical
-                                else "unavailable",
-                                shared_master=master,
-                                translation_status=translation,
-                                translated_formula=translated,
-                            )
-                        )
-                        if (sheet, address) in array_results:
-                            record["sourceValueProvenance"]["role"] = "formula_cache"
-    except (zipfile.BadZipFile, KeyError, OSError, ET.ParseError) as exc:
-        warnings.append(
-            f"Stored formula evidence unavailable: {type(exc).__name__}: {exc}"
-        )
-        for records in wanted.values():
-            for record in records:
-                if record.get("formula"):
-                    record.setdefault("sourceFormula", None)
-                    record.setdefault(
-                        "formulaProvenance",
-                        {
-                            "status": "unavailable",
-                            "workbookSha256": digest,
-                            "reason": "OOXML evidence could not be read",
-                            "canonicalOrigin": "engine",
-                        },
-                    )

@@ -117,7 +117,8 @@ jobs:
           tests/test_date_epoch.py
           tests/test_values.py
           tests/test_targeted.py
-          tests/test_trace_formula_depth.py
+          tests/test_lazy_batch.py
+          tests/test_kept_links.py
           tests/test_excel_compat.py
           tests/test_lazy_correctness.py
           tests/test_legacy_normal_functions.py

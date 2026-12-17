@@ -29,7 +29,7 @@ from linexcel.refs import (
     ref_to_r1c1,
     split_sheet_prefix,
 )
-from linexcel.structured_refs import formula_tokens
+from linexcel.structured_refs import formula_tokens, native_error
 from linexcel.values import (
     ERROR_KIND_TEXT,
     EXCEL_ERRORS,
@@ -47,7 +47,10 @@ _INPUT_ERROR_KINDS = {value: kind for kind, value in ERROR_KIND_TEXT.items()}
 #: formula cells; bounding each batch keeps peak Python list memory small.
 INPUT_BATCH_CELLS = 50_000
 
-_VOLATILE = {"RAND", "RANDBETWEEN", "RANDARRAY", "NOW", "TODAY"}
+#: Functions that answer with the clock or with chance: another result each
+#: time, which no saved value can agree with. ``OFFSET`` and ``INDIRECT``, which
+#: Excel also calls volatile, always give the same one for the same workbook.
+VOLATILE_FUNCTIONS = frozenset({"NOW", "TODAY", "RAND", "RANDBETWEEN", "RANDARRAY"})
 _PATTERN_CELL = r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]*"
 _PATTERN_REFERENCE = re.compile(
     rf"(?:{_PATTERN_CELL}(?::{_PATTERN_CELL})?|"
@@ -119,6 +122,43 @@ def _load_inputs(
         if len(batch) >= batch_cells:
             flush()
     flush()
+
+
+def _refusals(node: dict) -> list[str]:
+    """Why a node cannot be calculated from.
+
+    A place in a workbook that was not supplied stays unresolved for a trace,
+    but a calculation has the values that Excel kept of it.
+    """
+    return [] if node.get("linkCache") else node["diagnostics"]
+
+
+def _load_kept(engine, nodes, store, node_ids, sheet_alias: dict) -> None:
+    """Write what Excel kept of workbooks not supplied, each cell once."""
+    places: dict[tuple[str, str], list[list[int]]] = {}
+    for nid in node_ids:
+        node = nodes[nid]
+        if place := node.get("linkCache"):
+            places.setdefault((node["sheet"], place), []).append(node["bounds"])
+    for (sheet, place), areas in places.items():
+        # The largest first: a running total lies within the one after it.
+        areas.sort(key=lambda b: (b[0] - b[2] - 1) * (b[3] - b[1] + 1))
+        loaded: list[list[int]] = []
+        singles: set[tuple[int, int]] = set()
+        for bounds in areas:
+            r1, c1, r2, c2 = bounds
+            if (r1, c1) in singles and (r1, c1) == (r2, c2):
+                continue
+            if any(
+                a <= r1 and b <= c1 and r2 <= c and c2 <= d for a, b, c, d in loaded
+            ):
+                continue
+            if (r1, c1) == (r2, c2):
+                singles.add((r1, c1))
+            else:
+                loaded.append(bounds)
+            cells = store.kept_cells(place, bounds)
+            _load_inputs(engine, ({"sheet": sheet, **c} for c in cells), sheet_alias)
 
 
 def _json(value: Any) -> Any:
@@ -280,10 +320,17 @@ def _pattern_signature(
 
 
 def _member_ranges(members: list[dict]) -> list[str]:
+    return [
+        a1(r1, c1) if (r1, c1) == (r2, c2) else f"{a1(r1, c1)}:{a1(r2, c2)}"
+        for r1, c1, r2, c2 in tiles((n["row"], n["column"]) for n in members)
+    ]
+
+
+def tiles(cells: Iterable[tuple[int, int]]) -> list[tuple[int, int, int, int]]:
     """Tile actual members with exact rectangles; never fill gaps in a group."""
     rows: dict[int, list[int]] = defaultdict(list)
-    for node in members:
-        rows[node["row"]].append(node["column"])
+    for row, column in cells:
+        rows[row].append(column)
     rectangles = []
     active: dict[tuple[int, int], tuple[int, int]] = {}
     for row, columns in sorted(rows.items()):
@@ -311,10 +358,7 @@ def _member_ranges(members: list[dict]) -> list[str]:
         active = next_active
     for span, (r1, r2) in active.items():
         rectangles.append((r1, span[0], r2, span[1]))
-    return [
-        a1(r1, c1) if (r1, c1) == (r2, c2) else f"{a1(r1, c1)}:{a1(r2, c2)}"
-        for r1, c1, r2, c2 in sorted(rectangles)
-    ]
+    return sorted(rectangles)
 
 
 def build_structure(path: Path, refs_dir: Path | None = None) -> dict:
@@ -334,7 +378,7 @@ def build_structure(path: Path, refs_dir: Path | None = None) -> dict:
 
 def _absolute_name(node: dict) -> str | None:
     reference = node["formula"][1:]
-    if "[" in reference:
+    if "[" in reference or "#REF!" in reference:
         return None
     rect = parse_ref(reference, default_sheet=node.get("sheet"))
     if rect is None or rect.sheet is None:
@@ -370,7 +414,7 @@ def _binding_expression(node: dict, aliases=None) -> str | None:
     sheet = (aliases or {}).get(node.get("sheet"), node.get("sheet"))
     if not sheet:
         return None
-    if node.get("kind") == "range":
+    if node.get("kind") == "range" or node.get("linkCache"):
         from linexcel.refs import Rect
 
         return Rect(sheet, *node["bounds"]).to_a1()
@@ -408,10 +452,18 @@ def _name_expression(node: dict, nodes=None, active=(), aliases=None) -> str | N
             elif token.value in node.get("resolvedReferences", {}):
                 expression = node["resolvedReferences"][token.value]
             else:
+                linked = dependency.get("external") and not node.get("external")
+                # ``[1]Data!$B$1`` is absolute when the place it ends with is.
+                written = token.value.rpartition("!")[2] if linked else token.value
                 expression = _absolute_name(
-                    {"formula": "=" + token.value, "sheet": node.get("sheet")}
+                    {
+                        "formula": "=" + written,
+                        "sheet": dependency["sheet"] if linked else node.get("sheet"),
+                    }
                 )
-                if expression is not None or token.value in node.get(
+                if linked and expression is not None:
+                    expression = _binding_expression(dependency, aliases)
+                elif expression is not None or token.value in node.get(
                     "externalTableReferences", []
                 ):
                     expression = _binding_expression(dependency, aliases) or expression
@@ -421,7 +473,7 @@ def _name_expression(node: dict, nodes=None, active=(), aliases=None) -> str | N
         size += len(token.value)
         if size > 8192:
             return None
-    return "(" + "".join(token.value for token in tokens) + ")"
+    return "(" + "".join(map(native_error, tokens)) + ")"
 
 
 def _cache_comparison(
@@ -532,6 +584,128 @@ class _MissingFunctions:
             self.engine.register_function(stand_in, absent, min_args=0)
             self.names[name] = stand_in
         return self.names[name]
+
+
+def _open_engine(nodes, context: dict, iteration: dict | None = None):
+    """``(engine, date epoch)``: an engine with the sheets of an index, empty."""
+    import formualizer as fz
+    from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900
+
+    from linexcel.engine import _register_legacy_normal_functions
+
+    epoch = (
+        CALENDAR_MAC_1904
+        if nodes.meta["dateSystem"] == "1904"
+        else CALENDAR_WINDOWS_1900
+    )
+    config = fz.EvaluationConfig()
+    config.enable_parallel = False
+    config.date_system = "1904" if epoch.year == 1904 else "1900"
+    config.workbook_seed = context["seed"]
+    if iteration:
+        config.cycle_policy = "iterate"
+        config.iterate_max_iterations = iteration["maxIterations"]
+        config.iterate_max_change = iteration["maxChange"]
+    engine = fz.Workbook(config=fz.WorkbookConfig(eval_config=config))
+    engine.set_deterministic_clock(
+        dt.datetime.fromisoformat(context["timestampUtc"]), context["timezone"]
+    )
+    engine.set_temporal_egress("serial")
+    _register_legacy_normal_functions(engine, config.date_system)
+    for sheet in nodes.meta["sheets"]:
+        engine.add_sheet(sheet)
+    return engine, epoch
+
+
+def _add_tables(engine, nodes, node_ids) -> tuple[str, str] | None:
+    """Declare the tables that formulas name; ``(code, why)`` when one cannot be."""
+    import json
+
+    parts = {part for nid in node_ids for part in nodes[nid].get("nativeTables", [])}
+    for part in sorted(parts):
+        records = nodes.db.execute(
+            "SELECT data FROM table_definitions WHERE part=? LIMIT 2", (part,)
+        ).fetchall()
+        if len(records) != 1:
+            return (
+                "table_metadata_invalid",
+                f"Table metadata is missing or ambiguous: {part}",
+            )
+        table = json.loads(records[0][0])
+        try:
+            engine.add_table(
+                table["name"],
+                table["sheet"],
+                tuple(table["bounds"]),
+                table["headers"],
+                header_row=bool(table["headerRows"]),
+                totals_row=bool(table["totalRows"]),
+            )
+        except (AttributeError, ValueError, RuntimeError) as exc:
+            return (
+                "table_engine_unavailable",
+                f"Native table metadata rejected: {table['name']}: {exc}",
+            )
+    return None
+
+
+def _add_external_sheets(engine, nodes, node_ids) -> dict[str, str]:
+    """A sheet for each one of another workbook: ``{sheet in the index: name}``."""
+    aliases: dict[str, str] = {}
+    occupied = set(nodes.meta["sheets"])
+    for nid in sorted(node_ids):
+        node = nodes[nid]
+        sheet = node.get("sheet")
+        if node.get("external") and sheet and sheet not in aliases:
+            name = "_linexcel_" + hashlib.sha256(sheet.encode()).hexdigest()[:16]
+            while name in occupied:
+                name += "_"
+            occupied.add(name)
+            engine.add_sheet(name)
+            aliases[sheet] = name
+    return aliases
+
+
+def _native_formula(node, nodes, external_sheets, missing, formula=None):
+    """``(formula the engine reads, its tokens)``, every reference resolved.
+
+    ``formula`` is another one written with the references of the node's own.
+    """
+    sheet = external_sheets.get(node["sheet"], node["sheet"])
+    tokens = formula_tokens(formula or node.get("evaluationFormula", node["formula"]))
+    local = local_tokens(tokens)
+    missing.watch(tokens, local)
+    for token in tokens:
+        if token.type != "OPERAND" or token.subtype != "RANGE" or token in local:
+            continue
+        named = nodes.get(node.get("reference_bindings", {}).get(token.value), {})
+        if token.value in node.get("resolvedReferences", {}):
+            token.value = node["resolvedReferences"][token.value]
+        elif named.get("kind") == "name":
+            replacement = _name_expression(named, nodes, aliases=external_sheets)
+            assert replacement is not None
+            token.value = missing.watch_expression(replacement)
+        elif named.get("external"):
+            replacement = _binding_expression(named, external_sheets)
+            assert replacement is not None
+            token.value = replacement
+        elif named.get("sheet"):
+            # Canonical source sheet spelling also fixes native
+            # case-sensitive resolution of Excel references.
+            rect = parse_ref(token.value, default_sheet=sheet)
+            if rect is not None:
+                token.value = replace(rect, sheet=named["sheet"]).to_a1()
+    return "=" + "".join(map(native_error, tokens)), tokens
+
+
+def _reads_visibility(tokens) -> bool:
+    """Whether hidden rows can change the result: ``SUBTOTAL`` and ``AGGREGATE``."""
+    return any(
+        token.type == "FUNC"
+        and token.subtype == "OPEN"
+        and token.value[:-1].upper().removeprefix("_XLFN.") in {"SUBTOTAL", "AGGREGATE"}
+        for token in tokens
+    )
 
 
 #: Differing cells a result carries, and cells where a difference starts.
@@ -655,12 +829,12 @@ def _evaluate_index(
     max_closure_nodes: int,
     calculation_context=None,
     *,
-    compared: dict[str, str] | None = None,
+    readings: dict[str, Any] | None = None,
 ) -> dict:
     """``evaluate_node`` on an open index.
 
-    ``compared`` receives the comparison with its saved value of every cell
-    the calculation went through, whatever the steps presented.
+    ``readings`` receives the ``lazy_batch.Reading`` of every cell the
+    calculation went through, whatever the steps presented.
     """
     from itertools import islice
 
@@ -684,6 +858,7 @@ def _evaluate_index(
         result["diagnostics"] = ["Select a single cell for recalculation."]
         return result
     closure: set[str] = set()
+    kept: set[str] = set()
     nodes.prepare_input_selection()
     pending = [node_id]
     reachable_deps: dict[str, list[str]] = {}
@@ -701,10 +876,9 @@ def _evaluate_index(
             return result
         closure.add(nid)
         node = nodes[nid]
-        if node["diagnostics"]:
-            result["diagnostics"].extend(
-                f"{nid}: {message}" for message in node["diagnostics"]
-            )
+        result["diagnostics"].extend(f"{nid}: {message}" for message in _refusals(node))
+        if node.get("linkCache"):
+            kept.add(node["sourceFile"])
         for diagnostic in node.get("capabilityDiagnostics", []):
             result.setdefault("capabilityDiagnostics", []).append(
                 {"nodeId": nid, **diagnostic}
@@ -928,9 +1102,7 @@ def _evaluate_index(
         return result
 
     # Native parser and engine deliberately imported only after closure checks.
-    import formualizer as fz
-
-    from linexcel.engine import _register_legacy_normal_functions, is_too_deep
+    from linexcel.engine import is_too_deep
     from linexcel.implicit_intersection import implicit_intersection_reference
 
     for nid in closure:
@@ -942,95 +1114,21 @@ def _evaluate_index(
     if result["diagnostics"]:
         return result
 
-    from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900
-
-    epoch = (
-        CALENDAR_MAC_1904
-        if nodes.meta["dateSystem"] == "1904"
-        else CALENDAR_WINDOWS_1900
-    )
-    config = fz.EvaluationConfig()
-    config.enable_parallel = False
-    config.date_system = "1904" if epoch.year == 1904 else "1900"
     from linexcel.calculation_context import evaluation_context
 
     context = evaluation_context(calculation_context)
     result["evaluationContext"] = context
-    config.workbook_seed = context["seed"]
-    if cyclic:
-        config.cycle_policy = "iterate"
-        config.iterate_max_iterations = iteration["maxIterations"]
-        config.iterate_max_change = iteration["maxChange"]
-    engine = fz.Workbook(config=fz.WorkbookConfig(eval_config=config))
-    engine.set_deterministic_clock(
-        dt.datetime.fromisoformat(context["timestampUtc"]), context["timezone"]
-    )
-    engine.set_temporal_egress("serial")
-    _register_legacy_normal_functions(engine, config.date_system)
-    for sheet in nodes.meta["sheets"]:
-        engine.add_sheet(sheet)
-    table_parts = {
-        part for nid in closure for part in nodes[nid].get("nativeTables", [])
-    }
-    for part in sorted(table_parts):
-        import json
-
-        records = nodes.db.execute(
-            "SELECT data FROM table_definitions WHERE part=? LIMIT 2", (part,)
-        ).fetchall()
-        if len(records) != 1:
-            result["diagnostics"].append(
-                f"Table metadata is missing or ambiguous: {part}"
-            )
-            result.setdefault("capabilityDiagnostics", []).append(
-                {
-                    "code": "table_metadata_invalid",
-                    "feature": "structured_tables",
-                    "message": result["diagnostics"][-1],
-                }
-            )
-            return result
-        table = json.loads(records[0][0])
-        try:
-            engine.add_table(
-                table["name"],
-                table["sheet"],
-                tuple(table["bounds"]),
-                table["headers"],
-                header_row=bool(table["headerRows"]),
-                totals_row=bool(table["totalRows"]),
-            )
-        except (AttributeError, ValueError, RuntimeError) as exc:
-            result["diagnostics"].append(
-                f"Native table metadata rejected: {table['name']}: {exc}"
-            )
-            result.setdefault("capabilityDiagnostics", []).append(
-                {
-                    "code": "table_engine_unavailable",
-                    "feature": "structured_tables",
-                    "message": result["diagnostics"][-1],
-                }
-            )
-            return result
-    external_sheets = {}
+    engine, epoch = _open_engine(nodes, context, iteration if cyclic else None)
+    if rejected := _add_tables(engine, nodes, closure):
+        code, message = rejected
+        result["diagnostics"].append(message)
+        result.setdefault("capabilityDiagnostics", []).append(
+            {"code": code, "feature": "structured_tables", "message": message}
+        )
+        return result
     registered_visibility_functions = set()
     visibility_nonresults = set()
-    occupied = set(nodes.meta["sheets"])
-    for nid in sorted(closure):
-        node = nodes[nid]
-        if (
-            node.get("external")
-            and node.get("sheet")
-            and node["sheet"] not in external_sheets
-        ):
-            name = (
-                "_linexcel_" + hashlib.sha256(node["sheet"].encode()).hexdigest()[:16]
-            )
-            while name in occupied:
-                name += "_"
-            occupied.add(name)
-            engine.add_sheet(name)
-            external_sheets[node["sheet"]] = name
+    external_sheets = _add_external_sheets(engine, nodes, closure)
     concerned: dict[str, str] = {}
     missing = _MissingFunctions(engine)
     for nid in sorted(closure):
@@ -1040,54 +1138,21 @@ def _evaluate_index(
         sheet = external_sheets.get(node["sheet"], node["sheet"])
         row, column = node["row"], node["column"]
         if node.get("formula"):
-            tokens = formula_tokens(node.get("evaluationFormula", node["formula"]))
-            local = local_tokens(tokens)
-            missing.watch(tokens, local)
-            for token in tokens:
-                if (
-                    token.type == "OPERAND"
-                    and token.subtype == "RANGE"
-                    and token not in local
-                ):
-                    dep = node.get("reference_bindings", {}).get(token.value)
-                    named = nodes.get(dep, {})
-                    if token.value in node.get("resolvedReferences", {}):
-                        token.value = node["resolvedReferences"][token.value]
-                    elif named.get("kind") == "name":
-                        replacement = _name_expression(
-                            named, nodes, aliases=external_sheets
-                        )
-                        assert replacement is not None
-                        token.value = missing.watch_expression(replacement)
-                    elif named.get("external"):
-                        replacement = _binding_expression(named, external_sheets)
-                        assert replacement is not None
-                        token.value = replacement
-                    elif named.get("sheet"):
-                        # Canonical source sheet spelling also fixes native
-                        # case-sensitive resolution of Excel references.
-                        rect = parse_ref(token.value, default_sheet=sheet)
-                        if rect is not None:
-                            token.value = replace(rect, sheet=named["sheet"]).to_a1()
+            evaluation_formula, tokens = _native_formula(
+                node, nodes, external_sheets, missing
+            )
             from linexcel.visibility import (
                 register_visibility_functions,
                 rewrite_visibility_formula,
             )
 
-            evaluation_formula = "=" + "".join(t.value for t in tokens)
             if not node.get("arrayBounds") and _may_read_ranges(node):
                 # Classified on the expression the engine receives, with
                 # names and table references already resolved.
                 reference = implicit_intersection_reference(evaluation_formula)
                 if reference is not None:
                     concerned[nid] = reference
-            if any(
-                token.type == "FUNC"
-                and token.subtype == "OPEN"
-                and token.value[:-1].upper().removeprefix("_XLFN.")
-                in {"SUBTOTAL", "AGGREGATE"}
-                for token in tokens
-            ):
+            if _reads_visibility(tokens):
 
                 def visibility_reference(reference, current_sheet):
                     import json
@@ -1167,6 +1232,8 @@ def _evaluate_index(
                     return result
             engine.set_formula(sheet, row, column, evaluation_formula)
     _load_inputs(engine, nodes.selected_input_cells(), external_sheets)
+    if kept:
+        _load_kept(engine, nodes, nodes, sorted(closure), external_sheets)
     array_anchors = [
         nodes[nid] for nid in reversed(topological) if nodes[nid].get("arrayBounds")
     ]
@@ -1191,8 +1258,8 @@ def _evaluate_index(
                 ]
             )
         )
-        readings = dict(zip(batch, engine.evaluate_cells(batch), strict=True))
-        value = readings[target_address]
+        values = dict(zip(batch, engine.evaluate_cells(batch), strict=True))
+        value = values[target_address]
     else:
         value = engine.evaluate_cell(*target_address)
     for function in sorted(missing.called):
@@ -1264,7 +1331,7 @@ def _evaluate_index(
     presented = {step["nodeId"]: step for step in steps}
     observed: dict[str, str] = {}
     # Of the cells that differ only: a step of every cell would weigh too much.
-    readings: dict[str, dict] = {}
+    differing: dict[str, dict] = {}
     for nid in [*formula_ids, *array_result_ids]:
         step = presented.get(nid)
         if step is None:
@@ -1325,15 +1392,22 @@ def _evaluate_index(
         step.update(reading)
         observed[nid] = reading["comparison"]
         if reading["comparison"] == "different":
-            readings[nid] = reading
+            differing[nid] = reading
+        if readings is not None:
+            from linexcel.lazy_batch import Reading
+
+            readings[nid] = Reading(
+                raw,
+                calculated,
+                reading["calculatedValueKind"],
+                reading["comparison"],
+            )
         if is_formula:
             result["coverage"]["calculatedFormulaCells"] += 1
         else:
             result["coverage"]["calculatedArrayResultCells"] += 1
     if _refuse_implicit_intersection(result, concerned, observed, make_step):
         return result
-    if compared is not None:
-        compared.update(observed)
     result["coverage"]["status"] = (
         "complete"
         if result["coverage"]["calculatedFormulaCells"]
@@ -1359,6 +1433,9 @@ def _evaluate_index(
     result.update(
         status="completed", value=normalized, provenance="targeted_recalculation"
     )
+    if kept:
+        # Workbooks not supplied: the result rests on what Excel kept of them.
+        result["linkCache"] = sorted(kept)
     result.update(_cache_comparison(target, value, normalized, epoch))
     result["valueKind"] = (
         "error"
@@ -1367,13 +1444,26 @@ def _evaluate_index(
         if isinstance(normalized, list)
         else "scalar"
     )
-    if compared is None and not result["volatile"]:
+
+    def rests_on(nid: str) -> dict[str, Any]:
+        """The same ``linkCache`` for a cell that the calculation read."""
+        books, seen, pending = set(), {nid}, [nid] if kept else []
+        while pending:
+            for dep in reachable_deps[pending.pop()]:
+                if dep not in seen:
+                    seen.add(dep)
+                    pending.append(dep)
+                    if nodes[dep].get("linkCache"):
+                        books.add(nodes[dep]["sourceFile"])
+        return {"linkCache": sorted(books)} if books else {}
+
+    if readings is None and not result["volatile"]:
         result["differences"] = _differences(
             node_id,
             [*formula_ids, *array_result_ids],
             observed,
             reachable_deps,
             bfs_order,
-            lambda nid: make_step(nid) | readings[nid],
+            lambda nid: make_step(nid) | differing[nid] | rests_on(nid),
         )
     return result

@@ -155,6 +155,12 @@ def reason(row: dict, tr: Translate) -> str:
             f"Elle dépend de {starts}, dont le résultat enregistré diffère.",
             f"It depends on {starts}, whose saved result differs.",
         )
+    if kept := row.get("linkCache"):
+        books = _names(kept[:3], len(kept), tr)
+        text += " " + tr(
+            f"Calculée avec les valeurs qu’Excel a gardées de {books}, non fourni.",
+            f"Calculated from the values Excel kept of {books}, not supplied.",
+        )
     if row.get("foundIn"):
         text += " " + tr(
             f"Trouvée en calculant {escape(row['foundIn'])}.",

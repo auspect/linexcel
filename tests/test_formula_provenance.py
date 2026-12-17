@@ -9,7 +9,6 @@ from xml.etree import ElementTree as ET
 from openpyxl import Workbook
 
 from linexcel import ExecutionPolicy, analyze
-from linexcel.formula_source import enrich_graph_sources
 from linexcel.lazy import evaluate_node
 from linexcel.lazy_store import build_index, evidence_graph, get_node, graph_page
 
@@ -46,14 +45,14 @@ def test_lookups_parentheses_survive_canonical_analysis_and_serialization():
     result = analyze(data, execution=ExecutionPolicy(isolated=False))
     node = next(n for n in result.nodes if n.get("addr") == "B22")
     assert node["sourceFormula"] == original
-    assert node["canonicalFormula"] == node["formula"] == "=1 + 2"
+    assert node["canonicalFormula"] == node["formula"] == original
     assert node["value"] == 3
     provenance = node["formulaProvenance"]
     assert provenance["xmlText"] == original[1:]
     assert provenance["workbookSha256"] == hashlib.sha256(data).hexdigest()
     assert provenance["worksheetPart"] == "xl/worksheets/sheet1.xml"
     assert (provenance["sheet"], provenance["cell"]) == ("Lookups", "B22")
-    assert provenance["canonicalMatchesSource"] is False
+    assert provenance["canonicalMatchesSource"] is True
     assert node["decompositionFormulaBasis"] == "canonicalFormula"
     restored = json.loads(json.dumps(result.to_dict()))
     assert next(n for n in restored["nodes"] if n.get("addr") == "B22") == node
@@ -137,56 +136,6 @@ def test_shared_formula_slave_records_translation_without_inventing_xml_source(
         get_node(index, "Sheet!E1")["sourceValueProvenance"]["storageType"]
         == "inlineStr"
     )
-
-
-def test_retained_group_samples_have_their_own_xml_location_and_formula():
-    data = shared_package()
-    sample = {"addr": "B2", "value": 4}
-    node = {
-        "kind": "group",
-        "sheet": "Sheet",
-        "addr": "B1",
-        "formula": "=A1+2",
-        "samples": [sample],
-    }
-    warnings = []
-    enrich_graph_sources(data, [node], warnings)
-    assert node["formula"] == "=A1+2"
-    assert node["sourceFormula"] == "=((A1 + 2))"
-    assert sample["sourceFormula"] is None
-    assert sample["canonicalFormula"] is None
-    assert sample["formulaProvenance"]["cell"] == "B2"
-    assert sample["formulaProvenance"]["shared"]["masterCell"] == "B1"
-    assert sample["formulaProvenance"]["shared"]["translatedFormula"] == "=((A2 + 2))"
-    assert not warnings
-
-
-def test_missing_xml_evidence_is_explicit_and_never_rewrites_formula():
-    node = {"kind": "cell", "sheet": "Sheet", "addr": "A1", "formula": "=1+2"}
-    warnings = []
-    enrich_graph_sources(b"invalid zip", [node], warnings)
-    assert node["formula"] == node["canonicalFormula"] == "=1+2"
-    assert node["sourceFormula"] is None
-    assert node["formulaProvenance"]["status"] == "unavailable"
-    assert warnings
-
-
-def test_omitted_xml_cell_addresses_are_inferred_without_claiming_stored_address():
-    def omit_addresses(sheet):
-        for cell in sheet.findall("{*}sheetData/{*}row/{*}c"):
-            cell.attrib.pop("r", None)
-
-    data = rewrite_sheet(shared_package(), omit_addresses)
-    node = {"kind": "cell", "sheet": "Sheet", "addr": "B2", "formula": "=A2+2"}
-    warnings = []
-    enrich_graph_sources(data, [node], warnings)
-    assert node["sourceFormula"] is None
-    assert node["formulaProvenance"]["cell"] == "B2"
-    assert node["formulaProvenance"]["xmlCellAddress"] is None
-    assert node["formulaProvenance"]["cellAddressOrigin"] == "inferred"
-    assert node["formulaProvenance"]["shared"]["masterCell"] == "B1"
-    assert node["formulaProvenance"]["shared"]["translatedFormula"] == "=((A2 + 2))"
-    assert not warnings
 
 
 def test_external_literal_keeps_the_referenced_file_xml_value_provenance(tmp_path):

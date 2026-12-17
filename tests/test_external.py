@@ -9,6 +9,7 @@ named, cached, and resolved, and that the report says which one it is giving.
 import io
 import zipfile
 from collections.abc import Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
@@ -26,15 +27,19 @@ from openpyxl.workbook.external_link.external import (
     ExternalSheetNames,
 )
 
-from linexcel import analyze
+from linexcel import ExecutionPolicy, analyze
 from linexcel.analyzer import analyze_workbook
-from linexcel.execution import ExecutionPolicy
 from linexcel.external import (
     find_workbooks,
     macro_files,
     parse_external_refs,
     read_external_links,
 )
+
+# The graph is what is tested here, not the process that builds it.
+here = ExecutionPolicy(isolated=False)
+analyze_workbook = partial(analyze_workbook, execution=here)
+analyze = partial(analyze, execution=here)
 
 
 def workbook(cells: dict[str, object], sheet: str = "S") -> bytes:
@@ -254,34 +259,6 @@ class TestParsing:
         (quoted,) = parse_external_refs("='[1]Data\"Name'!A1")
         assert quoted.sheet == 'Data"Name'
 
-    def test_substitution_preserves_literal_and_case_insensitive_sheet_collision(self):
-        import formualizer as fz
-
-        from linexcel.external import ExternalBook as Reading
-        from linexcel.loader import CachedValues
-        from linexcel.resolver import _Budget, _ValueResolver
-
-        engine = fz.Workbook()
-        engine.add_sheet("S")
-        engine.add_sheet("__LINEXCEL_EXTERNAL_1")
-        engine.set_value("__LINEXCEL_EXTERNAL_1", 1, 1, 999)
-        book = Reading("1", "Ref.xlsx", "Ref.xlsx", cached={("Data", 1, 1): 21})
-        resolver = _ValueResolver(
-            engine,
-            {"S", "__LINEXCEL_EXTERNAL_1"},
-            CachedValues({}, set(), False),
-            [],
-            _Budget(100),
-            True,
-            externals={"1": book},
-        )
-        formula = '="[1]Data!A1"&[1]Data!A1'
-        rewritten = resolver.substitute_externals(formula)
-        assert rewritten.startswith('="[1]Data!A1"&')
-        engine.set_formula("S", 1, 1, rewritten)
-        assert engine.evaluate_cell("S", 1, 1) == "[1]Data!A121"
-        assert engine.get_value("__LINEXCEL_EXTERNAL_1", 1, 1) == 999
-
 
 class TestDeclaredLinks:
     def test_the_declared_path_is_read_from_the_package(self, declared):
@@ -338,7 +315,11 @@ class TestNamingWithoutResolving:
 
 
 class TestTheCacheLeftInTheFile:
-    """Level 2: no folder, but Excel saved what it last read across the link."""
+    """Level 2: no folder, but Excel saved what it last read across the link.
+
+    Formulas are calculated from that reading, and say so: how old it is, the
+    file does not tell. See also ``test_kept_links``.
+    """
 
     def test_the_cached_reading_stands_in_for_the_file(self, declared):
         graph = analyze_workbook(declared, "s.xlsx")["graph"]
@@ -348,7 +329,9 @@ class TestTheCacheLeftInTheFile:
 
     def test_the_formula_above_it_is_computed_from_that_reading(self, declared):
         graph = analyze_workbook(declared, "s.xlsx")["graph"]
-        assert node_of(graph, "c:S!B1")["value"] == 42
+        node = node_of(graph, "c:S!B1")
+        assert (node["value"], node["valueSource"]) == (42, "external-cache")
+        assert node["linkCache"] == ["Budget FY26.xlsx"]
 
     def test_the_card_says_the_value_is_a_cache_not_a_read(self, declared):
         graph = analyze_workbook(declared, "s.xlsx")["graph"]
@@ -419,8 +402,9 @@ class TestTheCacheLeftInTheFile:
             )
         )
         node = next(node for node in result.nodes if node.get("addr") == "A1")
-        assert node["value"] == 21
-        assert node["valueSource"] == "external"
+        assert (node["value"], node["valueSource"]) == (21, "external-cache")
+        link = next(n for n in result.nodes if n["id"] == "x:[Ref.xlsx]Data!B2")
+        assert (link["value"], link["valueSource"]) == (21, "external-cache")
 
     def test_shared_external_formulas_keep_relative_references_and_source(self):
         data = linked_workbook(
@@ -445,73 +429,13 @@ class TestTheCacheLeftInTheFile:
         samples = {sample["addr"]: sample for sample in group["samples"]}
         assert samples["A1"]["value"] == 21
         assert samples["A2"]["value"] == 22
+        assert [edge["source"] for edge in result.edges] == ["x:[Ref.xlsx]Data!B2:B3"]
         assert group["sourceFormula"] == "='[1]Data'!B2"
         assert samples["A2"]["formulaProvenance"]["shared"]["translatedFormula"] == (
             "='[1]Data'!B3"
         )
 
-    def test_external_preparation_survives_engine_rebuild(self, tmp_path, monkeypatch):
-        import linexcel.engine as engine_module
-
-        original = engine_module._open_workbook
-        opens = []
-
-        class FailedEvaluation:
-            def __init__(self, engine):
-                self.engine = engine
-
-            def __getattr__(self, name):
-                return getattr(self.engine, name)
-
-            def evaluate_all(self):
-                raise ValueError("lost native formulas")
-
-        def open_workbook(data, parallel):
-            engine = original(data, parallel)
-            if "S" not in engine.sheet_names:
-                return engine  # Capability probes use a separate workbook.
-            opens.append(engine)
-            return FailedEvaluation(engine) if len(opens) == 1 else engine
-
-        monkeypatch.setattr(engine_module, "_open_workbook", open_workbook)
-        monkeypatch.setattr(engine_module, "_find_unresolvable", lambda *args: {})
-        monkeypatch.setattr(engine_module, "_formulas_gone", lambda *args: True)
-        (tmp_path / "Ref.xlsx").write_bytes(workbook({"B2": 55}, sheet="Data"))
-        result = analyze(
-            linked_workbook(
-                {"A1": "='[1]Data'!B2"},
-                [_link("Ref.xlsx", "Data", {"B2": 21})],
-            ),
-            refs_dir=tmp_path,
-            execution=ExecutionPolicy(isolated=False),
-        )
-        assert len(opens) == 2
-        assert opens[-1].external_readings
-        node = next(node for node in result.nodes if node.get("addr") == "A1")
-        assert node["value"] == 55
-        assert node["valueSource"] == "external"
-
-    def test_external_trace_failure_cannot_invent_provenance(self, monkeypatch):
-        import linexcel.engine as engine_module
-
-        def incomplete(*args):
-            raise ValueError("trace budget exhausted")
-
-        monkeypatch.setattr(engine_module, "_walk_dependents", incomplete)
-        result = analyze(
-            linked_workbook(
-                {"A1": "='[1]Data'!B2", "B1": "=A1+1"},
-                [_link("Ref.xlsx", "Data", {"B2": 21})],
-            ),
-            execution=ExecutionPolicy(isolated=False),
-        )
-        for node in result.nodes:
-            if node.get("addr") in {"A1", "B1"}:
-                assert node["value"] is None
-                assert node.get("valueSource") not in {"engine", "external"}
-        assert any("provenance could not be fully traced" in w for w in result.warnings)
-
-    def test_dynamic_provenance_is_not_guessed_when_external_inputs_exist(self):
+    def test_a_dynamic_reference_is_followed_to_what_it_reads_beside_a_link(self):
         result = analyze(
             linked_workbook(
                 {
@@ -524,11 +448,11 @@ class TestTheCacheLeftInTheFile:
             )
         )
         nodes = {node.get("addr"): node for node in result.nodes}
-        assert nodes["A1"]["value"] == 21
-        assert nodes["A1"]["valueSource"] == "external"
-        for cell in ("B1", "C1"):
-            assert nodes[cell]["value"] is None
-            assert nodes[cell].get("valueSource") != "engine"
+        # C1 reads the link through A1; B1 only reads D1.
+        for cell in ("A1", "C1"):
+            assert nodes[cell]["value"] == 21
+            assert nodes[cell]["linkCache"] == ["Ref.xlsx"]
+        assert (nodes["B1"]["value"], nodes["B1"]["valueSource"]) == (3, "engine")
         assert nodes["D1"]["value"] == 3
         assert nodes["D1"]["valueSource"] == "engine"
 
@@ -541,7 +465,7 @@ class TestTheCacheLeftInTheFile:
     def test_the_warning_separates_the_cached_file_from_the_silent_one(self, declared):
         graph = analyze_workbook(declared, "s.xlsx")["graph"]
         (warning,) = [w for w in graph["meta"]["warnings"] if "external workbook" in w]
-        cached, missing = warning.split("Neither read nor cached")
+        cached, missing = warning.split("Neither supplied nor kept")
         assert "Budget FY26.xlsx" in cached and "Old.xlsx" not in cached
         assert "Old.xlsx" in missing
 
@@ -714,33 +638,19 @@ class TestResolvingFromAFolder:
         assert nodes["A3"]["value"] is True
         assert nodes["A4"]["value"] == "#N/A"
 
-    def test_target_does_not_read_an_unrelated_named_file(self, tmp_path, monkeypatch):
-        import linexcel.resolver as resolver_module
-
+    def test_a_target_does_not_show_an_unrelated_named_file(self, tmp_path):
         (tmp_path / "Ref.xlsx").write_bytes(workbook({"B2": 55}, sheet="Data"))
-        reads = []
-        original = resolver_module.read_workbook_values
-
-        def read(path, **kwargs):
-            reads.append(path)
-            return original(path, **kwargs)
-
-        monkeypatch.setattr(resolver_module, "read_workbook_values", read)
         result = analyze(
             workbook({"A1": "='[Ref.xlsx]Data'!B2", "D1": "=1+2"}),
             refs_dir=tmp_path,
             targets=["S!D1"],
-            execution=ExecutionPolicy(isolated=False),
         )
-        assert reads == []
-        assert (
-            next(node for node in result.nodes if node.get("addr") == "D1")["value"]
-            == 3
-        )
+        (node,) = result.nodes
+        assert (node["addr"], node["value"]) == ("D1", 3)
 
     @pytest.mark.parametrize("range_", ["A1:A2", "A1:A4097"])
     @pytest.mark.parametrize("targets", [None, ["S!C1"]])
-    def test_incomplete_external_range_cannot_make_partial_or_guard_result(
+    def test_a_supplied_range_counts_its_blanks_as_blank(
         self, tmp_path, range_, targets
     ):
         (tmp_path / "Ref.xlsx").write_bytes(workbook({"A1": 21}, sheet="Data"))
@@ -756,9 +666,10 @@ class TestResolvingFromAFolder:
             targets=targets,
         )
         nodes = {node.get("addr"): node for node in result.nodes}
-        for cell in ("A1", "B1", "C1"):
-            assert nodes[cell]["value"] is None
-            assert nodes[cell].get("valueSource") != "engine"
+        # The file is there: what it does not hold is blank, not unknown.
+        for cell, value in {"A1": 21, "B1": 22, "C1": 22}.items():
+            assert nodes[cell]["value"] == value
+            assert nodes[cell]["valueSource"] == "external"
 
 
 class TestFolderScanning:

@@ -6,6 +6,7 @@ import hashlib
 import io
 import re
 import zipfile
+from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
@@ -216,14 +217,16 @@ def vba_excerpt_evidence(node: dict[str, Any], *, limit: int = 2500) -> dict[str
     }
 
 
-def read_defined_name_evidence(data: bytes) -> dict[str, Any]:
+def read_defined_name_evidence(data: bytes | Path) -> dict[str, Any]:
     """Keep constants and local scope that reference-only name nodes cannot show.
 
     No expression is evaluated. Oversized or unavailable metadata is explicitly
     incomplete, so missing evidence cannot be interpreted as a missing name.
     """
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as package:
+        with zipfile.ZipFile(
+            data if isinstance(data, Path) else io.BytesIO(data)
+        ) as package:
             part = package.getinfo("xl/workbook.xml")
             if part.file_size > MAX_NAME_XML_BYTES:
                 return {"status": "not_inspected", "reason": "XML size limit"}

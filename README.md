@@ -444,21 +444,11 @@ takes any callable for anything else. See
 
 ## Focus on what matters in a large workbook
 
-After a confirmed memory failure, isolated analysis can make up to two recovery
-attempts within the original time and memory budgets. Recovery reads a bounded
-sample of stored cells, divided between worksheets, and reduces that sample
-fourfold if it also runs out of memory. It returns formulas and Excel's saved
-values only: no recalculation, dependency edges or decomposition. Dates may
-remain raw Excel serial numbers. Missing cached values remain unknown.
-The result keeps `execution.status = "memory_limit"`, its failure evidence and
-attempt history; a recovered inventory is still an incomplete analysis.
-Use `--memory-retries 0` (Python: `ExecutionPolicy(memory_retries=0)`) to disable
-recovery. Targeted analysis is never replaced with an unrelated cell sample.
-
-The existing `max_cells_per_sheet` limit bounds reading/extraction, not the
-native engine's whole-workbook evaluation. Lowering it alone does not prevent
-an evaluation memory failure. Recovery counts stored cell entries, so a distant
-cell does not require materializing millions of empty cells before it.
+The report draws up to 2,000 formulas, each with its copies, and counts the
+others; `--nodes` raises this. An analysis stops by itself after 120 seconds and
+within a quarter of the machine's memory. It then names the limit, gives the
+command that allows more, and writes what it has. See
+[Limits of an analysis](https://auspect.github.io/linexcel/guide/execution/).
 
 Open the HTML report's **Graph** tab and use the sheet selector to focus on
 one worksheet at a time. For example, select `Summary` to inspect its
@@ -479,11 +469,11 @@ result = analyze("workbook.xlsx", targets=["Summary!B4"])
 result.save_html("summary.html")
 ```
 
-Targeted analysis traces the output's static upstream dependencies, including
-those on other sheets, without requesting global recalculation. It is useful
-when only a few results matter in a large workbook. It does not guarantee that
-only those cells are loaded; dynamic references such as `INDIRECT` and `OFFSET`
-can also reach dependencies missing from the graph. Check the report's warnings.
+Targeted analysis keeps what the output depends on, on any sheet, and calculates
+nothing else. It is useful when only a few results matter in a large workbook,
+though the whole workbook is still read once. `INDIRECT` and `OFFSET` are followed
+when the file says where they lead; the report names the references it could not
+follow.
 
 See [filtering and investigation](https://auspect.github.io/linexcel/guide/html/#focus-on-a-worksheet)
 and [targeted analysis examples](https://auspect.github.io/linexcel/guide/cli/#trace-only-the-outputs-you-need).
