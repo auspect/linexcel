@@ -247,8 +247,9 @@ def test_a_limit_that_leaves_nothing_warns_and_its_advice_works(monkeypatch):
 
     data = _one_sheet()
     with monkeypatch.context() as late:
-        # The build has 84 of the 120 seconds: they are gone when it starts.
-        late.setattr(file_index, "wall_clock", lambda: time.time() - 80)
+        # All but four of the seconds of the build are gone when it starts.
+        gone = 120 * file_index._INDEX_SHARE - 4
+        late.setattr(file_index, "wall_clock", lambda: time.time() - gone)
         with pytest.warns(RuntimeWarning) as record:
             result = analyze(data, "long.xlsx")
     assert result.nodes == []
