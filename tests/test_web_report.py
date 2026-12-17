@@ -144,7 +144,9 @@ def test_report_reads_as_file_without_javascript_or_network(report_project, tmp_
                 context.on("request", lambda request: requests.append(request.url))
                 page = context.new_page()
                 page.goto(Path(tmp_path / result["file"]).as_uri())
-                assert page.locator("h2").first.inner_text() == "Sheet!B1"
+                chosen = page.locator("h2", has_text="Sheet!B1")
+                chosen.scroll_into_view_if_needed()
+                assert chosen.is_visible()
                 assert page.locator("body").bounding_box()["width"] == width
                 assert all(url.startswith("file:") for url in requests)
                 context.close()

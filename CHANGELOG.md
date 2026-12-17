@@ -58,6 +58,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind one of them. `calc` calculates one cell in an isolated process and
   compares the result with the saved one; a cell it cannot calculate exits with
   status 3 and keeps its formula and saved value.
+- The header of `linexcel serve` has a **Report (N)** button, which counts the
+  cells chosen for the investigation report. **Add to report** puts a cell in
+  it without leaving the cell, and becomes **Remove from
+  report**. The button opens the list, where a cell is removed or added by its
+  reference; a reference that is not in the workbook is refused at once. The
+  list is kept in the browser, for each workbook. It replaces a text box to
+  fill with one exact reference per line.
 - `DESIGN.md`: the colours, type and geometry of the interface, for anyone, or
   any agent, that changes it.
 - Build-time `llms.txt` and per-page rendered Markdown (`.../index.md`) via
@@ -106,10 +113,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the macOS memory limit is not tested.
 - The web application has three views instead of seven tabs. **Lineage** holds
   the graph of a cell, the map of the sheets and the list of cells, beside one
-  record of the selected cell; **Sheets** holds the value grid, Datasette and
+  record of the selected cell; **Sheets** holds the sheet grid, Datasette and
   the sheet images; **Health** holds diagnostics, operations and the optional AI
   overview of the workbook. Settings move to the header. A link with
   `tab=nodes` opens the list of cells.
+- The **Sheet grid**, which was called *Browse data with Datasette*, shows its
+  values whole. A column is at least 88 px wide and widens until its numbers
+  and dates fit; `$70,728,469.49` read `$70,728,4`. Negative amounts and
+  accounting formats read as in Excel (`-$12.00`, `(1,235)`), and a number
+  without a format keeps the 15 digits Excel keeps, not `18574926.910000008`.
 - A dialog, opened from the name of the workbook in the header, replaces the
   280 px sidebar: it switches between workbooks, imports one and shows the
   storage in use.
@@ -128,10 +140,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distance from the target cell (breadth-first in `evaluate_node` as well as in
   the browser, so direct hop-1 sources always precede deeper leaves even past
   the 200-step presentation cap).
-- The investigation report of `linexcel serve` uses the colours, type sizes and
-  corner radii of the application: framed tables, monospaced formulas and cell
-  names, links to the selected cells as a row of buttons, and detailed evidence
-  that scrolls inside its frame. Its content is unchanged.
+- The investigation report of `linexcel serve` opens on a table of discrepancies:
+  for each cell its label, the expected (saved) and the computed value as the
+  workbook displays them, the difference and a verdict. One sentence says where
+  the difference starts, or why there is nothing to compare, and opens the trace
+  of the cell, source by source. The report left these discrepancies out. It
+  also lists those that a calculation met in cells nobody chose, and says how
+  many it leaves out. The table sorts by verdict, amount, percentage or place,
+  still without JavaScript.
+  The report uses the colours, type sizes and corner radii of the application.
+- A targeted calculation records which of the cells it read differ from their
+  saved result and where the differences start, in the `differences` field of
+  the result.
 - Workspace search (`graph_page` and the in-memory fallback) indexes
   `nearbyLabels` (row labels, column headers, merged headings, table headers
   and single-cell defined names) and formatted or rounded numeric values,

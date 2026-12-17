@@ -10,6 +10,13 @@
 --surface-2:#eef2f0;
 --accent:#145b4b;
 --accent-tint:#e4f0ea;
+--ok:#1d6a4a;
+--warn:#87580b;
+--danger:#a3302a;
+/* A state on its own tint, as in the application */
+--ok-tint:color-mix(in srgb,var(--ok) 11%,var(--surface));
+--warn-tint:color-mix(in srgb,var(--warn) 11%,var(--surface));
+--danger-tint:color-mix(in srgb,var(--danger) 9%,var(--surface));
 --ui:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
 --mono:ui-monospace,'Cascadia Code','SF Mono',Menlo,Consolas,monospace;
 font:14px/1.5 var(--ui);
@@ -18,7 +25,7 @@ background:var(--canvas)}
 
 *{box-sizing:border-box}
 body{margin:0}
-main{max-width:1040px;
+main{max-width:1200px;
 margin:auto;
 padding:32px 24px 48px}
 
@@ -40,7 +47,8 @@ overflow-wrap:anywhere}
 h1{font-size:18px;
 font-weight:700;
 margin:0 0 4px}
-h2{font:600 18px/1.3 var(--mono);
+h2{font-size:18px;
+font-weight:600;
 margin:0 -24px 20px;
 padding:0 24px 16px;
 border-bottom:1px solid var(--line)}
@@ -55,7 +63,10 @@ border-top:0}
 
 p{margin:8px 0;
 overflow-wrap:anywhere}
-a{color:var(--accent);
+h2 code{font-size:14px;
+font-weight:400;
+color:var(--ink-2)}
+a{color:var(--ink);
 text-underline-offset:3px}
 ::selection{background:var(--accent-tint)}
 .muted{color:var(--muted)}
@@ -67,25 +78,6 @@ margin:0 0 8px}
 h1+p{font:12px/1.5 var(--mono);
 color:var(--muted);
 margin-top:0}
-h1+p+p{max-width:76ch;
-color:var(--ink-2);
-margin:16px 0}
-
-nav ul{display:flex;
-flex-wrap:wrap;
-gap:8px;
-list-style:none;
-margin:16px 0;
-padding:0}
-nav a{display:inline-block;
-font:13px/1.5 var(--mono);
-padding:6px 12px;
-border:1px solid var(--line-strong);
-border-radius:6px;
-text-decoration:none;
-overflow-wrap:anywhere}
-nav a:hover{background:var(--accent-tint);
-border-color:var(--accent)}
 
 /* Formulas, identifiers, hashes */
 pre,code{font-family:var(--mono)}
@@ -109,6 +101,98 @@ color:inherit;
 background:none;
 border:0;
 padding:0}
+
+/* A verdict states a state; the words say it without the colour */
+.verdict{display:inline-block;
+padding:2px 8px;
+border-radius:4px;
+font:600 12px/1.5 var(--ui);
+background:var(--surface-2);
+color:var(--ink-2)}
+.verdict[data-verdict=different]{background:var(--warn-tint);
+color:var(--warn)}
+.verdict[data-verdict=refused]{background:var(--danger-tint);
+color:var(--danger)}
+.verdict[data-verdict=equal]{background:var(--ok-tint);
+color:var(--ok)}
+
+/* The table of discrepancies. The chosen radio button orders its rows. */
+.sort{display:flex;
+flex-wrap:wrap;
+align-items:center;
+gap:4px 16px;
+margin:16px 0 8px;
+padding:0;
+border:0;
+font-size:13px}
+.sort legend{float:left;
+margin-right:4px;
+padding:0;
+color:var(--muted)}
+.sort label{display:inline-flex;
+align-items:center;
+gap:6px;
+min-height:32px;
+cursor:pointer}
+.sort input{margin:0;
+accent-color:var(--accent)}
+table.discrepancies{display:grid;
+grid-template-columns:minmax(120px,auto) minmax(120px,1fr) repeat(4,auto);
+margin-bottom:0}
+table.discrepancies :is(thead,tbody,tr){display:grid;
+grid-column:1/-1;
+grid-template-columns:subgrid}
+table.discrepancies tbody{reading-flow:grid-order}
+table.discrepancies tr{align-items:baseline;
+order:var(--verdict)}
+#discrepancies:has(#sort-amount:checked) tbody tr{order:var(--amount)}
+#discrepancies:has(#sort-share:checked) tbody tr{order:var(--share)}
+#discrepancies:has(#sort-cell:checked) tbody tr{order:var(--cell)}
+table.discrepancies :is(th,td){width:auto;
+border:0;
+border-radius:0}
+table.discrepancies th{background:none}
+table.discrepancies thead{background:var(--surface-2);
+border-radius:7px 7px 0 0}
+table.discrepancies tbody tr{border-top:1px solid var(--line)}
+table.discrepancies :is(.saved,.calculated,.difference){text-align:right;
+white-space:nowrap}
+table.discrepancies :is(.label,.why){font:14px/1.5 var(--ui);
+margin:0;
+color:var(--ink)}
+table.discrepancies th.label{font:600 12px/1.5 var(--ui);
+color:var(--muted)}
+table.discrepancies td.label{font-weight:600}
+table.discrepancies .name{display:none}
+table.discrepancies .why{grid-column:1/-1;
+padding-top:0}
+.why p,.why details{margin:0;
+padding:0;
+border:0;
+font-size:13px;
+color:var(--ink-2)}
+.why summary{padding:4px 0;
+font-weight:400}
+.why details[open]>summary{margin:0;
+padding:4px 0;
+border:0}
+.why pre{margin:4px 0 8px;
+padding:4px 8px}
+
+/* What a cell reads: each source opens in place */
+.trace{list-style:none;
+margin:0 0 8px;
+padding:0 0 0 12px;
+border-left:1px solid var(--line-strong)}
+.trace li{padding:4px 0}
+.trace li:last-child{padding-bottom:0}
+.trace code{color:var(--ink-2)}
+.trace summary{padding:0}
+.trace-label{font-weight:600;
+color:var(--ink)}
+.trace-value{margin-left:8px;
+font:600 12px/1.5 var(--mono);
+font-variant-numeric:tabular-nums}
 
 /* The two values, side by side */
 .values{display:grid;
@@ -176,7 +260,8 @@ font-weight:600;
 color:var(--ink-2);
 padding:12px 0;
 overflow-wrap:anywhere}
-summary:hover{color:var(--accent)}
+summary:hover{text-decoration:underline;
+text-underline-offset:3px}
 details[open]>summary{border-bottom:1px solid var(--line);
 margin:0 -12px 12px;
 padding-left:12px;
@@ -201,13 +286,48 @@ margin-bottom:12px}
 h2{margin:0 -16px 16px;
 padding:0 16px 12px}
 .values{grid-template-columns:minmax(0,1fr)}
-nav a{padding:12px}
 th,td{padding:8px}
+summary{min-height:44px;
+align-content:center}
+.sort label{min-height:44px}
+td a{display:inline-flex;
+align-items:center;
+min-width:44px;
+min-height:44px}
 th:first-child{width:38%}
 pre{padding:12px 8px}
 }
 
+/* Too narrow for six columns: each row reads as a list of its facts */
+@media(max-width:820px){
+table.discrepancies,table.discrepancies :is(tbody,tr){display:flex;
+flex-direction:column}
+table.discrepancies thead{position:absolute;
+width:1px;
+height:1px;
+overflow:hidden;
+clip-path:inset(50%)}
+table.discrepancies tr{align-items:stretch;
+padding:8px 0}
+table.discrepancies tbody tr:first-child{border-top:0}
+table.discrepancies td{display:flex;
+justify-content:space-between;
+align-items:baseline;
+gap:16px;
+padding:4px 12px}
+table.discrepancies :is(.saved,.calculated,.difference){white-space:normal}
+table.discrepancies td>span:last-child{text-align:right}
+table.discrepancies .name{display:inline;
+flex:none;
+font:12px/1.5 var(--ui);
+color:var(--muted)}
+table.discrepancies .why{display:block}
+table.discrepancies td.cell{align-items:center;
+padding-block:0}
+}
+
 @media print{
+.sort{display:none}
 :root,body{background:var(--surface)}
 main{max-width:none;
 padding:0}

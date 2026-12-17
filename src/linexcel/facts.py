@@ -10,10 +10,38 @@ from __future__ import annotations
 
 from typing import Any
 
-from linexcel.refs import Rect
+from linexcel.refs import Rect, quote_sheet
 
 #: Notes are the import's remarks on an item: the first ones, shortened.
 MAX_NOTES, MAX_NOTE_CHARS = 3, 300
+
+
+def external_label(workbook: str, sheet: str, address: str) -> str:
+    """A place in another workbook, spelt as Excel does: ``'[b.xlsx]S'!A1``."""
+    return f"{quote_sheet(f'[{workbook}]{sheet}')}!{address}"
+
+
+def node_name(node_id: str, node: dict[str, Any] | None) -> str:
+    """How Excel spells a node; a cell of this workbook is its own name."""
+    marked = (
+        "name:",
+        "sheet-span:",
+        "unresolved:",
+        "external:",
+        "external-unresolved:",
+    )
+    if not node_id.startswith(marked):
+        return node_id
+    node = node or {}
+    if node.get("kind") == "name":
+        scope = node.get("sheet")
+        return f"{quote_sheet(scope)}!{node['name']}" if scope else node["name"]
+    if node.get("external"):
+        place = node_id.split(":", 2)[2]
+        return external_label(
+            node["sourceFile"], node["sourceSheet"], place.rpartition("!")[2]
+        )
+    return node.get("reference") or node_id
 
 
 def cell_facts(node_id: str, node: dict[str, Any]) -> dict[str, Any]:

@@ -51,7 +51,7 @@ ERROR_VALUES = (
 REASONS = ("mismatch", "error", "unresolved", "missing")
 
 
-def _label(store: WorkbookIndex, sheet: str, row: int, column: int) -> str:
+def cell_label(store: WorkbookIndex, sheet: str, row: int, column: int) -> str:
     """The text a person reads beside the cell: its row, else its column."""
     labels = store.cell_labels(sheet, row, column)
     for role in ("row", "column"):
@@ -164,7 +164,10 @@ def _results(
     # One line of a sheet is one result: its first column stands for the rest.
     for _, _, row, column, node_id, sheet, value in candidates[: MAX_ITEMS * 2]:
         check()
-        if not (label := _label(store, sheet, row, column)) or (sheet, label) in named:
+        if (
+            not (label := cell_label(store, sheet, row, column))
+            or (sheet, label) in named
+        ):
             continue
         named.add((sheet, label))
         found.append({"id": node_id, "sheet": sheet, "label": label, "value": value})
@@ -214,7 +217,7 @@ def _read_survey(index_path: Path, check: Callable[[], None], stopped) -> dict:
                 {
                     "id": node_id,
                     "sheet": sheet,
-                    "label": _label(store, sheet, row, column) if sheet else "",
+                    "label": cell_label(store, sheet, row, column) if sheet else "",
                     "reason": REASONS[reason],
                     "value": value,
                 }
@@ -271,7 +274,7 @@ def workbook_highlights(
                     {
                         "id": node_id,
                         "sheet": sheet,
-                        "label": _label(store, sheet, line, column),
+                        "label": cell_label(store, sheet, line, column),
                         "reason": "mismatch",
                         "value": value,
                     }

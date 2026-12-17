@@ -46,6 +46,7 @@ from linexcel.facts import (
     MAX_NOTES,
     calculated_value,
     cell_facts,
+    node_name,
     short,
     typed_value,
     with_notes,
@@ -55,7 +56,6 @@ from linexcel.file_lineage import (
     STRUCTURAL,
     LocalTraversal,
     Reader,
-    external_label,
     is_blank,
     link_cache,
     linked_workbooks,
@@ -793,26 +793,7 @@ def _node_item(
 
 
 def _label(index: Index, node_id: str, node: dict[str, Any] | None = None) -> str:
-    """How Excel spells a node; a cell of this workbook is its own name."""
-    marked = (
-        "name:",
-        "sheet-span:",
-        "unresolved:",
-        "external:",
-        "external-unresolved:",
-    )
-    if not node_id.startswith(marked):
-        return node_id
-    node = node or index.store.get(node_id) or {}
-    if node.get("kind") == "name":
-        scope = node.get("sheet")
-        return f"{quote_sheet(scope)}!{node['name']}" if scope else node["name"]
-    if node.get("external"):
-        place = node_id.split(":", 2)[2]
-        return external_label(
-            node["sourceFile"], node["sourceSheet"], place.rpartition("!")[2]
-        )
-    return node.get("reference") or node_id
+    return node_name(node_id, node or index.store.get(node_id))
 
 
 def _read_sheets(walk: LocalTraversal, index: Index) -> list[dict[str, Any]]:

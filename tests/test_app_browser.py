@@ -1465,7 +1465,7 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         for opener, title in [
             ("#tab-health", "Operations"),
             ("#tab-health", "Diagnostics"),
-            ("#tab-data", "Browse data with Datasette"),
+            ("#tab-data", "Sheet grid"),
             ("#pane-captures", "Sheet captures"),
         ]:
             page.locator(opener).click()
@@ -1854,7 +1854,6 @@ def test_english_ui_translates_provenance_hidden_locations_and_fragments(
         assert "Source: recalculation snapshot for this workbook" in ai_text
         assert "ce classeur" not in ai_text
         # Check capture timestamp inside data-no-i18n span in report dialog.
-        page.locator(".project-utilities > summary").click()
         page.locator("#report-open").click()
         cap_text = page.locator("#report-captures").inner_text()
         assert "timestamp unavailable" in cap_text
