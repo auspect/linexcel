@@ -34,7 +34,9 @@ def cell(row, col, formula=None, value=None, *, kind="", style="", attrs=""):
 
 
 def write_book(path, sheets, *, names=(), table=None, before="", styles=None):
-    """Sheets are ``{name: {row: [cell XML]}}``; ``table`` is on the first one."""
+    """Sheets are ``{name: {row: [cell XML]}}``, or pairs when a name is repeated;
+    ``table`` is on the first one."""
+    sheets = list(sheets.items() if isinstance(sheets, dict) else sheets)
     parts = {
         "xl/styles.xml": f'<styleSheet xmlns="{MAIN}">'
         + (
@@ -46,7 +48,7 @@ def write_book(path, sheets, *, names=(), table=None, before="", styles=None):
         "xl/workbook.xml": f'<workbook xmlns="{MAIN}" xmlns:r="{REL}"><sheets>'
         + "".join(
             f'<sheet name={quoteattr(name)} sheetId="{i}" r:id="rId{i}"/>'
-            for i, name in enumerate(sheets, 1)
+            for i, (name, _) in enumerate(sheets, 1)
         )
         + "</sheets><definedNames>"
         + "".join(
@@ -64,7 +66,7 @@ def write_book(path, sheets, *, names=(), table=None, before="", styles=None):
         f'<Relationship Id="t" Type="{REL}/sharedStrings" '
         'Target="sharedStrings.xml"/></Relationships>',
     }
-    for i, rows in enumerate(sheets.values(), 1):
+    for i, (_, rows) in enumerate(sheets, 1):
         data = "".join(
             f'<row r="{row}"{" hidden=" + quoteattr("1") if row == 4 else ""}>'
             f"{''.join(cells)}</row>"
@@ -409,6 +411,115 @@ def test_only_the_styles_of_cells_give_a_number_format(tmp_path):
         assert store["S!A1"]["numberFormat"] == "yyyy"
         assert store["S!A1"]["value"] == "2023-03-15T00:00:00"
         assert store["S!B1"]["value"] == 45_000
+
+
+def test_an_empty_style_leaves_the_value_of_its_cell_unknown(tmp_path):
+    """``s=""`` names no style: 45000 can be a number or a day of 2023."""
+    rows = {
+        1: [
+            '<c r="A1" s=""><v>45000</v></c>',
+            '<c r="B1" s=""><f>A2*2</f><v>2</v></c>',
+        ],
+        2: [cell(2, 1, value=1)],
+    }
+    path = write_book(tmp_path / "b.xlsx", {"S": rows})
+    build_index(path, tmp_path / "index.sqlite")
+    with WorkbookIndex(tmp_path / "index.sqlite") as store:
+        for address, formula in (("A1", None), ("B1", "=A2*2")):
+            node = store[f"S!{address}"]
+            assert (node["value"], node["formula"]) == (None, formula)
+            assert any("metadata unreadable" in text for text in node["diagnostics"])
+        assert store["S!A2"]["value"] == 1
+
+
+def test_two_sheets_of_one_name_are_read_and_the_last_cell_is_kept(tmp_path):
+    """Excel refuses such a file; another program can still write it."""
+    first = {row: [cell(row, 1, f"B{row}*2", row)] for row in range(1, 6)}
+    second = {row: [cell(row, 1, f"C{row}*3", row)] for row in range(2, 4)}
+    path = write_book(tmp_path / "b.xlsx", [("S", first), ("T", {}), ("S", second)])
+    build_index(path, tmp_path / "index.sqlite")
+    with WorkbookIndex(tmp_path / "index.sqlite") as store:
+        formulas = {
+            node["cell"]: node["formula"]
+            for node in store.values()
+            if node["kind"] == "cell"
+        }
+        assert formulas == {
+            "A1": "=B1*2",
+            "A2": "=C2*3",
+            "A3": "=C3*3",
+            "A4": "=B4*2",
+            "A5": "=B5*2",
+        }
+        assert store["S!A3"]["dependencies"] == ["S!C3"]
+
+
+def full_after(pages, monkeypatch):
+    """From here on, SQLite refuses to make an index file larger than that."""
+    schema = lazy_store._schema
+
+    def limited(db):
+        schema(db)
+        db.execute(f"PRAGMA max_page_count={pages}").fetchone()
+
+    monkeypatch.setattr(lazy_store, "_schema", limited)
+
+
+def test_a_full_disk_never_gives_an_index_that_lacks_rows(tmp_path, monkeypatch):
+    """The build fails and the previous index stays, wherever the room ends."""
+    # Formulas that all differ, and that each name six blank cells: most of the
+    # room is asked for while references are resolved, where errors are caught.
+    rows = {
+        row: [cell(row, 1, f"C{row}+D{row}+E{row}+F{row}+G{row}+H{row}+{row}", row)]
+        for row in range(1, 601)
+    }
+    path = write_book(tmp_path / "b.xlsx", {"S": rows})
+    build_index(path, tmp_path / "whole.sqlite")
+    whole = list(rows_of(tmp_path / "whole.sqlite"))
+    with sqlite3.connect(tmp_path / "whole.sqlite") as db:
+        needed = db.execute("PRAGMA page_count").fetchone()[0]
+    db.close()
+    index = tmp_path / "index.sqlite"
+    index.write_bytes(b"the previous index")
+    refused = 0
+    sizes = range(needed // 2, needed + 40, 12)
+    for pages in sizes:
+        with monkeypatch.context() as disk:
+            full_after(pages, disk)
+            try:
+                build_index(path, index)
+            except sqlite3.Error:
+                refused += 1
+                assert index.read_bytes() == b"the previous index"
+                continue
+        assert list(rows_of(index)) == whole, f"{pages} of {needed} pages"
+        index.write_bytes(b"the previous index")
+    assert 10 < refused < len(sizes)
+
+
+def test_a_text_that_sqlite_cannot_give_stops_the_import(tmp_path, monkeypatch):
+    """A cell is unreadable for what its file says, never for a failing disk."""
+
+    def fails(self, raw):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    path = write_book(tmp_path / "b.xlsx", {"S": {1: [cell(1, 1, value=0, kind="s")]}})
+    monkeypatch.setattr(SourceCells, "_string", fails)
+    monkeypatch.setattr(SourceCells, "take", lambda *_: None)
+    with pytest.raises(sqlite3.OperationalError):
+        build_index(path, tmp_path / "index.sqlite")
+
+
+def test_a_sheet_that_can_be_indexed_in_time_is_read_to_its_end():
+    """700,000 copies take 32 seconds, of which 26 once they are read: they were
+    refused after six of the fifty that ``linexcel index`` allows."""
+    budget = ImportBudget.for_task(0.0, 50)
+    budget.clock = lambda: 8.0
+    budget.formulas_seen = budget.unwritten = 700_000
+    assert budget.exhausted("index.sqlite") is None
+    # Twice as many do not fit, and are refused before it is too late.
+    budget.formulas_seen = budget.unwritten = 1_400_000
+    assert budget.exhausted("index.sqlite") == "time_budget"
 
 
 def test_time_is_kept_to_write_the_formulas_that_are_not_analyzed(tmp_path):

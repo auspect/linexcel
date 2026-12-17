@@ -503,15 +503,15 @@ task; those seconds are kept for links, VBA, counts and publication
 with the worker's start and exit, the election table included). That end
 grows with the formulas read: the indexes of their nodes, links, counts and
 the copy to the disk take 12 to 14 µs a formula on generated workbooks and 26
-on a public model of 163,000. The margin is therefore 30 µs a formula read
-when that is more than 5 s: 30 s for a million formulas. Reading sheets may use half of the storage left
+on a public model of 163,000. The margin is 20 µs a formula read when that is
+more than 5 s: 20 s for a million formulas. Reading sheets may use half of the storage left
 when the import starts. Reading stops before a sheet, or after every 10,000
 cells, as soon as the time left no longer covers the predicted analysis of
 the formulas of the sheets already read whole at its fastest: 0.035 ms a
-formula, the rate measured for copies of one formula, with no margin. Reading
-thus stops only when that analysis could not fit even at best; a slower
-analysis is covered by the safety net below. The same time is kept to write
-every formula read, analyzed or not, the sheet being read included.
+formula, the rate measured for copies of one formula. A slower analysis is
+covered by the safety net below. The same time is kept to write every formula
+read, analyzed or not, the sheet being read included: a sheet whose formulas
+could not be written in time is not imported.
 For the analysis, the formulas of that sheet are not counted:
 it is read as long as the sheets before it stay covered, and its formulas
 are then analyzed as far as time allows, the rest marked "not analyzed"

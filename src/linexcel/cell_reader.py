@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import sqlite3
 import zlib
 from typing import Any, NamedTuple
 from xml.etree import ElementTree as ET
@@ -41,6 +42,20 @@ from linexcel.refs import MAX_COL, MAX_ROW, a1, col_to_num, parse_ref, quote_she
 _TYPES = frozenset({"n", "s", "str", "inlineStr", "b", "d", "e"})
 _FORMULA_TYPES = frozenset({"n", "str", "b", "e"})
 _INT_LIMIT = 1 << 63
+
+
+def raise_storage_failure(error: Exception) -> None:
+    """Raise again what is no fault of the workbook.
+
+    SQLite gives up the rows of the open transaction when it has no room or no
+    memory left: an import that went on would publish an index without them. A
+    broken constraint loses nothing, and says something of the file read.
+    """
+    if isinstance(error, MemoryError) or (
+        isinstance(error, sqlite3.Error)
+        and not isinstance(error, sqlite3.IntegrityError)
+    ):
+        raise error
 
 
 class SheetCells:
@@ -209,6 +224,7 @@ class SourceCells:
                     "Unknown Excel error input is not supported for recalculation."
                 )
         except Exception as exc:
+            raise_storage_failure(exc)
             unreadable = True
             problems.append(
                 f"Stored cell value is unreadable: {type(exc).__name__}: {exc}"
@@ -290,7 +306,7 @@ class SourceCells:
         style = element.get("s")
         if style not in self._styles:
             try:
-                number = int(style or "0")
+                number = int("0" if style is None else style)
             except ValueError:
                 number = -1
             self._styles[style] = number if 0 <= number < len(self.formats) else None
@@ -511,7 +527,7 @@ class FormulaStage:
     def open_sheet(self, name: str, part: str | None, state: str) -> SheetCells:
         sheet = SheetCells(len(self.sheets), name, part, state)
         self.sheets.append(sheet)
-        self._numbers[name] = sheet.no
+        self._numbers.setdefault(name, sheet.no)
         self._last = None
         return sheet
 
@@ -564,14 +580,16 @@ class FormulaStage:
     def release(self, node: dict) -> None:
         """Write the staged formula that ``node`` is about to replace.
 
-        Only a worksheet that repeats a cell has one; the later cell then
-        replaces the node of the first, as it does for any other cell.
+        Only a worksheet that repeats a cell has one, or two worksheets of one
+        name; the later cell then replaces the node of the first, as it does for
+        any other cell.
         """
         number = self._numbers.get(node["sheet"])
-        if number is None or self._last is None or number != self._last[0]:
+        if number is None:
             return
         at = number, node["row"], node["column"]
-        if at > self._last:
+        being_read = number == self.sheets[-1].no
+        if being_read and (self._last is None or at > self._last):
             return
         self.flush_read()
         self._index()

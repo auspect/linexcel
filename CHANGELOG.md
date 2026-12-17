@@ -153,9 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workbook, gains about twice. The memory of a build no longer grows with the
   formulas: 55 MiB instead of 151 for that million. Nor does it hold the styles of
   the workbook.
-- An import keeps less time in reserve, since the analysis is faster, and more for
-  its last steps: 30 µs for each formula read instead of 20 when that exceeds
-  5 seconds.
+- An import keeps less time in reserve, since the analysis is faster.
 - `linexcel calc` and `linexcel serve` calculate a formula that reads a workbook that
   was not supplied from the values Excel kept of it, as `linexcel analyze` does, and
   say so: `linkCache` names the workbooks, the coverage of `calc` is not complete,
@@ -244,6 +242,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An import that runs out of disk or memory while it resolves the references of a
+  formula fails, and leaves the previous index. It could take the error for a reference
+  it could not resolve, and publish as complete an index that lacked cells.
 - A reference that Excel lost is an error and nothing else. `#REF!A1`, left by a
   deleted sheet, is no longer taken for the cell `A1` of the sheet that holds the
   formula, in `trace`, `cell`, `serve` and the report. A formula with `Data!#REF!`,

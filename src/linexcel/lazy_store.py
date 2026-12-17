@@ -40,7 +40,12 @@ from linexcel.cell_grid import (
     cell_id,
     sqlite_real,
 )
-from linexcel.cell_reader import FormulaStage, SheetCells, SourceCells
+from linexcel.cell_reader import (
+    FormulaStage,
+    SheetCells,
+    SourceCells,
+    raise_storage_failure,
+)
 from linexcel.formula_scope import local_tokens
 from linexcel.formula_source import cell_source_fields, decode_xstring
 from linexcel.refs import (
@@ -253,8 +258,9 @@ class ImportBudget:
     #: nodes, links, the region decision, counts and the copy to the disk take
     #: 12 to 14 µs a formula on generated workbooks, 26 on a public model whose
     #: formulas read many ranges. The final margin keeps this when it exceeds
-    #: ``FINAL_SECONDS``.
-    FINAL_SECONDS_PER_FORMULA = 30e-6
+    #: ``FINAL_SECONDS``. At 30 µs, 700,000 copies were refused in 50 seconds
+    #: and took 32; at 15, half a core overran its time.
+    FINAL_SECONDS_PER_FORMULA = 20e-6
     #: Fewest formulas analyzed, and saved values described in regions, for
     #: a proposal to use the rate measured on the import itself.
     MIN_MEASURED_FORMULAS = 2_000
@@ -3811,6 +3817,7 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                                 try:
                                     dep = dependency(reference, node.get("sheet"), node)
                                 except Exception as exc:
+                                    raise_storage_failure(exc)
                                     # Each reference is extracted on its own: a
                                     # failure names that reference and keeps the
                                     # later ones. The diagnostic still refuses
@@ -3846,6 +3853,7 @@ def _index_dependencies(path, store, metadata, names, links, refs_dir, budget=No
                                     node["dependencies"].append(dep)
                                 stage.edge(dep, node["id"])
                     except Exception as exc:
+                        raise_storage_failure(exc)
                         node["diagnostics"].append(f"{UNPARSED}: {exc}")
                     if node["kind"] == "cell":
                         signature, spelling, reason = _pattern_signature(
