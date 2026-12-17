@@ -542,35 +542,40 @@ def _differences(
     node_id: str,
     cells: Iterable[str],
     observed: dict[str, str],
-    consumers_first: list[str],
     dependencies: dict[str, list[str]],
     order: list[str],
     differing_step: Callable[[str], dict],
 ) -> dict[str, Any]:
     """The cells a calculation read that differ from their saved result.
 
-    A difference *starts* at a cell when none of the cells it reads can bring
-    one: it goes through ranges, names and cells with nothing to compare, and
-    stops at a cell that gives its saved result. A cell of a cycle has no order
-    to be read in: it starts nothing. The ``origin`` of a cell says whether the
-    difference starts there, where else it can come from, and how many cells
-    without a comparison stand on the way.
+    A difference *starts* at a cell when no other cell that differs can bring
+    it one: a difference goes through ranges, names and cells with nothing to
+    compare, and stops at a cell that gives its saved result. Cells that bring
+    it to each other, in a cycle, start nothing. The ``origin`` of a cell says
+    whether the difference starts there, where else it can come from, and how
+    many cells without a comparison stand on the way.
     """
     state = dict.fromkeys(cells, "unknown") | observed
     differ = {nid for nid, found in state.items() if found == "different"}
-    carries = {
-        nid
-        for nid in dependencies.keys() - set(consumers_first)
-        if state.get(nid) != "equal"
-    }
-    starts: set[str] = set()
-    for nid in reversed(consumers_first) if differ else ():  # From the sources up.
-        if state.get(nid) == "equal":
-            continue
-        if any(dep in differ or dep in carries for dep in dependencies[nid]):
-            carries.add(nid)
-        elif nid in differ:
-            starts.add(nid)
+    consumers: dict[str, list[str]] = defaultdict(list)
+    for nid, deps in dependencies.items() if differ else ():
+        for dep in deps:
+            consumers[dep].append(nid)
+    # Followed from the cells that differ, for a cycle has no order to be read in.
+    # Two of them by cell are enough to tell one that is not the cell itself, so
+    # that each link is followed three times at most.
+    brought: dict[str, list[str]] = {}
+    pending = [(nid, nid) for nid in differ]
+    while pending:
+        nid, source = pending.pop()
+        for consumer in consumers.get(nid, ()):
+            if state.get(consumer) == "equal":
+                continue
+            known = brought.setdefault(consumer, [])
+            if len(known) < 2 and source not in known:
+                known.append(source)
+                pending.append((consumer, source))
+    starts = {nid for nid in differ if brought.get(nid, [nid]) == [nid]}
 
     def first(found: set[str]) -> list[str]:
         return [nid for nid in order if nid in found][:_MAX_DIFFERENCES]
@@ -1367,7 +1372,6 @@ def _evaluate_index(
             node_id,
             [*formula_ids, *array_result_ids],
             observed,
-            topological,
             reachable_deps,
             bfs_order,
             lambda nid: make_step(nid) | readings[nid],

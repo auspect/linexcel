@@ -87,6 +87,66 @@ def test_cells_without_a_saved_result_are_counted_not_called_equal(calculate):
     assert calculate(b"", "S!B1")["differences"]["origin"]["uncompared"] == 0
 
 
+def iterative(cells, saved):
+    """A workbook that asks Excel to iterate on its circular references."""
+    book = Workbook()
+    book.active.title = "S"
+    book.calculation.iterate = True
+    for cell, formula in cells.items():
+        book.active[cell] = formula
+    return with_saved_results(book, {"S": saved})
+
+
+def test_a_converged_cycle_without_saved_results_is_not_a_difference(calculate):
+    cells = {"A1": "=10+0.5*B1", "B1": "=0.5*A1", "C1": "=A1+1"}
+    result = calculate(iterative(cells, {"C1": "999"}), "S!C1")
+    assert result["status"] == "completed" and result["comparison"] == "different"
+    found = result["differences"]
+    assert found["total"] == 0 and found["starts"] == ["S!C1"]
+    assert found["origin"]["startsHere"] is True
+    assert found["origin"]["uncompared"] == 2
+
+
+def test_a_cycle_that_gives_its_saved_results_brings_no_difference(calculate):
+    """The range between its cells has no saved result, and raises no doubt."""
+    cells = {"A1": "=MIN(10,SUM(B1:B2)+6)", "B1": "=A1*0+2", "B2": "=1+1"}
+    raw = iterative(
+        cells | {"C1": "=SUM(B1:B2)"}, {"A1": "10", "B1": "2", "B2": "2", "C1": "999"}
+    )
+    found = calculate(raw, "S!C1")["differences"]
+    assert found["total"] == 0 and found["starts"] == ["S!C1"]
+    assert found["origin"]["startsHere"] is True
+    assert found["origin"]["uncompared"] == 0
+
+
+def test_a_difference_is_followed_through_a_cycle_to_where_it_starts(calculate):
+    cells = {"D1": "=2*3", "A1": "=D1+0.5*B1", "B1": "=0.5*A1", "C1": "=A1+1"}
+    result = calculate(iterative(cells, {"D1": "5", "C1": "999"}), "S!C1")
+    found = result["differences"]
+    assert found["starts"] == ["S!D1"] and ids(result) == ["S!D1"]
+    assert found["origin"]["startsHere"] is False
+    assert found["origin"]["starts"] == ["S!D1"]
+    assert found["cells"][0]["origin"]["startsHere"] is True
+
+
+def test_cells_that_differ_around_a_cycle_have_no_start(calculate):
+    """Each one reads the other: neither can be called the cause."""
+    cells = {"A1": "=10+0.5*B1", "B1": "=0.5*A1", "C1": "=A1+1"}
+    result = calculate(iterative(cells, {"A1": "1", "B1": "1", "C1": "999"}), "S!C1")
+    assert result["differences"]["total"] == 2
+    assert result["differences"]["starts"] == []
+    assert result["differences"]["origin"]["startsHere"] is False
+
+
+def test_the_only_cell_that_differs_in_a_cycle_is_the_start(calculate):
+    """It reads itself in the end, but no other cell brings it a difference."""
+    cells = {"A1": "=10+0.5*B1", "B1": "=0.5*A1", "C1": "=A1+1"}
+    raw = iterative(cells, {"A1": "1", "C1": "999"})
+    found = calculate(raw, "S!C1")["differences"]
+    assert found["starts"] == ["S!A1"]
+    assert found["origin"]["starts"] == ["S!A1"]
+
+
 def test_a_volatile_or_refused_calculation_compares_nothing(calculate):
     raw = build_discrepancy_workbook()
     assert "differences" not in calculate(raw, "Board!B10")  # TODAY()

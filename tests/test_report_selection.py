@@ -115,6 +115,20 @@ def test_a_difference_is_followed_through_a_cell_without_a_saved_result(export):
     assert "Nothing it reads differs" in row_of(rows, "S!A1")
 
 
+def test_a_report_on_a_cycle_claims_no_difference_that_is_not_there(export):
+    book = Workbook()
+    book.active.title = "S"
+    book.calculation.iterate = True
+    cells = {"A1": "=10+0.5*B1", "B1": "=0.5*A1", "C1": "=A1+1"}
+    for cell, formula in cells.items():
+        book.active[cell] = formula
+    raw = with_saved_results(book, {"S": {"C1": "999"}})
+    _, rows, page = export(raw, ["S!C1"], ["S!C1"])
+    said = "No compared cell it reads differs, but 2 have no saved result"
+    assert said in row_of(rows, "S!C1")
+    assert "It reads another cell that differs" not in page
+
+
 def test_a_cell_of_another_workbook_is_named_as_excel_does(export):
     main, other = Workbook(), Workbook()
     main.active.title, other.active.title = "Main", "Ref"
