@@ -8,11 +8,11 @@ left for ``max_chain_depth`` and ``max_dense_cells`` to bound.
 
 from __future__ import annotations
 
-import sys
 import tempfile
-import warnings
 from pathlib import Path
 from typing import Any
+
+from linexcel.limits import validate_limits, warn_caller
 
 #: The old defaults, that ``inspect_workbook`` reports.
 _CELLS_PER_SHEET, _DENSE_CELLS, _CHAIN_DEPTH = 64_000_000, 20_000_000, 24
@@ -26,14 +26,9 @@ _LIMITS = {
 
 
 def warn(name: str, instead: str) -> None:
-    """Say it where the caller uses the name, however deep it is noticed."""
-    level, frame = 1, sys._getframe(0)
-    while frame and frame.f_globals.get("__name__", "").partition(".")[0] == "linexcel":
-        level, frame = level + 1, frame.f_back
-    warnings.warn(
+    warn_caller(
         f"{name} is deprecated and will be removed in linexcel 2.0: {instead}.",
         DeprecationWarning,
-        stacklevel=level,
     )
 
 
@@ -62,7 +57,6 @@ def inspect_workbook(
     from openpyxl import load_workbook
 
     from linexcel.external import read_external_links
-    from linexcel.limits import validate_limits
     from linexcel.refs import parse_ref
     from linexcel.report_graph import MAX_NODES_PER_SHEET
     from linexcel.structure import declared_workbook

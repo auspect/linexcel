@@ -127,7 +127,8 @@ def analyze(
         The time and the memory it may take, those of ``linexcel index`` by
         default. Source reading, AI, screenshots and exports are separate.
         An analysis that a limit stops returns a graph whose
-        ``graph['meta']['execution']`` names the limit and what to run next.
+        ``graph['meta']['execution']`` names the limit and what to run next. When
+        it left nothing, the graph has no nodes and a ``RuntimeWarning`` says so.
     step_seconds : float, optional
         Ceiling on the step-by-step decomposition, in seconds (default 300),
         within the time of the analysis. Past it, cells keep their values and
