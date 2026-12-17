@@ -9,7 +9,7 @@ import re
 import zipfile
 import zlib
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
@@ -96,3 +96,11 @@ def declared_workbook(path: Path) -> dict[str, Any]:
     ) as exc:
         raise ValueError(f"the package is damaged: {exc}") from None
     return {"sheets": sheets, "externalWorkbooks": books}
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

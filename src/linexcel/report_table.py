@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import math
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from linexcel.discrepancies import VERDICTS
 from linexcel.i18n import Translator
@@ -514,3 +514,11 @@ def discrepancy_table(
         out.append("</td></tr>")
     out.append("</tbody></table></section>")
     return "".join(out)
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

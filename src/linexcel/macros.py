@@ -11,7 +11,7 @@ import hashlib
 import zipfile
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from linexcel.external import macro_files
 from linexcel.vba import analyze_vba, extract_vba_modules, resolve_call
@@ -288,3 +288,11 @@ def static_edge_record(source, target, source_kind, target_kind):
     if kind != "dep":
         relation.update(scope="static_vba_heuristic", approx=True)
     return relation
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

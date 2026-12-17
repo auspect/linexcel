@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
 
 from openpyxl.formula import Tokenizer
@@ -363,3 +364,11 @@ def _resolve_table_reference(lookup, text, sheet, row, column):
             "table_reference_syntax", "A table column span requires columns."
         )
     return TableSelection(table, Rect(table["sheet"], lo, c1, hi, c2))
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

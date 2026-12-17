@@ -820,7 +820,7 @@ class FileIndexes:
             return self._error(Code.UNREADABLE, message, phase)
         if diagnostic := failure.get("diagnostic", "").strip():
             message += "\n" + diagnostic[-1_000:]
-        return self._error(Code.INTERNAL, message, phase)
+        return self._error(Code.INTERNAL, message, phase, worker=failure)
 
     def out_of_time(self, phase: str, snapshot: str | None) -> QueryError:
         """The command ran out of time, other than in a build."""

@@ -321,6 +321,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "of this machine's, at least 1024).",
     )
     analyze.add_argument(
+        "--memory-retries",
+        type=int,
+        choices=(0, 1, 2),
+        help="Deprecated, without effect, removed in linexcel 2.0: use --memory-mb.",
+    )
+    analyze.add_argument(
         "--storage-mb",
         type=int,
         help="Most the data directory may hold, in MiB (default: what it holds "
@@ -552,6 +558,7 @@ def _retry(argv: list[str], error: QueryError) -> list[str] | None:
         ("seconds", ("--seconds", "--analysis-seconds")),
         ("memory_mb", ("--memory-mb",)),
         ("storage_mb", ("--storage-mb",)),
+        (None, ("--memory-retries",)),
     ):
         # Any unambiguous beginning of an option stands for it.
         kept, skip = [], False
@@ -564,7 +571,7 @@ def _retry(argv: list[str], error: QueryError) -> list[str] | None:
             else:
                 kept.append(word)
         words = kept
-        value = getattr(error.retry, name)
+        value = name and getattr(error.retry, name)
         if value is not None:
             raised += [spellings[0], f"{value:g}"]
     return [*words, *raised]
@@ -580,6 +587,12 @@ def _run_analyze(args: argparse.Namespace, argv: list[str]) -> int:
     from linexcel.analyzer import ReportOptions, analyze_file, parse_targets
     from linexcel.result import LineageResult
 
+    if args.memory_retries is not None:
+        print(
+            "warning: --memory-retries is deprecated and will be removed in linexcel "
+            "2.0: it no longer does anything, allow more with --memory-mb.",
+            file=sys.stderr,
+        )
     if args.dry_run:
         if args.workbook.suffix.lower() in {".xla", ".xlam"}:
             from linexcel.macros import valid_excel_header

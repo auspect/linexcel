@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 MAX_ROW = 1_048_576
 MAX_COL = 16_384
@@ -344,3 +345,11 @@ def ref_to_r1c1(ref: str, base_row: int, base_col: int) -> str | None:
     if sheet is not None:
         out = f"{quote_sheet(sheet)}!{out}"
     return out
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

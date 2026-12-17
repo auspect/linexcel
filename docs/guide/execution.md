@@ -55,6 +55,33 @@ that every formula was calculated, nor that its values match Excel.
 any limit and at the risk of a native crash. Use it where you isolate the work
 yourself. linexcel never switches to it by itself.
 
+### Fields that linexcel 2.0 removes
+
+`meta` still has these fields of linexcel 1.23, so that a script that reads them
+goes on working. JSON cannot warn: move to the field that replaces each.
+
+| Deprecated, in `meta.execution` | Read instead | Until then |
+|---|---|---|
+| `failure` | `error` | `kind` and `summary` of what stopped the analysis, or `null` |
+| `diagnostic`, `diagnosticTruncated`, `exitCode` | `error.message` | The error output and the exit code of a worker that died; otherwise an empty text, `false`, and `0` or `null` |
+| `phase` | `error.phase` | Where it stopped, or the last phase |
+| `completedPhases`, `phaseMetrics` | `phaseSeconds` | The same phases and times. Their names are those of the new analysis. |
+| `memoryLimitMiB` | `memoryBudgetMiB` | The same number |
+| `engineAvailable` | `isolated` | Its opposite |
+| `operation` | | Always `null` |
+| `attempts`, `recovery` | | Only with the deprecated `ExecutionPolicy(memory_retries=...)`, when it tried a smaller graph |
+
+Elsewhere in `meta`, `analysisLimits.cellsPerSheet` is `null` unless the deprecated
+`max_cells_per_sheet` was given, `analysisLimits.denseCells` and `recoveryDepth`
+are `null`, for nothing is bounded by them, and `sourceEvidence` and
+`engineCapabilities.definedNames` are empty.
+
+One field could not stay: `rawXmlValue`, the XML spelling of a value, is no longer
+in the `sourceValueProvenance` of the typed values of a range. The index does not
+keep it; `value` and `storageType` are there.
+
+## How the limits are enforced
+
 Windows starts the worker suspended, attaches a Job Object before initialization,
 then resumes it. The Job caps aggregate committed memory and kills descendants
 on closure. Linux and other supported POSIX systems except macOS install

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import formualizer as fz
 
@@ -199,3 +199,11 @@ def _register_legacy_normal_functions(workbook, date_system: str) -> None:
         thread_safe=False,
         allow_override_builtin=True,
     )
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

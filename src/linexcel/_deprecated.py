@@ -10,10 +10,15 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from linexcel.limits import validate_limits, warn_caller
 
+if TYPE_CHECKING:
+    from linexcel.contract import QueryError
+
+#: How much of the errors of a worker is kept.
+_DIAGNOSTIC_BYTES = 16_384
 #: The old defaults, that ``inspect_workbook`` reports.
 _CELLS_PER_SHEET, _DENSE_CELLS, _CHAIN_DEPTH = 64_000_000, 20_000_000, 24
 _LIMITS = {
@@ -36,6 +41,51 @@ def warn_limits(**limits: int | None) -> None:
     for name, value in limits.items():
         if value is not None:
             warn(name, _LIMITS[name])
+
+
+def add_old_fields(
+    meta: dict[str, Any], error: QueryError | None, attempts: list[dict[str, Any]]
+) -> None:
+    """The fields of ``meta`` that linexcel 1.23 wrote, from those that replace them.
+
+    They are copies: nothing in linexcel reads them. ``docs/guide/execution.md``
+    names the replacement of each.
+    """
+    execution = meta["execution"]
+    execution["engineAvailable"] = not execution["isolated"]
+    limits = meta.get("analysisLimits")
+    if limits is not None:
+        for name in ("cellsPerSheet", "denseCells", "recoveryDepth"):
+            limits.setdefault(name, None)
+    if not execution["isolated"]:
+        return
+    worker = (error.worker if error else None) or {}
+    phases = {k: v for k, v in execution["phaseSeconds"].items() if k != "report"}
+    diagnostic = worker.get("diagnostic", "")
+    execution |= {
+        "memoryLimitMiB": execution["memoryBudgetMiB"],
+        "phase": error.phase if error else next(reversed(phases), None),
+        "completedPhases": list(phases),
+        "phaseMetrics": {k: {"elapsedSeconds": v} for k, v in phases.items()},
+        "exitCode": worker.get("exitCode") if error else 0,
+        "diagnostic": diagnostic,
+        "diagnosticTruncated": len(diagnostic.encode()) >= _DIAGNOSTIC_BYTES,
+        "operation": None,
+        "failure": error
+        and {
+            "kind": worker.get("kind", execution["status"]),
+            "summary": worker.get("message", error.message),
+        },
+    }
+    if error is not None:
+        meta["sourceEvidence"] = {}
+    if len(attempts) > 1:
+        execution["attempts"] = attempts
+        execution["recovery"] = {
+            "status": attempts[-1]["status"],
+            "mode": "source_only",
+            "recalculated": False,
+        }
 
 
 def inspect_workbook(

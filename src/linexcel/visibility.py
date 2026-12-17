@@ -16,6 +16,7 @@ import statistics
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from linexcel.structured_refs import formula_tokens
 from linexcel.values import _error_kind, _is_uncomputed
@@ -345,3 +346,11 @@ def register_visibility_functions(
         workbook.register_function(name, observed, min_args=count, max_args=count)
         if registered is not None:
             registered.add(name)
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

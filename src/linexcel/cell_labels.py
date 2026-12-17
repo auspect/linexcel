@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from linexcel.refs import a1, parse_ref
 
@@ -204,3 +204,11 @@ class CellLabelIndex:
                     add(value, r, c, method, role, **extra)
                     break
         return result
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

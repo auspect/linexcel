@@ -2,6 +2,7 @@
 
 import sys
 import warnings
+from typing import TYPE_CHECKING
 
 
 def validate_limits(**limits: int | None) -> None:
@@ -21,3 +22,11 @@ def warn_caller(message: str, category: type[Warning]) -> None:
     while frame and frame.f_globals.get("__name__", "").partition(".")[0] == "linexcel":
         level, frame = level + 1, frame.f_back
     warnings.warn(message, category, stacklevel=level)
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

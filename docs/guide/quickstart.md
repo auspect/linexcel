@@ -104,6 +104,18 @@ They still work, with a `DeprecationWarning` that names what to use instead.
 | `max_chain_depth` | `ExecutionPolicy(seconds=...)` | Accepted, without effect: sources are followed however far they go. |
 | `max_dense_cells` | `ExecutionPolicy(memory_mb=...)` | Accepted, without effect: one reader takes workbooks of any size. |
 | `linexcel.analyzer.inspect_workbook(data)` | `linexcel inspect` | What the headers of the file declare. |
+| `linexcel.i18n.ui_payload(language)` | `linexcel.i18n.Translator` | The strings of the old report. |
+| `linexcel.loader`: `load_cached_values()`, `CachedValues`, `declared_cells()` | The values of `result.nodes`, or `linexcel cell` | The saved values, read with openpyxl. `reporter` and `max_dense_cells` have no effect. |
+| `linexcel.external`: `resolve_books()`, `read_workbook_values()`; the members `path`, `values`, `resolved` and `value()` of `ExternalBook` | `analyze(refs_dir=...)` | They work. |
+| `linexcel.refs.stretch_ref()` | `linexcel trace` | It works. |
+| The modules `linexcel.graph`, `resolver`, `sweep`, `tables`, `recovery`, `progress` and `excel_compat` | `analyze()` and `result.graph`, or `linexcel calc` | They are imported, and their constants keep their values. Their functions and classes raise `NotImplementedError` when called, for the engine they were part of is gone. |
+| `--memory-retries` | `--memory-mb` | Accepted, without effect. |
+| [Fields of `meta`](execution.md#fields-that-linexcel-20-removes) in the JSON | `error`, `phaseSeconds` and `memoryBudgetMiB` of `meta.execution` | Filled from the fields that replace them. |
+
+Other functions that the analysis used inside, in the modules `analyzer`,
+`cell_labels`, `decompose`, `engine`, `execution`, `formula_source`, `limits`,
+`macros`, `report_table`, `rewrite`, `structure`, `structured_refs` and `visibility`,
+are found until then too. The warning of each says what replaces it.
 
 ## JSON export
 

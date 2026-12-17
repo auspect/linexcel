@@ -178,6 +178,8 @@ class TestRichSummary:
         b["meta"]["execution"].pop("elapsedSeconds")
         a["meta"]["execution"].pop("phaseSeconds")
         b["meta"]["execution"].pop("phaseSeconds")
+        a["meta"]["execution"].pop("phaseMetrics")
+        b["meta"]["execution"].pop("phaseMetrics")
         # The second one reads the index that the first one built.
         assert b["meta"]["execution"].pop("index")["reused"] is True
         a["meta"]["execution"].pop("index")

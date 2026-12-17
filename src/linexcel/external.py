@@ -28,10 +28,11 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 
+from linexcel._deprecated import warn
 from linexcel.values import SpreadsheetError
 
 #: Suffixes searched in a reference folder. The macro-enabled ones are also
@@ -60,6 +61,9 @@ _EXTERNAL_REF_RE = re.compile(
 _QUOTED_FORMULA_TEXT_RE = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
 
 
+_BOOK_VALUES = "use linexcel.analyze(refs_dir=...), or read ExternalBook.cached"
+
+
 @dataclass
 class ExternalBook:
     """One workbook the analyzed file reads from."""
@@ -74,8 +78,27 @@ class ExternalBook:
     sheets: list[str] = field(default_factory=list)
     #: Values Excel cached across the link, by ``(sheet, row, col)``.
     cached: dict[tuple[str, int, int], Any] = field(default_factory=dict)
+    #: Deprecated, removed in linexcel 2.0: what ``resolve_books`` read.
+    path: Path | None = None
+    values: dict[tuple[str, int, int], Any] = field(default_factory=dict)
     #: Relationship Target exactly as written, before URI unescaping.
     relationship_path: str = ""
+
+    @property
+    def resolved(self) -> bool:
+        """Deprecated, removed in linexcel 2.0: whether ``path`` was read."""
+        warn("ExternalBook.resolved", _BOOK_VALUES)
+        return self.path is not None
+
+    def value(self, sheet: str, row: int, col: int) -> tuple[Any, str | None]:
+        """Deprecated, removed in linexcel 2.0: the value of a cell, its source."""
+        warn("ExternalBook.value", _BOOK_VALUES)
+        key = (sheet, row, col)
+        if key in self.values:
+            return self.values[key], "external"
+        if key in self.cached:
+            return self.cached[key], "external-cache"
+        return None, None
 
 
 @dataclass
@@ -357,3 +380,11 @@ def _resolve(base: str, target: str) -> str:
         elif segment not in ("", "."):
             segments.append(segment)
     return "/".join(segments)
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

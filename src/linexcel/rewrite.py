@@ -10,6 +10,7 @@ Two uses:
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 import formualizer as fz
 
@@ -90,3 +91,11 @@ def canonical_r1c1(formula: str, row: int, col: int) -> str:
                 v = conv
         out.append(v)
     return "".join(out)
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

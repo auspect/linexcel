@@ -290,6 +290,8 @@ class QueryError(Exception):
     known: dict[str, Any] | None = None
     #: A build that can only work after the user has freed disk space.
     after_cleanup: Request | None = None
+    #: How the worker died, for fields of ``analyze`` that linexcel 2.0 removes.
+    worker: dict[str, Any] | None = None
 
     @classmethod
     def internal(cls, op: str, exc: Exception) -> QueryError:

@@ -16,9 +16,10 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from linexcel._deprecated import (
+    add_old_fields,
     inspect_workbook,  # noqa: F401  (deprecated, removed in 2.0)
     warn_limits,
 )
@@ -191,6 +192,7 @@ def analyze_file(
     graph: dict[str, Any] | None = None
     error: QueryError | None = None
     index: Index | None = None
+    attempts: list[dict[str, Any]] = []
 
     def say(text: str) -> None:
         if verbose:
@@ -203,7 +205,8 @@ def analyze_file(
         with files.open_for_report() as index:
             say("report" if index.reused else "report (indexed)")
             question = _question(options, index, request)
-            graph, error = _report(files, index, question, options.memory_retries)
+            retries = options.memory_retries
+            graph, error = _report(files, index, question, retries, attempts)
             if error is not None:
                 pass  # It tells why the graph has no results.
             elif index.stopped:
@@ -237,6 +240,7 @@ def analyze_file(
         "error": error.to_dict()["error"] if error else None,
         "versions": runtime_versions(),
     }
+    add_old_fields(graph["meta"], error, attempts)
     add_coverage(graph)
     return graph, error
 
@@ -271,11 +275,16 @@ def _question(options: ReportOptions, index: Index, request: Request) -> dict[st
 
 
 def _report(
-    files: FileIndexes, index: Index, question: dict[str, Any], retries: int
+    files: FileIndexes,
+    index: Index,
+    question: dict[str, Any],
+    retries: int,
+    attempts: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], QueryError | None]:
     """The graph; or a smaller one without results, and what was short of memory.
 
-    Without the deprecated ``memory_retries``, the error is raised.
+    Without the deprecated ``memory_retries``, the error is raised. With it,
+    ``attempts`` gets how each graph ended.
     """
     try:
         return files.report(index, question), None
@@ -283,13 +292,19 @@ def _report(
         if error.limit != "--memory-mb":
             raise
         nodes = DEFAULT_NODES if question["nodes"] is None else question["nodes"]
+        attempts.append({"status": _status(error), "mode": "analysis"})
         for attempt in range(retries):
             smaller = {**question, "nodes": nodes // 4**attempt, "savedOnly": True}
+            tried = {"mode": "source_only", "nodes": smaller["nodes"]}
             try:
-                return files.report(index, smaller), error
+                graph = files.report(index, smaller)
             except QueryError as again:
+                attempts.append({"status": _status(again), **tried})
                 if again.limit != "--memory-mb":
                     raise
+            else:
+                attempts.append({"status": "completed", **tried})
+                return graph, error
         raise
 
 
@@ -317,6 +332,7 @@ def _in_process(request: Request, options: ReportOptions) -> dict[str, Any]:
         "error": None,
         "versions": runtime_versions(),
     }
+    add_old_fields(graph["meta"], None, [])
     add_coverage(graph)
     return graph
 
@@ -402,3 +418,11 @@ def _empty(filename: str) -> dict[str, Any]:
         "nodes": [],
         "edges": [],
     }
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

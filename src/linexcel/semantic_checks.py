@@ -117,6 +117,8 @@ def _probe_engine_capabilities() -> dict[str, Any]:
             "B2": " ",
             "B3": "0",
         },
+        # Deprecated, removed in linexcel 2.0: no probe uses a name.
+        "definedNames": [],
     }
 
 

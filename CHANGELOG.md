@@ -69,8 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The warning about long dependency chains is gone: chains of any length are
     followed.
   - `meta.execution` has the `error` that stopped the analysis, with the command to
-    run next, and `phaseSeconds`. They replace `failure`, `diagnostic`, `operation`,
-    `attempts` and `phaseMetrics`.
+    run next, and `phaseSeconds`. They replace fields that are deprecated, below.
+  - The typed values of a range no longer have `rawXmlValue` in their
+    `sourceValueProvenance`: the index does not keep the XML spelling of a value.
 - `linexcel analyze` and `linexcel.analyze()` still stop after 120 seconds, and their
   memory is a quarter of the machine's, at least 1,024 MiB, as for the other commands.
   A command that a limit stops names the limit, prints the command that allows more,
@@ -101,8 +102,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deprecated
 
-- Seven names of the Python API still work and give a `DeprecationWarning` that names
-  what to use instead. linexcel 2.0 will remove them:
+- These names still work and give a `DeprecationWarning` that names what to use
+  instead. linexcel 2.0 will remove them. The
+  [quickstart](docs/guide/quickstart.md#names-that-linexcel-20-removes) lists them:
   - `LineageResult.engine`: read the values of `result.nodes`, or run
     `linexcel calc`.
   - `ExecutionPolicy(memory_retries=...)`: allow more with `memory_mb`. It now gives
@@ -113,14 +115,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     warning says, for the reader they bounded is gone.
   - `linexcel.analyzer.inspect_workbook()`: run `linexcel inspect`.
   - `linexcel.i18n.ui_payload()`: use `linexcel.i18n.Translator`.
+  - The module `linexcel.loader`, with `load_cached_values()`, `CachedValues` and
+    `declared_cells()`: read the values of `result.nodes`, or run `linexcel cell`.
+  - `resolve_books()` and `read_workbook_values()` of `linexcel.external`, and the
+    members `path`, `values`, `resolved` and `value()` of its `ExternalBook`: use
+    `linexcel.analyze(refs_dir=...)`.
+  - `linexcel.refs.stretch_ref()`: run `linexcel trace`.
+  - Smaller functions and constants of `linexcel.analyzer`, `decompose`, `engine`,
+    `execution`, `limits`, `macros`, `report_table`, `rewrite`, `structure` and
+    `structured_refs`. The warning of each says what replaces it.
+- The modules `linexcel.graph`, `resolver`, `sweep`, `tables`, `recovery`, `progress`
+  and `excel_compat` are imported with a `DeprecationWarning` until linexcel 2.0, and
+  their constants keep their values. Their functions and classes, such as
+  `GraphBuilder`, and those that other modules lost with the old engine, such as
+  `linexcel.engine.boot_engine()`, no longer work: calling one raises a
+  `NotImplementedError` that says what to use instead.
+- The option `--memory-retries` of `linexcel analyze` is accepted until linexcel 2.0. It
+  does nothing, and a warning on stderr says so: allow more with `--memory-mb`.
+- These fields of the JSON stay until linexcel 2.0, filled from those that replace
+  them: `failure`, `diagnostic`, `diagnosticTruncated`, `exitCode`, `phase`,
+  `completedPhases`, `phaseMetrics`, `memoryLimitMiB`, `engineAvailable`, `operation`,
+  `attempts` and `recovery` of `meta.execution`; `cellsPerSheet`, `denseCells` and
+  `recoveryDepth` of `meta.analysisLimits`; `meta.sourceEvidence` and
+  `meta.engineCapabilities.definedNames`. The
+  [guide](docs/guide/execution.md#fields-that-linexcel-20-removes) says what to read
+  instead of each.
 
 ### Removed
 
 - The dark theme and the Organic layout of the report of `linexcel analyze`, with the
   Cytoscape viewer that had them. Callers of `save_html()`, `to_html()` and
   `linexcel.viewer.render_html()` have nothing to change.
-- The option `--memory-retries` of `linexcel analyze`: the sample of cells it read
-  after a memory failure is no longer needed, for `linexcel cell` reads any cell.
 
 ### Fixed
 

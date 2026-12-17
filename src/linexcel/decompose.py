@@ -278,3 +278,11 @@ def _needs_parens(node: dict, parent_precedence: int, right_side: bool) -> bool:
     return precedence < parent_precedence or (
         right_side and precedence == parent_precedence
     )
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)

@@ -10,7 +10,7 @@ import signal
 import sys
 from dataclasses import dataclass
 from importlib.metadata import version
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from linexcel._deprecated import warn
 
@@ -159,3 +159,11 @@ def add_coverage(graph: dict[str, Any]) -> None:
             "warnings": meta.get("warnings", []),
         },
     }
+
+
+if not TYPE_CHECKING:  # A type checker still refuses the names that are gone.
+
+    def __getattr__(name):
+        from linexcel._removed import find
+
+        return find(__name__, name)
