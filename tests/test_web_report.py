@@ -10,6 +10,7 @@ from openpyxl import Workbook
 from report_helpers import text_of
 from test_web import request, wait
 
+from linexcel import viewer
 from linexcel.web import APIError, create_app
 from linexcel.web_report import normalize_options, prepare_report, write_report
 
@@ -275,3 +276,13 @@ def test_report_reads_as_file_without_javascript_or_network(report_project, tmp_
                 context.close()
         finally:
             browser.close()
+
+
+def test_the_script_of_a_report_holds_nothing_an_html_parser_rewrites():
+    """A NUL or a CR would change it after its policy hash was taken.
+
+    Vite 8.4.4 left raw NUL bytes in the bundle: the browser refused the script
+    and the graph of every report stayed empty (frontend/build.mjs escapes them).
+    """
+    code, _ = viewer._script()
+    assert not {"\0", "\r"} & set(code)

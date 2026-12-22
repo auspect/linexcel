@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Update the build-only Vite dependency to 8.4.4 and rebuild the offline graph
+  bundles of `linexcel serve` and of the report. They draw the same graphs. The
+  build escapes the NUL characters that this version writes raw: a browser
+  refused the script of a report that held one, and its graph stayed empty.
+
 ## [2.0.0] — 2026-12-17
 
 **Breaking changes in 2.0.** `linexcel analyze` now writes the report of

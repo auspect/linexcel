@@ -10,6 +10,10 @@ const checking = process.argv.includes("--check");
 const notices = (await readFile(resolve(root, "../THIRD_PARTY_NOTICES.md"), "utf-8"))
   .replaceAll("\r\n", "\n")
   .replaceAll("*/", "* /");
+// Vite 8.4.4 writes the NUL of a string as a raw byte. The report carries its
+// script inline, where an HTML parser turns that byte into U+FFFD: the script no
+// longer has the hash its security policy allows, and the browser refuses it.
+const inlineSafe = (code) => code.replaceAll("\0", "\\x00");
 // The application, and the report of `linexcel analyze` with the graph alone.
 const bundles = [
   { entry: "src/graph.jsx", name: "LinexcelGraph", file: "app-graph" },
@@ -40,7 +44,7 @@ for (const { entry, name, file } of bundles) {
   )) {
     const licensed = made.fileName === "report-graph.js" ? `/*\n${notices}*/\n` : "";
     const bytes = Buffer.from(
-      made.type === "asset" ? made.source : licensed + made.code,
+      made.type === "asset" ? made.source : licensed + inlineSafe(made.code),
     );
     const path = resolve(output, made.fileName);
     if (!checking) await writeFile(path, bytes);
