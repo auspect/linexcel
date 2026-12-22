@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key such as `"10"` no longer matches numbers there; `LEN` counts an emoji
   once; `TEXT` keeps the accounting sections and the spaces of a number format;
   and `IRR` and `MIRR` skip blank cells. Saved values are unchanged.
+- Update the build-only Vite dependency to 8.4.4 and rebuild the offline graph
+  bundles of `linexcel serve` and of the report. They draw the same graphs. The
+  build escapes the NUL characters that this version writes raw: a browser
+  refused the script of a report that held one, and its graph stayed empty.
 
 ## [2.0.0] — 2026-12-17
 
