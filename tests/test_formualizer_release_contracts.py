@@ -270,3 +270,37 @@ def test_excel_parity_corrections_of_0_17_1(mode, formula, expected):
     """
     engine = _evaluate_workbook({"D1": formula}, mode)
     assert engine.get_value("S", 1, 4) == expected
+
+
+@pytest.mark.skipif(
+    FORMUALIZER_VERSION < Version("0.18.0"),
+    reason="0.17.1 lacks REGEXEXTRACT, counts UTF-16 units in LEN and orders text "
+    "by code point, among the cases below.",
+)
+@pytest.mark.parametrize(
+    ("formula", "expected"),
+    [
+        ('=LEN("😀")', 1),
+        ('=LENB("😀")', 2),
+        ('=_xlfn.REGEXEXTRACT("ab12","[0-9]+")', "12"),
+        ('=TEXT(5,"_(0_)")', " 5 "),
+        ('=TEXT(-1234.5,"_(#,##0.00_);(#,##0.00)")', "(1,234.50)"),
+        ('="a_1"<"a1"', True),
+        ('=COUNTIF(A1:A3,">a1")', 1),
+        # Sorted by code point, not in Excel's order: no approximate match.
+        ('=MATCH("a1",A1:A3,1)', {"type": "Error", "kind": "Na"}),
+        ('=MATCH("10",B1:B3,1)', {"type": "Error", "kind": "Na"}),
+        ("=IRR(C1:C4)", pytest.approx(0.1306623862918074)),
+        ("=EOMONTH(1,-1)", {"type": "Error", "kind": "Num"}),
+        ("=ROWS(1/0)", {"type": "Error", "kind": "Div"}),
+    ],
+)
+def test_excel_parity_corrections_of_0_18_0(mode, formula, expected):
+    """formualizer 0.18.0 (#704, #783, #793, #832, #837, #858).
+
+    Probed against 0.17.1 on 2026-12-23 (addendum of the upgrade plan).
+    """
+    cells = {"A1": "a1", "A2": "a_1", "A3": "b", "B1": 1, "B2": 2, "B3": 3}
+    cells |= {"C1": -100, "C3": 60, "C4": 60, "D1": formula}
+    engine = _evaluate_workbook(cells, mode)
+    assert engine.get_value("S", 1, 4) == expected

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Lock the `formualizer` engine to `0.18.0`; the minimum stays `0.17.0`. Values
+  the engine calculates change where 0.18.0 follows Excel more closely, among
+  them: `REGEXEXTRACT` is calculated; text is compared and sorted in an
+  approximation of Excel's order, so an approximate `MATCH`, `VLOOKUP` or
+  `HLOOKUP` in a column sorted by character code can return `#N/A`, and a text
+  key such as `"10"` no longer matches numbers there; `LEN` counts an emoji
+  once; `TEXT` keeps the accounting sections and the spaces of a number format;
+  and `IRR` and `MIRR` skip blank cells. Saved values are unchanged.
+
 ## [2.0.0] — 2026-12-17
 
 **Breaking changes in 2.0.** `linexcel analyze` now writes the report of
