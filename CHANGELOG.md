@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build escapes the NUL characters that this version writes raw: a browser
   refused the script of a report that held one, and its graph stayed empty.
 
+### Security
+
+- The `docs` extra installs `mkdocs-llmstxt` from Python 3.11.5 only. Python
+  3.11.0 to 3.11.4 got `soupsieve` 2.10 through it, a version with three known
+  denial-of-service flaws whose fixes need Python 3.11.5. The other extras and
+  the minimum Python, 3.11, are unchanged.
+
 ## [2.0.0] — 2026-12-17
 
 **Breaking changes in 2.0.** `linexcel analyze` now writes the report of
