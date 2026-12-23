@@ -6,6 +6,44 @@
 > [local acceptance](manual_validation.md) and the
 > [continuous improvement plan](continuous_improvement_plan.md).
 
+## Addendum du 23 décembre 2026 : verrou sur formualizer 0.18.0
+
+La PR Dependabot #222 propose **0.18.0**, publiée le 17 décembre 2026.
+`inventory.py --compare 0.18.0` ne trouve aucun nom public Python ajouté ni
+retiré. **Le verrou passe à 0.18.0 ; le plancher reste à 0.17.0**, car linexcel
+n'appelle aucune API nouvelle.
+
+Sonde sur le moteur natif (classeur écrit par openpyxl, `evaluate_all`), avec
+`F1:F3` = `a1`, `a_1`, `b`, `A1:A4` = 1 à 4, `B1:B4` = 10 à 40 et `H1:H4` =
+-100, vide, 60, 60. Les renvois sont ceux des
+[notes de version amont](https://github.com/PSU3D0/formualizer/releases/tag/v0.18.0) :
+
+| Formule | 0.17.1 | 0.18.0 |
+| --- | --- | --- |
+| `=LEN("😀")` | `2` | `1` (#783) |
+| `=REGEXEXTRACT("ab12","[0-9]+")` | `#NAME?` | `12` (#704) |
+| `=TEXT(5,"_(0_)")` | `5` sans espaces | `5` entre deux espaces (#858) |
+| `=TEXT(-1234.5,"_(#,##0.00_);(#,##0.00)")` | `-1,234.50` | `(1,234.50)` (#858) |
+| `="a_1"<"a1"` | `FALSE` | `TRUE` (#837) |
+| `=COUNTIF(F1:F3,">a1")` | `2` | `1` (#837) |
+| `=MATCH("a1",F1:F3,1)` | `1` | `#N/A` (#837) |
+| `=MATCH("10",A1:A4,1)` | `4` | `#N/A` (#837) |
+| `=IRR(H1:H4)` | `0.0759` | `0.1307` (#793) |
+| `=EOMONTH(1,-1)` | `0` | `#NUM!` |
+| `=ROWS(1/0)` | `1` | `#DIV/0!` (#832) |
+| `=UNICHAR(55296)` | `#VALUE!` | `#N/A` (#847) |
+| `=DAYS360(59,61)` | `1` | `3` |
+| `=SUM(XLOOKUP(2,A1:A4,B1:B4):XLOOKUP(3,A1:A4,B1:B4))` | `#REF!` | `50` (#834) |
+
+`MATCH("a1",F1:F3,1)` vaut `#N/A` parce que la colonne, triée par point de
+code, ne l'est pas dans l'ordre d'Excel. L'amont présente ces résultats comme
+ceux d'Excel ; ils n'ont pas été vérifiés dans Excel ici. Les valeurs
+enregistrées dans un classeur ne changent pas : seules les valeurs calculées
+changent. Les onze premières lignes sont fixées par
+`test_excel_parity_corrections_of_0_18_0`, en mode natif et par linexcel,
+ignoré avant 0.18.0 pour que le canal plancher de `formualizer-compat.yml`
+reste vert. Les gains de performance annoncés n'ont pas été mesurés.
+
 ## Addendum du 10 décembre 2026 : verrou sur formualizer 0.17.1
 
 `inventory.py --online` donnait **0.17.0** installée et verrouillée, et
