@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build escapes the NUL characters that this version writes raw: a browser
   refused the script of a report that held one, and its graph stayed empty.
 
+### Fixed
+
+- The AI document of a cell in `linexcel serve` could say that its precedents were
+  "not determined by lineage" while the graph beside it showed them. When the
+  evidence was too long for one request, the precedents were the first to go. They
+  now lose their technical details first, and stay with their formula or code,
+  value and labels as long as these fit. The values of the calculation steps are
+  sent too, in a short form. The model is told to name what was left out for size
+  as such.
+
 ### Security
 
 - The `docs` extra installs `mkdocs-llmstxt` from Python 3.11.5 only. Python

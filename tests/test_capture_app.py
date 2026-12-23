@@ -32,7 +32,13 @@ def document(capture_app):
             "markdown": "The cell uses the source formula.",
             "usage": {"inputTokens": 10, "outputTokens": 12},
             "validation": {
-                "specialized_review": {"stages": [{"usage": {"requests": 2}}]}
+                "specialized_review": {
+                    "stages": [
+                        # Two requests refused for a parameter, then the draft.
+                        {"phase": "draft", "usage": {"requests": 3}},
+                        {"phase": "review", "usage": {"requests": 1}},
+                    ]
+                }
             },
         },
     }
@@ -119,6 +125,19 @@ def test_existing_document_keeps_strict_provenance(capture_app, tmp_path, docume
         del broken["document"][field]
         write_manifest(capture_app, tmp_path, broken)
         assert capture_app.check(tmp_path) == 1
+
+
+@pytest.mark.parametrize(
+    "calls", [2, {"draft": 4}, {"draft": 4, "review": 0}, {"draft": 1, "review": True}]
+)
+def test_a_document_without_a_review_request_is_refused(
+    capture_app, tmp_path, document, calls
+):
+    manifest = manifest_for(capture_app, tmp_path, document)
+    assert manifest["document"]["providerRequests"] == {"draft": 3, "review": 1}
+    manifest["document"]["providerRequests"] = calls
+    write_manifest(capture_app, tmp_path, manifest)
+    assert capture_app.check(tmp_path) == 1
 
 
 def test_requested_generation_cannot_be_recorded_as_skipped(capture_app):

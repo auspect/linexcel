@@ -158,7 +158,14 @@ def check(output: Path, workbook: Path | None = None) -> int:
                 or not doc.get("model")
             ):
                 problems.append("missing English document provenance")
-            if doc.get("providerRequests") != 2:
+            # A provider can refuse a parameter first, so a stage may take more
+            # than one request. A total would hide a missing review.
+            calls = doc.get("providerRequests")
+            if (
+                not isinstance(calls, dict)
+                or set(calls) != {"draft", "review"}
+                or any(type(n) is not int or n < 1 for n in calls.values())
+            ):
                 problems.append("missing draft/review provider-call evidence")
             if not re.fullmatch(r"[0-9a-f]{64}", doc.get("markdownSha256", "")):
                 problems.append("missing document content hash")
@@ -416,10 +423,10 @@ def document_evidence(document: dict | None, args) -> dict:
             "language": result["language"],
             "model": result["model"],
             "usage": result["usage"],
-            "providerRequests": sum(
-                stage.get("usage", {}).get("requests", 0)
+            "providerRequests": {
+                stage["phase"]: (stage.get("usage") or {}).get("requests", 0)
                 for stage in result["validation"]["specialized_review"]["stages"]
-            ),
+            },
             "markdownSha256": hashlib.sha256(result["markdown"].encode()).hexdigest(),
         },
     }
@@ -687,9 +694,10 @@ def capture(args) -> int:
             if document:
                 page.locator("#graph-panel-ai").evaluate(
                     """panel => {
-                        const heading = panel.querySelector('.ai-result h3');
-                        if (!heading) throw new Error('Missing rendered document heading');
-                        panel.scrollTop += heading.getBoundingClientRect().top
+                        // A model may write its card without any heading.
+                        const start = panel.querySelector('.ai-result :is(h1,h2,h3,h4,h5,h6)')
+                            || panel.querySelector('.ai-result');
+                        panel.scrollTop += start.getBoundingClientRect().top
                             - panel.getBoundingClientRect().top - 16;
                     }"""
                 )

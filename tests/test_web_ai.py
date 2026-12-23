@@ -81,7 +81,7 @@ class FakeProvider:
         return region_response(user, self.text), self.usage
 
 
-def test_omitted_steps_count_includes_sample_dropped_by_character_budget():
+def test_omitted_steps_count_what_the_character_budget_leaves_out():
     recent = {
         "id": "large",
         "finishedAt": 123,
@@ -92,8 +92,10 @@ def test_omitted_steps_count_includes_sample_dropped_by_character_budget():
     }
     dossier = evidence(graph(), "S!B1", [recent])
     calculation = dossier["latestCalculation"]
-    assert calculation["dependencySteps"]["omitted"]
-    assert calculation["omittedSteps"] == 302
+    # Each formula is over the limit of one field: it is marked, not cut.
+    steps = calculation["dependencySteps"]
+    assert steps and all(step["formula"]["omitted"] for step in steps)
+    assert calculation["omittedSteps"] == 302 - len(steps)
 
 
 def test_node_dossier_distinguishes_cache_and_latest_calculation():
