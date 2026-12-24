@@ -159,7 +159,7 @@ def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
             page.locator("#node-back-list").click()
         page.locator("[data-node='Budget!A1']").click()
         page.wait_for_function(
-            "document.querySelector('#graph-recalculate').disabled === false"
+            "document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         # Repeated access reuses the immutable revision's completed result.
         assert len(operations) == 1
@@ -201,7 +201,7 @@ def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
         page.locator("[data-node='Budget!A1']").click()
         page.locator("#graph-recalculate").click()
         page.wait_for_function(
-            "document.querySelector('#graph-recalculate').disabled === false"
+            "document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         assert operations[-1]["force"] is True
         open_captures(page)
@@ -899,7 +899,7 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
         page.locator(".pattern-card summary").click()
         page.locator('.pattern-card [data-related="Deals!A2"]').click()
         page.wait_for_function(
-            "() => !document.querySelector('#graph-recalculate').disabled"
+            "() => document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         open_ai(page)
         page.locator("#graph-ai [data-ai-start]").click()
@@ -1162,7 +1162,7 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
         calculation = page.locator("#graph-panel-calculation")
         page.wait_for_function(
             "() => document.querySelector('#graph-calculation-steps .step-card') "
-            "&& !document.querySelector('#graph-recalculate').disabled"
+            "&& document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         assert calculation.is_visible()
         assert "AI" not in calculation.inner_text()
@@ -1176,7 +1176,7 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
         result["steps"][0]["calculatedValue"] = "Formule"
         page.locator("#graph-recalculate").click()
         page.wait_for_function(
-            "() => !document.querySelector('#graph-recalculate').disabled"
+            "() => document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         page.locator("#graph-calculation-steps .step-card > summary").first.click()
         page.locator("#graph-calculation-steps [data-no-i18n]").get_by_text(
@@ -1201,7 +1201,7 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
         # Its normal render cycle must preserve the active tab, scroll and focus.
         page.locator("#graph-recalculate").evaluate("el => el.click()")
         page.wait_for_function(
-            "document.querySelector('#graph-recalculate').disabled === false"
+            "document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         assert page.locator("#graph-tab-ai").get_attribute("aria-selected") == "true"
         assert reader.evaluate("el => el.scrollTop") == 500

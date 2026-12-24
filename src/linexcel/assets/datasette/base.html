@@ -1,0 +1,40 @@
+{#- The data view of `linexcel serve` is Datasette in a frame of the application.
+    Datasette draws its pages in its own blue and names its filter fields by their
+    position only. This page keeps Datasette's markup and adds two things: the ink
+    and the green of the application (DESIGN.md) on what Datasette colours, and a
+    name on each field of a filter. Datasette's own templates call this block
+    through `super()`. -#}
+{% extends "default:base.html" %}
+{% block extra_head %}
+<style>
+/* DESIGN.md: ink #14241f, accent #145b4b. White on the accent is 8:1; on
+   Datasette's #007bff it was under the 4.5:1 that WCAG asks of text. */
+body { color: #14241f; }
+a:link, a:visited, button.button-as-link { color: #145b4b; }
+header, footer, details .nav-menu-inner { background-color: #145b4b; }
+form input[type=submit] { border-color: #145b4b; background-color: #145b4b; color: #ffffff; }
+:focus-visible { outline: 2px solid #145b4b; outline-offset: 2px; }
+header :focus-visible, footer :focus-visible { outline-color: #ffffff; }
+</style>
+<script>
+// Datasette's pages are in English, whatever the language of the application.
+document.documentElement.lang = "en";
+document.addEventListener("DOMContentLoaded", () => {
+  const names = [
+    ['select[name^="_filter_column"]', "Column to filter"],
+    ['select[name^="_filter_op"]', "Comparison"],
+    ['input[name^="_filter_value"]', "Value to compare"],
+    ['select[name="_sort"]', "Sort by"],
+  ];
+  for (const [selector, name] of names)
+    for (const field of document.querySelectorAll(selector))
+      if (!field.labels?.length && !field.hasAttribute("aria-label")) field.setAttribute("aria-label", name);
+  // The frame has a header and a footer of its own inside the page that has one:
+  // a screen reader lists them apart by their name.
+  for (const band of document.querySelectorAll("body header, body > footer")) band.setAttribute("aria-label", "Datasette");
+  // Datasette writes the count of rows as a third-level heading right under the
+  // title of the page: it is announced at the level where it stands.
+  if (!document.querySelector("h2")) for (const heading of document.querySelectorAll("h3")) heading.setAttribute("aria-level", "2");
+});
+</script>
+{% endblock %}

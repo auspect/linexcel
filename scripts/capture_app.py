@@ -560,7 +560,7 @@ def capture(args) -> int:
             require_english(page)
             open_cell(page)
             page.wait_for_function(
-                "() => !document.querySelector('#graph-recalculate').disabled && document.querySelector('#graph-calculation-steps .step-card')",
+                "() => document.querySelector('#graph-recalculate').ariaDisabled !== 'true' && document.querySelector('#graph-calculation-steps .step-card')",
                 timeout=args.timeout * 1000,
             )
             data = wait_tasks(page, base, project, args.timeout)

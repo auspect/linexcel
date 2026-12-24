@@ -799,6 +799,9 @@ class DataBrowser:
                         "default_cache_ttl": 0,
                     },
                     cache_headers=False,
+                    # Datasette's pages in the colours of the application, with
+                    # a name on each field of a filter: assets/datasette/base.html.
+                    template_dir=str(Path(__file__).parent / "assets" / "datasette"),
                 )
                 # A stable public name avoids leaking the file name/path and
                 # ensures each instance contains only its project's source DB.

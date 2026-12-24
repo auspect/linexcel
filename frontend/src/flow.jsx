@@ -374,6 +374,9 @@ function layered(nodes, edges, portrait, aspect, availableWidth, availableHeight
   });
 }
 
+// The height under which the application scrolls as a page: the limit of app.css.
+const PAGE_SCROLLS = "(max-height: 420px)";
+
 export function mount(element, options) {
   let instance,
     update,
@@ -393,6 +396,19 @@ export function mount(element, options) {
       const updateMobile = () => setIsMobile(mobile.matches);
       mobile.addEventListener("change", updateMobile);
       return () => mobile.removeEventListener("change", updateMobile);
+    }, []);
+    // In a very short window the page scrolls as a document (app.css, "short
+    // windows"). The wheel then moves the page, also over the canvas; Ctrl and
+    // the wheel, a pinch and the buttons still zoom the graph.
+    const [pageScrolls, setPageScrolls] = useState(
+      () => !options.wheelZooms && window.matchMedia(PAGE_SCROLLS).matches,
+    );
+    useEffect(() => {
+      if (options.wheelZooms) return undefined;
+      const short = window.matchMedia(PAGE_SCROLLS);
+      const updateShort = () => setPageScrolls(short.matches);
+      short.addEventListener("change", updateShort);
+      return () => short.removeEventListener("change", updateShort);
     }, []);
     useEffect(() => {
       let previousSize=`${element.clientWidth}:${element.clientHeight}`;
@@ -458,6 +474,7 @@ export function mount(element, options) {
         onMoveStart={(event) => {if(event)current.fit=false;}}
         nodesConnectable={false}
         edgesFocusable={false}
+        preventScrolling={!pageScrolls}
         // React Flow 13 follows the system colour mode unless told otherwise;
         // the page is designed for a light theme only.
         forceColorMode="light"
@@ -609,7 +626,12 @@ export function mount(element, options) {
       const panel=element.querySelector('.graph-breadcrumb-panel');
       const trail=breadcrumbs&&!breadcrumbs.hidden&&panel
         ? panel.getBoundingClientRect().bottom-element.getBoundingClientRect().top+12 : 0;
-      const overlays=['.graph-status-panel','.react-flow__minimap','.react-flow__controls'].map(s=>element.querySelector(s)?.getBoundingClientRect().height||0);
+      // What an overlay keeps of the bottom of the canvas: its height, and the
+      // margin it has beyond the 15 px of a panel (the map stands above the credit).
+      const overlays=['.graph-status-panel','.react-flow__minimap','.react-flow__controls'].map(s=>{
+        const overlay=element.querySelector(s);
+        return overlay?overlay.getBoundingClientRect().height+Math.max(0,(parseFloat(getComputedStyle(overlay).marginBottom)||0)-15):0;
+      });
       const top=options.compact?12:Math.max(hud,trail),bottom=Math.min(Math.max(...overlays)+16,element.clientHeight*.34);
       return {
         padding: {

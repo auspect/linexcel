@@ -410,11 +410,15 @@ def test_completed_calculation_preserves_open_inspector_pattern(navigation):
     open_project(page, "p")
     open_cell_list(page)
     page.locator('[data-node="Calc!B1"]').click()
-    page.wait_for_function("()=>document.querySelector('#graph-recalculate').disabled")
+    page.wait_for_function(
+        "()=>document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     page.locator(".inspector-evidence > summary").click()
     page.locator(".pattern-card summary").click()
     app.finish_calculations = True
-    page.wait_for_function("()=>!document.querySelector('#graph-recalculate').disabled")
+    page.wait_for_function(
+        "()=>document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
+    )
     assert page.locator(".inspector-evidence").evaluate("e=>e.open")
     assert page.locator(".pattern-card details").evaluate("e=>e.open")
     page.locator('.pattern-card [data-related="Calc!B2"]').click()
@@ -440,7 +444,9 @@ def test_old_manual_preference_cannot_block_calculation_behind_saved_reply(navig
     ):
         app.page.wait_for_timeout(10)
     assert any(k == "saved_result" for _, _, k, _ in app.held)
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.settle()
     assert [x["nodeId"] for x in app.evaluations] == ["Calc!B1"]
     app.release("saved_result", "Calc!B1")
@@ -468,7 +474,9 @@ def test_saved_reply_error_does_not_block_calculation_or_next_node(navigation):
     playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
         "B1"
     )
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.settle()
     assert app.evaluations[-1]["nodeId"] == "Calc!B1"
     playwright.expect(
@@ -479,7 +487,9 @@ def test_saved_reply_error_does_not_block_calculation_or_next_node(navigation):
     playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
         "B2"
     )
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.settle()
     assert [x["nodeId"] for x in app.evaluations] == ["Calc!B1", "Calc!B2"]
     app.assert_bounded()
@@ -491,7 +501,9 @@ def test_poll_recalculation_and_return_to_graph_keep_camera(navigation):
     playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
         "B2"
     )
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     remembered = app.remember_canvas()
     app.finish_calculations = True
     playwright.expect(app.page.locator("#graph-calculation-steps")).to_contain_text(
@@ -511,7 +523,9 @@ def test_known_node_opens_while_its_neighbors_wait_and_latest_click_wins(navigat
     app.tap("Calc!B3")
     heading = app.page.locator(".graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("B3")
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.settle()
     assert app.evaluations[-1]["nodeId"] == "Calc!B3"
     assert any(
@@ -519,10 +533,14 @@ def test_known_node_opens_while_its_neighbors_wait_and_latest_click_wins(navigat
     )
     app.tap("Calc!B2")
     playwright.expect(heading).to_contain_text("B2")
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.tap("Calc!B1")
     playwright.expect(heading).to_contain_text("B1")
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.release("neighborhood", "Calc!B2")
     app.release("neighborhood", "Calc!B3")
     playwright.expect(heading).to_contain_text("B1")
@@ -565,7 +583,9 @@ def test_neighborhood_error_keeps_known_cell_and_navigation_available(navigation
         app.assert_canvas(remembered)
     app.tap("Calc!B3")
     playwright.expect(heading).to_contain_text("B3")
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.settle()
     assert app.evaluations[-1]["nodeId"] == "Calc!B3"
     app.assert_bounded()
@@ -579,16 +599,22 @@ def test_history_restores_previous_camera_and_recalculates_access(navigation):
         app.tap("Calc!B2")
     heading = app.page.locator(".graph-reader-heading h3")
     playwright.expect(heading).to_contain_text("B2")
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     remembered = app.remember_canvas()
     app.tap("Calc!B3")
     playwright.expect(heading).to_contain_text("B3")
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.page.locator(".react-flow__controls-zoomout").click()
     app.page.locator("#graph-back").click()
     playwright.expect(heading).to_contain_text("B2")
     app.assert_canvas(remembered)
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     # Coming back calculates B2 again, and only that calculation stays.
     assert app.kept_calculations() == ["Calc!B2"]
     assert [x["nodeId"] for x in app.evaluations].count("Calc!B2") == 2
@@ -665,7 +691,9 @@ def test_cached_access_and_failed_manual_refresh_keep_navigation_available(
     playwright.expect(app.page.locator(".graph-reader-heading h3")).to_contain_text(
         "B2"
     )
-    app.page.wait_for_function("document.querySelector('#graph-recalculate').disabled")
+    app.page.wait_for_function(
+        "document.querySelector('#graph-recalculate').ariaDisabled === 'true'"
+    )
     app.settle()
     assert [x["nodeId"] for x in app.evaluations] == ["Calc!B1", "Calc!B2"]
     app.assert_bounded()

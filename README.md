@@ -327,7 +327,11 @@ application = create_app(
 Mount this WSGI application in the host server. The host must populate the
 authenticated identity itself; do not trust a caller-supplied identity header.
 A missing identity returns 401. Storage paths and task access are scoped to
-that identity. The standalone server binds only to loopback and uses a durable
+that identity. The page and the API answer `Cache-Control: no-store`, since
+they can hold workbook content. The graph bundle holds none: it carries an
+`ETag`, so a browser keeps it and only asks whether it changed. The application
+does not compress what it sends; let the host server do it (the bundle is
+700 KB, about 220 KB compressed). The standalone server binds only to loopback and uses a durable
 local profile. Its one-use session link connects a browser to that profile;
 `linexcel session-link --data-dir ~/.linexcel` creates another link while the
 server is running. Projects survive browser changes and server restarts.

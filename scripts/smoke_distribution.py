@@ -77,6 +77,8 @@ def main():
     )
     assets = Path(linexcel.__file__).parent / "assets"
     assert (assets / "report.css").is_file()
+    # Without it the data view falls back to Datasette's own page, silently.
+    assert (assets / "datasette" / "base.html").is_file()
     assert len(list((assets / "prompts").glob("*/review.md"))) >= 9
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run(

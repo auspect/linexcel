@@ -69,12 +69,13 @@ const SEARCH_STATUS_LABELS = {
 };
 const SEARCH_CAP_LABELS = {
   hits: ["limite de résultats atteinte", "result limit reached"],
-  header_candidate_rows: ["analyse des en-têtes limitée", "header scan limited"],
-  header_scan_cells: ["analyse des cellules d’en-tête limitée", "header-cell scan limited"],
-  header_columns: ["analyse des colonnes d’en-tête limitée", "header-column scan limited"],
-  header_row_labels: ["analyse des étiquettes de ligne limitée", "header row-label scan limited"],
-  header_bands: ["détection des zones d’en-tête limitée", "header-band detection limited"],
-  header_regions: ["zones d’en-tête incomplètes", "header regions incomplete"],
+  // What a limit of the header reading left out, in the words of a workbook.
+  header_candidate_rows: ["lignes d’en-tête lues en partie", "header rows partly read"],
+  header_scan_cells: ["cellules d’en-tête lues en partie", "header cells partly read"],
+  header_columns: ["colonnes d’en-tête lues en partie", "header columns partly read"],
+  header_row_labels: ["libellés de ligne écartés : trop de colonnes de libellés", "row labels left out: too many label columns"],
+  header_bands: ["zones d’en-tête repérées en partie", "header areas partly found"],
+  header_regions: ["tableaux et fusions lus en partie", "tables and merged cells partly read"],
   header_merge_metadata_unavailable: ["métadonnées des cellules fusionnées indisponibles", "merged-cell metadata unavailable"],
   catalog_refresh_pending: ["index en cours de mise à jour", "index is updating"],
   catalog_build_failed: ["la construction du catalogue a échoué", "catalog build failed"],
@@ -216,10 +217,18 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
   }, []);
 
   const request = async (path, options = {}) => {
-    const response = await fetch(`${apiBase}${path}`, {
-      ...options,
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    });
+    let response;
+    try {
+      response = await fetch(`${apiBase}${path}`, {
+        ...options,
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      });
+    } catch (error) {
+      // A request given up on purpose keeps its name: its callers look for it.
+      if (error.name === "AbortError") throw error;
+      // The browser says "Failed to fetch"; the page says what to do.
+      throw new Error(text("Serveur injoignable : vérifiez qu’il est démarré, puis réessayez.", "Server unreachable: check that it is running, then try again."));
+    }
     let data;
     try {
       data = await response.json();
@@ -857,7 +866,7 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
           });
         }}>{text("Trace détaillée", "Detailed trace")}</a>
       </section>
-      <section className="library-search-controls" aria-label={text("Recherche dans la bibliothèque", "Search the library")}>
+      <section className="library-search-controls" aria-label={text("Requête et portée", "Query and scope")}>
         {intent === "ask" && <>
           <button type="button" className="library-search-return" onClick={() => showIntent("search")}>{text("Retour à la recherche", "Back to search")}</button>
           <AskQuestion key={`${apiScope().toString()}:${askEpoch}`} config={askConfig} initialQuestion={query} draftQuestion={askQuestion} onQuestionChange={setAskQuestion} sourceOptions={revisions} sourceProjectId={apiScope().get("project") || ""} sourceLocked={mode === "revision" || mode === "attachment"} onSourceChange={(value) => changeScope(() => { setProjectId(value); setMode(value ? "project" : "library"); })} request={request} scope={Object.fromEntries(apiScope())} english={english} onRun={setAskRun} onClear={() => { setSearch(null); setSelected(null); setLineage(null); }} onEvidence={(answer, index = 0) => { setSelected(answer.cells[index]); setLineage(answer.lineages[index]); setDirection("upstream"); setExpandedRevision(null); }} />
@@ -924,7 +933,8 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
           <h3 id="library-results-heading">{text("Résultats", "Results")}</h3>
           {search && <p className={`library-result-coverage ${complete ? "is-complete" : "is-incomplete"}`} role="status">
             {complete ? text("Recherche complète dans le périmètre et le contenu indexé.", "Search complete for the indexed content in this scope.") : text("Résultats partiels : la recherche a atteint une limite.", "Partial results: the search reached a limit.")}
-            {!!caps.length && <span> {caps.map(capLabel).join(" · ")}</span>}
+            {/* What the limit left out follows the sentence, as a sentence of its own. */}
+            {!!caps.length && <span> {caps.map(capLabel).join(" · ").replace(/^./u, (first) => first.toLocaleUpperCase())}.</span>}
             {search.pagination?.hasMore && <span> {text("D’autres résultats sont disponibles.", "More results are available.")}</span>}
           </p>}
           {search?.trace?.numericMatch && <p className="help library-result-rule">{text("Nombres enregistrés qui s’affichent ainsi, arrondis au nombre de décimales saisi. Ceux qui n’ont pas de libellé indexé sont lus directement dans les classeurs, sans libellé.", "Saved numbers that display this way, rounded to the decimals typed. Those without an indexed label are read straight from the workbooks, without a label.")}</p>}
@@ -935,10 +945,12 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
             const occurrenceState = occurrences[hit.handle];
             const shownOccurrences = occurrenceState?.rows || hit.occurrences || [];
             return <article className={`library-result ${selected?.handle === hit.handle ? "is-selected" : ""}`} key={`${hit.revision?.id}:${hit.kind}:${hit.address}:${hit.sheet}:${hit.entryId || ""}`}>
-              <button type="button" className="library-result-select" onClick={() => selectResult(hit)} aria-label={`${text("Afficher la piste pour", "Show lineage for")} ${hit.filename || ""} ${hit.sheet || ""}!${hit.address || ""}`}>
+              <button type="button" className="library-result-select" onClick={() => selectResult(hit)}>
                 <strong className="library-result-value">{searchText(hit.value, english)}</strong>
                 <span>{revisionLabel({ filename: hit.filename, projectId: hit.revision?.projectId, sha256: hit.revision?.sha256 })}</span>
                 <span>{hit.sheet}{hit.address ? `!${hit.address}` : ""} · {kindLabel(hit.kind)}</span>
+                {/* The name of the button is what it shows, then what it does: speech input finds it by the words on screen. */}
+                <span className="sr-only">{text("Afficher la piste", "Show lineage")}</span>
               </button>
               {hit.formula && <p className="library-evidence">{text("Formule enregistrée\u00a0:", "Saved formula:")} <code>{hit.formula}</code></p>}
               {hit.valueProvenance && <p className="library-evidence">{text("Origine de la valeur\u00a0:", "Value source:")} {provenanceLabel(hit.valueProvenance, english)}{hit.valueProvenance === "saved_cache" && ` · ${text("aucune formule n’a été recalculée", "no formula was recalculated")}`}</p>}

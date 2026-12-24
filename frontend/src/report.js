@@ -462,6 +462,8 @@ function start() {
   });
   addEventListener("hashchange", follow);
   const opened = mount($("graph"), {
+    // The report keeps its graph in a frame of its own height at every window size.
+    wheelZooms: true,
     onSelect: (node) => {
       if (node.id) location.hash = address(node.id);
       else {

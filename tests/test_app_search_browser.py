@@ -19,6 +19,7 @@ import pytest
 from graph_test_helpers import (
     open_cell_list,
     open_graph,
+    wait_until,
 )
 from openpyxl import Workbook
 from openpyxl.workbook.defined_name import DefinedName
@@ -1151,12 +1152,18 @@ def test_enter_in_an_empty_search_box_opens_nothing(browser, live_search_app):
         playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text(
             "Exec_Summary · B6"
         )
-        opened = [
-            parse_qs(qs)["nodeId"]
-            for _, path, qs in gate["requests"]
-            if path.endswith("/neighborhood")
-        ]
-        assert opened and set(map(tuple, opened)) == {("Exec_Summary!B6",)}
+
+        def opened():
+            return [
+                parse_qs(qs)["nodeId"]
+                for _, path, qs in gate["requests"]
+                if path.endswith("/neighborhood")
+            ]
+
+        # The record is drawn before the request for its neighbours has reached
+        # the server: wait for the request, not for a page that took its time.
+        wait_until(page, opened)
+        assert set(map(tuple, opened())) == {("Exec_Summary!B6",)}
     finally:
         page.close()
 

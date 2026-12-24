@@ -408,6 +408,9 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   box-shadow: 0 0 0 2px var(--accent-ring);
 }
 .library-result-select {
+  /* Holds the words kept for a screen reader: without it they would leave the
+     list that scrolls and make the page itself taller. */
+  position: relative;
   display: grid !important;
   justify-items: start;
   width: 100%;

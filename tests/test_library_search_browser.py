@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,17 @@ STATES = [
     "ambiguous",
     "pinned",
 ]
+
+
+def _shows_lineage(filename, place):
+    """The name of a result: what it shows of a cell, then what choosing it does.
+
+    Speech input finds a control by the words on screen, so its name starts
+    with them (WCAG 2.5.3).
+    """
+    return re.compile(
+        rf"{re.escape(filename)}.*{re.escape(place)}.*Afficher la piste$", re.DOTALL
+    )
 
 
 @pytest.fixture(scope="module")
@@ -301,7 +313,7 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
         page.get_by_role("button", name="Rechercher", exact=True).last.click()
         if hits:
             page.get_by_role(
-                "button", name="Afficher la piste pour same.xlsx S!A1"
+                "button", name=_shows_lineage("same.xlsx", "S!A1")
             ).first.click()
             try:
                 page.locator(".library-verdict").wait_for(timeout=2500)
@@ -339,7 +351,7 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
         if state == "header_capped":
             page.get_by_text("Résultats partiels", exact=False).wait_for()
             page.get_by_text(
-                "analyse des cellules d’en-tête limitée", exact=False
+                "cellules d’en-tête lues en partie", exact=False
             ).first.wait_for()
         if state == "catalog_failed":
             page.get_by_text("Résultats partiels", exact=False).wait_for()
@@ -752,9 +764,7 @@ def test_pin_unpin_and_direction_changes_replace_the_lineage_verdict(browser):
         page.locator(".library-search-trigger").click()
         page.locator("#library-search-query").fill("7")
         page.get_by_role("button", name="Rechercher", exact=True).last.click()
-        page.get_by_role(
-            "button", name="Afficher la piste pour demo.xlsx Sheet!A1"
-        ).click()
+        page.get_by_role("button", name=_shows_lineage("demo.xlsx", "Sheet!A1")).click()
         page.locator(".library-verdict.is-complete").wait_for()
         page.get_by_role("button", name="Retirer l’épingle").click()
         page.locator(".library-verdict.is-incomplete").wait_for()
@@ -1287,7 +1297,7 @@ def test_library_lineage_minimap_drag_pans_large_desktop_graph(browser):
         page.locator("#library-search-query").fill("book")
         page.get_by_role("button", name="Rechercher", exact=True).last.click()
         page.get_by_role(
-            "button", name="Afficher la piste pour book-16.xlsx S!A16"
+            "button", name=_shows_lineage("book-16.xlsx", "S!A16")
         ).first.click()
         page.locator(".library-verdict").wait_for()
         page.wait_for_function(

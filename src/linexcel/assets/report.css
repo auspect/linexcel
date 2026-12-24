@@ -5,11 +5,13 @@
 --muted:#56685f;
 --line:#dfe5e2;
 --line-strong:#c4cfc9;
+--line-contrast:#748c80;
 --canvas:#f3f5f4;
 --surface:#ffffff;
 --surface-2:#eef2f0;
 --accent:#145b4b;
 --accent-tint:#e4f0ea;
+--on-accent:#ffffff;
 --ok:#1d6a4a;
 --warn:#87580b;
 --danger:#a3302a;

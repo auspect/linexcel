@@ -13,6 +13,7 @@ from graph_test_helpers import (
     open_graph,
     open_graph_depth,
     open_project,
+    wait_until,
 )
 
 from linexcel.highlights import workbook_highlights
@@ -312,6 +313,21 @@ def test_graph_keyboard_tab_reaches_search_quickly_with_zero_edge_stops(
         page.close()
 
 
+# The height of the credit, then what separates the map from the credit under
+# it and the lowest card from the map: negative when one covers the other.
+CORNER = """() => {
+  const canvas = document.querySelector('#graph-canvas');
+  const box = selector => canvas.querySelector(selector).getBoundingClientRect();
+  const map = box('.react-flow__minimap'), credit = box('.react-flow__attribution');
+  const lowest = Math.max(...[...canvas.querySelectorAll('.react-flow__node')]
+    .map(card => card.getBoundingClientRect().bottom));
+  return {
+    credit: Math.round(credit.height),
+    gaps: [Math.round(credit.top - map.bottom), Math.round(map.top - lowest)],
+  };
+}"""
+
+
 @pytest.mark.parametrize(("node_count", "expect_minimap"), [(5, False), (20, True)])
 def test_minimap_hidden_on_small_graphs(browser, tmp_path, node_count, expect_minimap):
     xlsx, index, hierarchy = _build_multi_sheet_fixture(tmp_path)
@@ -352,6 +368,18 @@ def test_minimap_hidden_on_small_graphs(browser, tmp_path, node_count, expect_mi
         minimap = page.locator("#graph-canvas .react-flow__minimap")
         if expect_minimap:
             playwright.expect(minimap).to_be_visible()
+
+            # The credit of the library is a 24 px target in the corner of the
+            # map: the map stands above it, and the fit keeps the cards above
+            # the map.
+            def corner_is_clear():
+                found = page.evaluate(CORNER)
+                return found["credit"] >= 24 and min(found["gaps"]) >= 0
+
+            try:
+                wait_until(page, corner_is_clear)
+            except AssertionError:
+                raise AssertionError(page.evaluate(CORNER)) from None
         else:
             playwright.expect(minimap).to_have_count(0)
         assert not errors
