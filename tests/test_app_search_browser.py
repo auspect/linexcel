@@ -509,6 +509,25 @@ def test_rapid_fill_then_enter_on_cross_refs_b11_never_selects_taxrate(
         page.close()
 
 
+# The left edges of the lines of the first result, the tops of the titles of the
+# two columns, and the room left of the arrow and right of the words "Back".
+SHAPE = """() => {
+  const box = selector => document.querySelector(selector).getBoundingClientRect();
+  const words = document.createRange();
+  words.selectNodeContents([...document.querySelector('.library-back').childNodes]
+    .find(node => node.nodeType === Node.TEXT_NODE));
+  const card = '.library-result ', back = box('.library-back');
+  return {
+    lefts: ['.library-result-value', '.library-evidence', '.library-occurrences > span',
+      '.library-open-workspace'].map(line => Math.round(box(card + line).left)),
+    tops: ['.library-results > h3', '.library-lineage h3']
+      .map(title => Math.round(box(title).top)),
+    back: [box('.library-back path').left - back.left,
+      back.right - words.getBoundingClientRect().right].map(Math.round),
+  };
+}"""
+
+
 @pytest.mark.parametrize("language", ["en", "fr"])
 def test_library_search_hit_opens_in_workspace_at_right_cell(
     browser, live_search_app, language
@@ -532,6 +551,13 @@ def test_library_search_hit_opens_in_workspace_at_right_cell(
 
         card = page.locator(".library-result").filter(has_text="Exec_Summary!B6").first
         playwright.expect(card).to_be_visible()
+
+        # The lines of a result start at one edge, and so do the titles of the two
+        # columns at one height; what is seen of the back button is centred in it.
+        shape = page.evaluate(SHAPE)
+        assert len(set(shape["lefts"])) == 1, shape
+        assert len(set(shape["tops"])) == 1, shape
+        assert abs(shape["back"][0] - shape["back"][1]) <= 2, shape
 
         button_label = (
             "Open in workspace"

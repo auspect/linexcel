@@ -622,7 +622,7 @@ class TaskStore:
         workbook = self._file(body.get("workbook"))
         workspace_name = body.get("name") or workbook[0]
         if not isinstance(workspace_name, str) or len(workspace_name) > 200:
-            raise APIError(400, "Nom de l’espace invalide")
+            raise APIError(400, "Nom de l’espace de travail invalide")
         refs = body.get("references", [])
         if not isinstance(refs, list) or len(refs) > 32:
             raise APIError(400, "Au plus 32 classeurs de référence")

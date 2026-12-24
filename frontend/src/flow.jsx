@@ -376,14 +376,34 @@ function layered(nodes, edges, portrait, aspect, availableWidth, availableHeight
 
 // The height under which the application scrolls as a page: the limit of app.css.
 const PAGE_SCROLLS = "(max-height: 420px)";
+// What stands over the bottom of the canvas (flow.css). The status and the map can cover a
+// card; the zoom buttons stand beside the cards, in the margin a fit leaves on their left.
+const OVER_CARDS = [".graph-status-panel", ".react-flow__minimap"];
+const BESIDE_CARDS = ".react-flow__controls";
 
 export function mount(element, options) {
   let instance,
     update,
     current = { nodes: [], edges: [], language: "fr" };
+  // How far up from the bottom of the canvas the highest of these overlays reaches: its
+  // place counts with its height, a narrow canvas lifts the status above the zoom buttons.
+  const reach = (selectors) => {
+    const edge = element.getBoundingClientRect().bottom;
+    return Math.max(0, ...selectors.map((selector) => {
+      const box = element.querySelector(selector)?.getBoundingClientRect();
+      return box?.height ? edge - box.top : 0;
+    }));
+  };
+  const cardCovered = () => {
+    const free = element.getBoundingClientRect().bottom - reach(OVER_CARDS);
+    return [...element.querySelectorAll(".react-flow__node")].some(
+      (card) => card.getBoundingClientRect().bottom > free,
+    );
+  };
   const root = createRoot(element);
   function Graph() {
     const hudRef = useRef(null);
+    const statusRef = useRef(null);
     const [model, setModel] = useState(current);
     const [isMobile, setIsMobile] = useState(
       () => window.matchMedia("(max-width: 650px)").matches,
@@ -427,7 +447,15 @@ export function mount(element, options) {
         ),
       );
       if (hudRef.current) observer.observe(hudRef.current);
-      return () => { observer.disconnect(); stageObserver.disconnect(); };
+      // Part of the status is worded once the view is framed (the hint to zoom in depends on
+      // the zoom that was found), and a sentence can wrap. A view that nobody has moved is
+      // framed again when the status grows over a card; not while the next cards are loading.
+      const statusObserver = new ResizeObserver(() => requestAnimationFrame(() => {
+        if (statusRef.current && current.fit && !element.querySelector(".graph-pending-overlay") && cardCovered())
+          api.fit();
+      }));
+      if (statusRef.current) statusObserver.observe(statusRef.current);
+      return () => { observer.disconnect(); stageObserver.disconnect(); statusObserver.disconnect(); };
     }, []);
     useEffect(() => {
       requestAnimationFrame(() => {
@@ -510,7 +538,7 @@ export function mount(element, options) {
       >
         {showMinimap && (
           <MiniMap
-            style={{ width: 200, height: 150 }}
+            style={model.portrait ? { width: 120, height: 90 } : { width: 200, height: 150 }}
             pannable
             zoomable
             nodeColor={(node) =>
@@ -523,7 +551,9 @@ export function mount(element, options) {
             ariaLabel={en ? "Graph overview" : "Carte du graphe"}
           />
         )}
-        <Controls orientation={model.portrait?'horizontal':'vertical'} showInteractive={false} fitViewOptions={api.fitOptions()} />
+        {/* The button frames the view as the page does: these options were measured before what is
+            drawn here, so the view is framed again with those of the moment. */}
+        <Controls orientation={model.portrait?'horizontal':'vertical'} showInteractive={false} fitViewOptions={api.fitOptions()} onFitView={() => { current.fit = true; api.fit(); }} />
         <Background gap={22} size={1} color="#ccd9d4" />
         {options.toolbar?.length ? (
           <Panel ref={hudRef} position="top-left" className="graph-hud">
@@ -533,7 +563,7 @@ export function mount(element, options) {
         <Panel position="top-left" className="graph-breadcrumb-panel">
           <Dock elements={options.breadcrumbs} />
         </Panel>
-        <Panel position="bottom-left" className="graph-status-panel">
+        <Panel ref={statusRef} position="bottom-left" className="graph-status-panel">
           <span className="flow-mobile-status" role="status">{options.relationshipStatus
             ? options.relationshipStatus(model)
             : `${countLabel(model.nodes.length, en, ["carte", "cartes"], ["card", "cards"])} · ${countLabel(model.edges.filter(e => !e.hidden).length, en, ["liaison", "liaisons"], ["link", "links"])}`}</span>
@@ -626,13 +656,12 @@ export function mount(element, options) {
       const panel=element.querySelector('.graph-breadcrumb-panel');
       const trail=breadcrumbs&&!breadcrumbs.hidden&&panel
         ? panel.getBoundingClientRect().bottom-element.getBoundingClientRect().top+12 : 0;
-      // What an overlay keeps of the bottom of the canvas: its height, and the
-      // margin it has beyond the 15 px of a panel (the map stands above the credit).
-      const overlays=['.graph-status-panel','.react-flow__minimap','.react-flow__controls'].map(s=>{
-        const overlay=element.querySelector(s);
-        return overlay?overlay.getBoundingClientRect().height+Math.max(0,(parseFloat(getComputedStyle(overlay).marginBottom)||0)-15):0;
-      });
-      const top=options.compact?12:Math.max(hud,trail),bottom=Math.min(Math.max(...overlays)+16,element.clientHeight*.34);
+      // The cards end 12 px above the highest overlay. In a short canvas the zoom buttons do
+      // not take more than a third of it, and nothing takes more than 60 %: the cards would
+      // be too small to be seen.
+      const height=element.clientHeight,gap=12;
+      const top=options.compact?12:Math.max(hud,trail),bottom=Math.min(
+        reach([...OVER_CARDS,BESIDE_CARDS])+gap,Math.max(reach(OVER_CARDS)+gap,height*.34),height*.6);
       return {
         padding: {
           top: `${top}px`,

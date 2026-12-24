@@ -391,7 +391,7 @@ def test_inspector_names_the_workbook_whose_kept_values_it_used(
         for cell, value, kept in (("S!A2", "16", True), ("S!A3", "2", False)):
             page.locator(f"[data-node='{cell}']").click()
             playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-                f" · {value}"
+                f": {value}"
             )
             notice = detail.locator("p.notice", has_text=said + "Rates & co.xlsx")
             playwright.expect(notice).to_have_count(int(kept))
@@ -579,9 +579,9 @@ def test_defined_name_shows_no_recalculation_in_unified_inspector(
     _mount_indexed_workbook(page, xlsx, index, "FY26 Defined Name")
 
     expected = (
-        "Linexcel result · No recalculation"
+        "Linexcel result: No recalculation"
         if language == "en"
-        else "Résultat Linexcel · Sans recalcul"
+        else "Résultat Linexcel : Sans recalcul"
     )
     forbidden = "On selection" if language == "en" else "À la sélection"
     try:

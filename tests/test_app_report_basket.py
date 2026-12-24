@@ -93,6 +93,14 @@ def test_a_cell_of_the_sheet_grid_is_added_too(board):
     )
 
 
+# From the help of the dialog to the title of its first section, in pixels.
+APART = """dialog => {
+  const help = [...dialog.querySelectorAll('.report-body > .help')].at(-1);
+  const title = dialog.querySelector('.report-selection > h3');
+  return title.getBoundingClientRect().top - help.getBoundingClientRect().bottom;
+}"""
+
+
 @pytest.mark.parametrize("size", shell.VIEWPORTS)
 def test_the_dialog_lists_adds_removes_and_exports(board, size, tmp_path):
     page = board(size)
@@ -126,10 +134,19 @@ def test_the_dialog_lists_adds_removes_and_exports(board, size, tmp_path):
     text = target.read_text("utf-8")
     assert "Ending cash balance" in text and 'href="#cell-1"' in text
     assert 'href="#cell-2"' not in text  # B6 was removed.
+    # Its head is the one of the other dialogs, and a title stands apart from the
+    # help above it.
+    close = dialog.get_by_role("button", name="Close the report")
+    expect(close).to_have_text("×")
+    apart = dialog.evaluate(APART)
+    assert apart >= 16, apart
     # The file no longer says what is chosen: it is not offered any more.
     dialog.get_by_role("button", name="Remove Board!B3").click()
     expect(link).to_be_hidden()
     expect(dialog.get_by_role("button", name="Generate HTML report")).to_be_enabled()
+    close.click()
+    expect(dialog).to_be_hidden()
+    expect(page.locator("#report-open")).to_be_focused()
     assert not page.failures
 
 

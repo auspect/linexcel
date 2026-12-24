@@ -221,8 +221,14 @@ def test_limit_fields_show_server_defaults_in_their_units_and_budgets_convert_th
     try:
         _open_limits_line(page)
         line = page.locator(".limits-line")
-        playwright.expect(line).to_contain_text("Limites : 25 min · 45 s · 4,5 Go")
+        # The two limits an import obeys, by name.
+        playwright.expect(line).to_contain_text(
+            "Limites de l’import : 25 min · 4,5 Go de mémoire"
+        )
         page.locator("#limits-edit").click()
+        playwright.expect(page.locator("#settings-limits-state")).to_have_text(
+            "25 min · 45 s · 4,5 Go"
+        )
         assert page.locator("#limit-long-minutes").input_value() == "25"
         assert page.locator("#limit-targeted-seconds").input_value() == "45"
         assert page.locator("#limit-memory-gb").input_value() == "4.5"
@@ -245,7 +251,12 @@ def test_limit_fields_show_server_defaults_in_their_units_and_budgets_convert_th
         page.locator("#limit-targeted-seconds").fill("90")
         page.locator("#limit-memory-gb").fill("6")
         _close_settings(page)
-        playwright.expect(line).to_contain_text("Limites : 40 min · 90 s · 6 Go")
+        playwright.expect(line).to_contain_text(
+            "Limites de l’import : 40 min · 6 Go de mémoire"
+        )
+        playwright.expect(page.locator("#settings-limits-state")).to_have_text(
+            "40 min · 90 s · 6 Go"
+        )
         page.locator("#import-source").select_option("local")
         page.locator("#local-path").fill("C:\\data\\big.xlsx")
         page.locator("#project-name").fill("Big")
@@ -378,17 +389,17 @@ def test_done_refuses_an_invalid_limit_and_closing_puts_the_last_valid_value_bac
         )
         playwright.expect(page.locator("#limit-memory-gb-error")).to_be_visible()
         playwright.expect(seconds).to_be_focused()
-        for selector in ("#limits-summary", "#settings-limits-state"):
-            playwright.expect(page.locator(selector)).to_have_text(
-                "25 min · 90 s · 4,5 Go"
-            )
+        state = page.locator("#settings-limits-state")
+        playwright.expect(state).to_have_text("25 min · 90 s · 4,5 Go")
 
         # Escape closes and puts each invalid field back to its last valid value.
         page.keyboard.press("Escape")
         playwright.expect(dialog).to_be_hidden()
         _open_limits_line(page)
         line = page.locator(".limits-line")
-        playwright.expect(line).to_contain_text("Limites : 25 min · 90 s · 4,5 Go")
+        kept = "Limites de l’import : 25 min · 4,5 Go de mémoire"
+        playwright.expect(line).to_contain_text(kept)
+        playwright.expect(state).to_have_text("25 min · 90 s · 4,5 Go")
 
         # So does the close button.
         page.locator("#limits-edit").click()
@@ -396,7 +407,8 @@ def test_done_refuses_an_invalid_limit_and_closing_puts_the_last_valid_value_bac
         page.locator("#limit-long-minutes").fill("0")
         page.locator("#settings-close").click()
         playwright.expect(dialog).to_be_hidden()
-        playwright.expect(line).to_contain_text("Limites : 25 min · 90 s · 4,5 Go")
+        playwright.expect(line).to_contain_text(kept)
+        playwright.expect(state).to_have_text("25 min · 90 s · 4,5 Go")
         # The dialog is hidden before its close event has put the value back.
         playwright.expect(page.locator("#limit-long-minutes")).to_have_value("25")
 
@@ -484,7 +496,7 @@ def test_a_value_typed_key_by_key_and_escaped_gives_back_the_kept_one(browser, l
         page.keyboard.press("Escape")
         playwright.expect(dialog).to_be_hidden()
         playwright.expect(field).to_have_value("25")
-        playwright.expect(page.locator("#limits-summary")).to_have_text(summary)
+        playwright.expect(page.locator("#settings-limits-state")).to_have_text(summary)
         playwright.expect(runtime).to_have_text(line)
         _start_capture(page)
         _wait_for(page, lambda: len(server.submitted) == 1)
@@ -648,17 +660,73 @@ def test_documentation_languages_are_named(browser):
         page.close()
 
 
+def test_the_documentation_follows_the_interface_until_a_language_is_chosen(browser):
+    """It was asked for in French whatever the interface spoke, and the AI tab gave
+    the code of the language, "document language fr"."""
+    page, server = _open(browser, lang="en")
+    language = page.locator("#ai-language")
+    try:
+        playwright.expect(language).to_have_value("en")
+        _select_formula(page)
+        page.locator("#graph-tab-ai").click()
+        panel = page.locator("#graph-ai")
+        playwright.expect(panel).to_contain_text("Document language: English")
+        page.locator("#ui-language").select_option("fr")
+        playwright.expect(language).to_have_value("fr")
+        playwright.expect(panel).to_contain_text("Langue du document : Français")
+        # A choice holds, whatever the interface speaks after it.
+        _open_settings(page)
+        page.locator("[aria-controls='settings-ai']").click()
+        language.select_option("de")
+        _close_settings(page)
+        playwright.expect(panel).to_contain_text("Langue du document : Deutsch")
+        page.locator("#ui-language").select_option("en")
+        playwright.expect(panel).to_contain_text("Document language: Deutsch")
+        playwright.expect(language).to_have_value("de")
+        assert server.errors == []
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("lang", "notice"),
+    [
+        ("fr", "Les réglages s’appliquent aux prochaines opérations."),
+        ("en", "Settings apply to the next operations."),
+    ],
+)
+def test_the_notice_on_settings_stands_beside_settings_only(browser, lang, notice):
+    """It stayed under the restoration of a backup and the check of the server,
+    which hold no setting."""
+    page, server = _open(browser, lang=lang)
+    try:
+        page.locator("#settings-open").click()
+        said, done = page.get_by_text(notice), page.locator("#settings-done")
+        right = []
+        for section in ("limits", "backup", "ai", "health", "limits"):
+            page.locator(f"[data-settings='{section}']").click()
+            playwright.expect(page.locator(f"#settings-{section}")).to_be_visible()
+            shown = section in {"limits", "ai"}
+            playwright.expect(said).to_be_visible(visible=shown)
+            right.append(done.evaluate("e => e.getBoundingClientRect().right"))
+        # The button does not move when the sentence leaves.
+        assert len(set(right)) == 1, right
+        assert server.errors == []
+    finally:
+        page.close()
+
+
 def test_lines_built_from_numbers_follow_a_language_switch(browser):
     page, server = _open(browser, lang="en")
     try:
         _open_limits_line(page)
         playwright.expect(page.locator(".limits-line")).to_contain_text(
-            "Limits: 25 min · 45 s · 4.5 GB"
+            "Import limits: 25 min · 4.5 GB of memory"
         )
         playwright.expect(page.locator("#connection")).to_have_text("Server connected")
         page.locator("#ui-language").select_option("fr")
         playwright.expect(page.locator(".limits-line")).to_contain_text(
-            "Limites : 25 min · 45 s · 4,5 Go"
+            "Limites de l’import : 25 min · 4,5 Go de mémoire"
         )
         # At once: the header must not wait for the next two-second poll to
         # leave the previous language.
@@ -718,7 +786,8 @@ def test_english_sidebar_and_settings_show_no_french(browser, viewport):
             for name, text in texts.items()
         }
         assert found == {name: [] for name in texts}, texts
-        assert "Limits: 25 min · 45 s · 4.5 GB" in texts["workbooks"]
+        assert "Import limits: 25 min · 4.5 GB of memory" in texts["workbooks"]
+        assert "25 min · 45 s · 4.5 GB" in texts["settings-limits"]
         assert "1.9 GB of 138 GB" in texts["workbooks"]
         assert (
             "“Memory per operation”: choose a value from 0.5 to 9 GB"

@@ -471,6 +471,8 @@ def frame(page, selector: str, offset: int = 0) -> None:
 def fit_graph(page) -> None:
     """Show the complete loaded neighborhood before photographing its cards."""
     page.locator(".react-flow__controls-fitview").click()
+    # Left on the button, the pointer would show it as hovered in the image.
+    page.mouse.move(0, 0)
     page.wait_for_function("() => !!document.querySelector('#graph-canvas')._flow")
     page.evaluate(
         "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"

@@ -215,6 +215,32 @@ def test_datasette_pages_take_the_application_colours_and_name_their_filter_fiel
         assert "Column to filter" in html, path
 
 
+def test_datasette_pages_name_the_sheet_and_describe_it_in_both_languages(data_app):
+    """The title was `sheet_001`, and the description in French whatever the
+    interface spoke. One instance serves both languages: the page holds both,
+    and `base.html` shows the one of the application."""
+    app, project, _ = data_app
+    source = f"/tools/api/projects/{project}/datasette/source"
+    for path, title in [
+        ("/sheet_001", "Data &amp; Source"),
+        ("/cells", "All cells"),
+        ("/source_metadata", "Import metadata"),
+        ("", "Workbook data"),
+    ]:
+        status, _, body = request(app, source + path)
+        page = body.decode()
+        assert status == 200 and f"<h1>{title}</h1>" in page, path
+        told = re.search(
+            r'<div class="metadata-description">(.*?)</div>', page, re.DOTALL
+        )[1]
+        if path:
+            spoken = re.findall(r'<span lang="(\w+)">[^<]+</span>', told)
+            assert spoken == ["fr", "en"], told
+            assert not re.sub(r"<span.*?</span>", "", told).strip(), told
+        else:
+            assert re.fullmatch(r"SHA-256 [0-9a-f]{64}", told.strip()), told
+
+
 def test_native_generated_links_remain_scoped_and_functional(data_app):
     app, project, _ = data_app
     prefix = f"/tools/api/projects/{project}/datasette"

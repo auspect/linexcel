@@ -9,7 +9,8 @@ for its values, under a heading and a footer that did not scroll.
 Under 600 px the record scrolls as one piece. Under 420 px the page scrolls as
 a document, and the wheel scrolls it also over the graph. In both, every
 control of the record can be hit at its centre and nothing scrolls sideways.
-At 320 px the menu of actions opens inside the page.
+At 320 px the menu of actions opens inside the page. At 200 % the header still
+names the workbook, in French too.
 """
 
 import pytest
@@ -111,6 +112,41 @@ def test_a_very_short_window_scrolls_as_a_page(browser, live_app, screen, langua
         assert found["hidden"] <= 1 and found["body"] == "visible", found
         assert found["canvas"][0] == size[0] and found["canvas"][1] >= 180, found
         assert _unreachable(page) == []
+        assert errors == []
+    finally:
+        page.close()
+
+
+# The name of the workbook in the header: whole or cut, and clear of what follows.
+NAMED = """() => {
+  const name = document.querySelector('#project-title');
+  const button = document.querySelector('#workbook-switch').getBoundingClientRect();
+  const next = document.querySelector('.library-navigation, .header-actions');
+  return {
+    whole: name.scrollWidth <= name.clientWidth,
+    shown: name.clientWidth,
+    inside: name.getBoundingClientRect().right <= button.right,
+    apart: Math.round(next.getBoundingClientRect().left - button.right),
+  };
+}"""
+
+
+@pytest.mark.parametrize("language", ["fr", "en"])
+@pytest.mark.parametrize("size", [(720, 450), (683, 384)])
+def test_the_header_of_a_zoomed_page_names_the_workbook(
+    browser, live_app, size, language
+):
+    """In French its button was an empty box: the words of the others are longer."""
+    page, errors = open_cell(browser, live_app, size, language)
+    try:
+        page.locator(".library-search-trigger").wait_for()
+        # A longer name than the one of the test, as workbooks have.
+        page.locator("#project-title").evaluate(
+            "name => { name.textContent = 'FY26 Commercial review'; }"
+        )
+        found = page.evaluate(NAMED)
+        assert found["whole"] or found["shown"] >= 48, found
+        assert found["inside"] and found["apart"] >= 8, found
         assert errors == []
     finally:
         page.close()

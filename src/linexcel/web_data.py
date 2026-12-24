@@ -277,6 +277,15 @@ def build_source_database(index: Path, destination: Path, *, max_bytes: int) -> 
         temporary_path.unlink(missing_ok=True)
 
 
+def _described(french: str, english: str) -> str:
+    """One description in the two languages of the application.
+
+    An instance is kept for both: `assets/datasette/base.html` shows the
+    language of the page that frames it. No text of a workbook goes here.
+    """
+    return f'<span lang="fr">{french}</span> <span lang="en">{english}</span>'
+
+
 class DataLimitError(Exception):
     """The derived source snapshot would exceed the configured storage limit."""
 
@@ -759,30 +768,54 @@ class DataBrowser:
                     oldest = next(iter(self._instances))
                     self._close_instance(self._instances[oldest])
                     del self._instances[oldest]
+                # Titles are plain text, in English where they do not name a
+                # sheet: the template holds their French.
                 tables = {
                     sheet["table"]: {
-                        "description": f"Feuille {sheet['sheet']} — lignes Excel "
-                        "et valeurs sauvegardées. Aucun recalcul."
+                        "title": sheet["sheet"],
+                        "description_html": _described(
+                            "Lignes Excel et valeurs enregistrées de la feuille. "
+                            "Aucun recalcul.",
+                            "Excel rows and saved values of the sheet. "
+                            "No recalculation.",
+                        ),
                     }
                     for sheet in metadata["sheets"]
                     if sheet["layout"] == "grid"
                 }
                 tables["cells"] = {
-                    "description": "Cellules sources et caches sauvegardés, "
-                    "avec formules et provenance. Les formats Excel sont décrits, "
-                    "pas rendus."
+                    "title": "All cells",
+                    "description_html": _described(
+                        "Cellules sources et valeurs enregistrées, avec formules "
+                        "et provenance. Les formats Excel sont décrits, pas "
+                        "reproduits.",
+                        "Source cells and saved values, with formulas and "
+                        "provenance. Excel formats are described, not "
+                        "reproduced.",
+                    ),
+                }
+                tables["source_metadata"] = {
+                    "title": "Import metadata",
+                    "description_html": _described(
+                        "Ce que l’import a noté du classeur : empreinte, "
+                        "feuilles, diagnostics.",
+                        "What the import recorded of the workbook: hash, "
+                        "sheets, diagnostics.",
+                    ),
                 }
                 instance = EmbeddedDatasette(
                     immutables=[str(database)],
                     metadata={
-                        "title": "Données Excel",
-                        "description": "Données sauvegardées en lecture seule; "
-                        "aucune formule ni macro exécutée.",
+                        "title": "Excel data",
+                        "description_html": _described(
+                            "Données enregistrées, en lecture seule. Aucune "
+                            "formule ni macro exécutée.",
+                            "Saved data, read only. No formula or macro is run.",
+                        ),
                         "databases": {
                             "source": {
-                                "title": "Données du classeur",
-                                "description": "Source SHA-256 : "
-                                + metadata["sourceSha256"],
+                                "title": "Workbook data",
+                                "description": "SHA-256 " + metadata["sourceSha256"],
                                 "tables": tables,
                             }
                         },
@@ -799,8 +832,8 @@ class DataBrowser:
                         "default_cache_ttl": 0,
                     },
                     cache_headers=False,
-                    # Datasette's pages in the colours of the application, with
-                    # a name on each field of a filter: assets/datasette/base.html.
+                    # Datasette's pages in the colours, the type and the language of
+                    # the application: assets/datasette/base.html.
                     template_dir=str(Path(__file__).parent / "assets" / "datasette"),
                 )
                 # A stable public name avoids leaking the file name/path and

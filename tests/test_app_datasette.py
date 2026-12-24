@@ -170,7 +170,9 @@ def test_sheet_and_provenance_navigation_keep_the_frame_when_switching_tabs(
     page.wait_for_function(
         "document.getElementById('data-frame').src.endsWith('/cells')"
     )
-    assert page.locator("#data-open").get_attribute("href").endswith("/cells")
+    # The link opens the same page apart, and names the language to speak there.
+    link = urlsplit(page.locator("#data-open").get_attribute("href"))
+    assert link.path.endswith("/cells") and link.fragment == f"lang={language}"
     assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
     assert not errors
     page.close()
@@ -408,6 +410,9 @@ PRESENTATION_WORDS = {
         "1 cellule affiche sa valeur brute car son format n’est pas pris en charge.",
         "A2 · Valeur illisible dans le fichier",
         "Country <2023> · 7 lignes enregistrées · 1 234 cellules sources",
+        "Colonne C masquée dans Excel, absente de la grille. "
+        "Ligne 3 masquée dans Excel, absente de la grille. "
+        "∅ : formule sans valeur enregistrée ou valeur illisible dans le fichier.",
     ),
     "en": (
         "Displayed area: A1–D60 · dimensions: 100 × 4",
@@ -415,6 +420,10 @@ PRESENTATION_WORDS = {
         "1 cell uses raw display because its format is unsupported.",
         "A2 · Value unreadable in the file",
         "Country <2023> · 7 saved rows · 1,234 source cells",
+        "Column C is hidden in Excel and is not in the grid. "
+        "Row 3 is hidden in Excel and is not in the grid. "
+        "∅: a formula without a saved value or a value that cannot be read "
+        "in the file.",
     ),
 }
 
@@ -449,7 +458,9 @@ def test_a_language_switch_rewrites_the_words_of_an_open_presentation(
         for language in ("fr", "en", "fr"):
             if language != "fr" or page.locator("html").get_attribute("lang") == "en":
                 page.locator("#ui-language").select_option(language)
-            status, detail, notice, title, source = PRESENTATION_WORDS[language]
+            status, detail, notice, title, source, key = PRESENTATION_WORDS[language]
+            # The area counts a column that Excel hides and the grid leaves out.
+            playwright.expect(page.locator("#excel-key")).to_have_text(key)
             playwright.expect(page.locator("#data-source")).to_contain_text(source)
             playwright.expect(page.locator("#excel-status")).to_have_text(status)
             playwright.expect(page.locator("#excel-cell-detail")).to_contain_text(
@@ -800,7 +811,7 @@ def test_storage_quota_messages_are_translated(browser, answer, english):
         (
             (1440, 900),
             "en",
-            "Data view preparation cancelled. Refresh data starts it again.",
+            "Data view preparation canceled. Refresh data starts it again.",
         ),
     ],
 )

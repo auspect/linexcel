@@ -35,7 +35,8 @@ Taken from `frontend/src/app.css` on 14 December 2026, completed on 24 December
 values; `tests/test_design_tokens.py` fails when the three drift apart. The data
 view is Datasette in a frame, a document that cannot read these tokens: its
 template (`src/linexcel/assets/datasette/base.html`) repeats `ink`, `accent` and
-`on-accent`, and the same test holds them to these values.
+`on-accent`, and the same test holds them to these values. It repeats the type and
+its sizes too, and speaks the language of the interface.
 
 - The ink is a near-black green, and the hairlines derive from it. The brand green
   serves the primary action, links, focus and selection, never decoration.
@@ -48,7 +49,8 @@ template (`src/linexcel/assets/datasette/base.html`) repeats `ink`, `accent` and
   ring when retrying, a square when unavailable).
 - Formulas, identifiers and hashes are monospaced; numbers are tabular.
 - Sharp geometry: radii from 4 to 10 px. A shadow only on what floats.
-- System fonts: no external request.
+- System fonts: no external request. Their widths differ from one system to
+  another: a width that has to hold words is in `ch`, not in pixels.
 
 ## The stripe
 
@@ -61,12 +63,23 @@ One shape, two inks, two meanings:
   stripe under it.
 - **Ink: the role.** A card of the graph has a 4 px bar of `ink-2` on the side its
   links come from: left for a source, right for a use, top for a sheet. The key
-  of the graph shows the same bars.
+  of the graph is made of the same cards in small, with their bars, and names only
+  what the view draws. A swatch has two lines inside: an empty one reads as a box
+  to tick.
 
 A stripe is never decoration, and green is never a role. Under a Windows contrast
 theme the tints and inset bars are gone: the `forced-colors` block of `app.css`
 draws the choice as a bar of the theme's highlight colour and the role as a thick
 edge.
+
+## Over the graph
+
+What floats over the bottom of the graph stands on one inset, 8 px from its edges:
+the zoom buttons, the status with its key, the map and the credit of the library.
+The cards of a framed view end 12 px above the highest of them. The fit measures
+these elements, whose height changes with the language, the width and the length of
+the status: a height written in the code would be right for one of them. In a short
+canvas the zoom buttons do not take more than a third of the height from the cards.
 
 ## Short windows
 

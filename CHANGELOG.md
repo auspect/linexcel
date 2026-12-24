@@ -22,17 +22,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after it with the Tab key; the rows of the dependencies are one Tab stop, then
   the arrow keys, Home and End. In a record less than 400 px wide these rows
   leave out the saved value, which the opened row gives. Their saved and
-  recomputed values share their edges from one row to the next, and a long
-  formula of the list breaks after an operator or a separator, not inside a
-  reference.
+  recomputed values share their edges from one row to the next, with a gutter
+  between them, and a long formula of the list breaks after an operator or a
+  separator, not inside a reference or a range. A source that is not a formula
+  shows its value under its name.
 - A record, the list of operations and a tooltip name a defined name and a cell of
   another workbook as Excel does, `RebateRate` or `'[rates.xlsx]Rates'!B2`, where
   they showed the identifier of the index (`name:*:RebateRate`).
 - A field has an edge that can be seen: 3.6:1 against the page, where it was
   1.6:1 and WCAG 2.2 asks for 3:1.
-- The data view of `linexcel serve` (Datasette) takes the green of the
-  application in place of its own blue: its buttons were white on a blue at
-  3.97:1, under the 4.5:1 that text needs. Its filter fields have names.
+- The data view of `linexcel serve` (Datasette) reads as a part of the
+  application: its type, its green in place of a blue whose buttons were white at
+  3.97:1, under the 4.5:1 that text needs, and the language of the interface. A
+  table is titled by its sheet, not `sheet_001`, and the filter fields have names.
+- The first list of the sidebar of `linexcel serve` is called **Cells to check**:
+  it also holds the cells with no saved value, which "Discrepancies & errors" did
+  not say. A cell of both lists is marked in the one it was chosen from.
+- The key of the graph of `linexcel serve` names what the view draws, in small
+  cards: the sheets on the sheet map, a group and the rest of the workbook, or the
+  sources, the center and the dependents of a cell. It says what the number on a
+  link counts.
+- The sheet grid of `linexcel serve` names the columns and rows that Excel hides,
+  and says what `∅` stands for when it shows one.
 - A browser keeps the graph bundle of `linexcel serve` (700 KB) and only asks
   whether it changed; it was sent again on each page load. The page and the API,
   which can hold workbook content, still answer `no-store`. The application does
@@ -45,8 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   drawn, and keeps the place of the sidebar. It showed the welcome card first,
   then replaced it, and the page moved 212 px to the right when the sidebar came.
 - A limit of the search in the library that left labels out says what it left
-  out, for example "row labels left out: too many label columns", where it said
-  "header row-label scan limited".
+  out and its value, for example "row labels left out: too many label columns
+  (server limit: 4 per header)", where it said "header row-label scan limited".
 - Lock the `formualizer` engine to `0.18.0`; the minimum stays `0.17.0`. Values
   the engine calculates change where 0.18.0 follows Excel more closely, among
   them: `REGEXEXTRACT` is calculated; text is compared and sorted in an
@@ -62,6 +73,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The graph of `linexcel serve` was framed with cards under its status and its
+  key: by 54 px in a window of 824×768 with the list under the graph open, and
+  more with a status of several lines. The cards end above everything that floats
+  over the bottom of the graph, in both languages, also with the fit button.
+- With the sidebar of `linexcel serve` folded, the search field of the graph cut its
+  French words at 1440 px. The buttons beside it are icons up to 1500 px in French.
+  The list of sheets shows "Choose a sheet…" whole in both languages.
+- The AI documentation of `linexcel serve` was asked for in French whatever the
+  interface spoke. It is asked for in the language of the interface until another
+  one is chosen in **Settings**, and the tab names that language, where it wrote
+  `fr`. A documentation already written in another language stays one click away.
 - `linexcel serve` in a zoomed page. At 200% on a laptop the record of a cell kept
   28 px for its values, under a heading and a bar that did not scroll; at 400% it
   kept one. Under 600 px of height the record now scrolls as one piece. Under
@@ -70,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the wheel, a pinch and the buttons zoom it). In French the three names of the
   lineage display did not fit in 320 px and the last was cut. At that width the
   menu of actions went 16 px past the left edge of the page; it opens inside it.
+  At 200% the header names the workbook again: in French it had no room left.
 - `linexcel serve` with a keyboard. **Recalculate** lost the focus as it started,
   because the button was disabled and then replaced; so did a result chosen in
   the search of the graph, a card of the list that stands for the graph, a row of
@@ -99,11 +122,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The import form of `linexcel serve` said "Structural import completed.", the
   state of the workbook that was open, beside the refusal of the import just
   attempted. A blank cell of the sheet grid read "Raw value: null". A request that
-  did not reach the server read "Failed to fetch". In French the check of the
-  storage gave its sizes in "MiB"; it says "Mio", as the messages about limits
-  do, and the heading over the dependencies of a record read "cellules
+  did not reach the server read "Failed to fetch". The check of the storage gave
+  its sizes in "MiB"; it gives them in GB, as the line under the workspaces does.
+  In French the heading over the dependencies of a record read "cellules
   dépendantes", which names the cells that use a result: it reads
   "dépendances", as the count under it.
+- In `linexcel serve` an operation gave its status twice, the notice that settings
+  apply to the next operations stood beside the backup and the check of the
+  server, which hold no setting, and the dialog of the report had no close button.
+  Counts have a plural ("source(s)" stood for both), English has one spelling
+  ("labeled", "canceled"), and in French the status of an operation agrees with
+  its name.
 - The AI document of a cell in `linexcel serve` could say that its precedents were
   "not determined by lineage" while the graph beside it showed them. When the
   evidence was too long for one request, the precedents were the first to go. They

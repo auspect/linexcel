@@ -1,5 +1,5 @@
 {
-  "captured": "2026-12-24",
+  "captured": "2026-12-25",
   "sources": {
     "scripts/capture_viewer.py": "135a6f74084b27a51fa6c786dd907dbba61b65fb606e3c7b744b8aa75ede1e44",
     "validation_workbooks.py": "ded18b6896d065a7fbf90694be23211cffab9c9120700f99aa6842526a41a951",
@@ -7,8 +7,8 @@
     "src/linexcel/report_cells.py": "986ea022302191e8e9129a5a9e4f8838db9cfcdca29c1d04d7ad9d9a1cf14dfd",
     "src/linexcel/report_table.py": "07f8ea459917f9739d0dbb897785c4983afab4188d64709ab84b5867f9fa26f6",
     "src/linexcel/assets/report.css": "6c8108f1f2b50e182fcca2757ea753ab6f8c216aa6a03f022bfb7f915988e55c",
-    "src/linexcel/assets/report-graph.css": "72442f498e83f60de86bc81ac4944763ced258101420642b4fc6073fc57bd6fd",
-    "src/linexcel/assets/report-graph.js": "53887a8dd2c58452380e0798789db41d12355d2829e1500a6efa30e1590634ca",
+    "src/linexcel/assets/report-graph.css": "11f0206327f57ea46696e7f826653f86e29c8f116bb5b90344564f6e3cf3314a",
+    "src/linexcel/assets/report-graph.js": "94f283cf5d79b215e991134a5c9cc1996dabe8bff33d6065e03cf492f442245b",
     "src/linexcel/i18n.py": "fc6e6ea8bd39adf5b5871b58a25c2a4d3fdf8799e113aa673e6be52c05d3cecb"
   },
   "images": {
@@ -18,14 +18,14 @@
     "viewer_sheets_context.png": "Sales sheet context: metadata, comments and source rendering"
   },
   "image_sha256": {
-    "viewer_graph.png": "f94d23d651dc9429ad2c495cf41c17e02dae58431671b847951724ba1e48e629",
-    "viewer_node_documented.png": "42586f560602107eb93399271b4ffe6f9bdd7160b14ff2985ed1a140f26d92ed",
+    "viewer_graph.png": "a6b4c804fd0b733fb20d7924041bd9906bc983122d926be6d16eb20910725f9c",
+    "viewer_node_documented.png": "770f262cdc7eb5ec430d32047114b135c4c52e85e09c5925d858f7395575e31b",
     "viewer_workbook_overview.png": "673b9f6c861a74c60f7588a4e92636e8afcb9674cd5555a7733d620288edb9f7",
     "viewer_sheets_context.png": "bd559ccb86867f9bb0ad2a14e102d9a7974570a99f541a7df596ce6d905353d7"
   },
   "report": {
-    "path": "validation_screenshots/impeccable-fixes-20261224/validate-final-3/validate_out_en.html",
-    "sha256": "d4a7d96a2db5b540ca1b136fbc731af089f9407a56d3c2381440a2ba3642cf69"
+    "path": "validation_screenshots/impeccable-followups-20261224/validate/validate_out_en.html",
+    "sha256": "36a27559b32318cc307a2eb55bfb50cddbf3a51d2af6228c9abdb54c36c1484b"
   },
   "viewport": {
     "width": 1440,

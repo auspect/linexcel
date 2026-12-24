@@ -193,6 +193,7 @@ textarea {
 }
 textarea { width: 100%; padding: 8px 10px; font-family: var(--font-mono); font-size: var(--fs-label); }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+input:placeholder-shown { text-overflow: ellipsis; }
 input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])):focus,
 select:focus,
 textarea:focus {
@@ -203,6 +204,7 @@ textarea:focus {
 select {
   appearance: none;
   padding-right: 30px;
+  text-overflow: ellipsis;
   background-image: var(--i-chevron-down);
   background-repeat: no-repeat;
   background-position: right 8px center;
@@ -274,6 +276,13 @@ header.top {
   font-weight: 600;
 }
 #project-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A laptop zoomed to 200 % leaves 683 px: in French the header had no room for the name of
+   the workbook. The one of the application gives way; screen readers keep the heading. */
+@media (max-width: 780px) {
+  .workspace-active .brand h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  header.top { gap: 8px; padding-inline: 12px; }
+  .header-actions { gap: 4px; }
+}
 #workbook-switch::after {
   content: "";
   flex: none;
@@ -377,7 +386,11 @@ header.top {
 .rail-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 6px; min-height: 32px; padding: 3px 6px 3px 12px; }
 .rail-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-cell { font-family: var(--font-mono); }
-.rail-row > small { grid-column: 1 / -1; min-width: 0; font-weight: 400; overflow-wrap: anywhere; }
+/* The reason and the sheet, a dot between them. Each has its dot on its left, in 14 px that
+   are cut off where a line starts: the dot is seen between two texts and never at an edge. */
+.rail-row > small { grid-column: 1 / -1; display: flex; flex-wrap: wrap; min-width: 0; margin-left: -14px; clip-path: inset(0 0 0 14px); font-weight: 400; overflow-wrap: anywhere; }
+.rail-row > small > span { position: relative; min-width: 0; padding-left: 14px; }
+.rail-row > small > span::before { content: "·"; content: "·" / ""; position: absolute; left: 0; width: 14px; text-align: center; }
 .rail-cell[data-reason="mismatch"] { background: var(--warn-tint); color: var(--warn); }
 .rail-cell:is([data-reason="error"], [data-reason="unresolved"]) { background: var(--danger-tint); color: var(--danger); }
 
@@ -399,6 +412,8 @@ header.top {
 /* ---------------------------------------------------------------- welcome */
 .welcome { width: min(640px, calc(100% - 32px)); margin: 48px auto 24px; padding: 32px; }
 .welcome.dragging { border-color: var(--accent); background: var(--accent-tint); }
+/* The dialog of the workbooks covers this card but for a line of its edge. */
+.workspace:has(~ #workbooks[open]) .welcome { visibility: hidden; }
 /* A browser that has a workbook to open: a line that says so, where the welcome card would
    be drawn and then replaced. */
 .opening-status { display: none; margin: 48px 16px; text-align: center; }
@@ -490,8 +505,14 @@ header.top {
   .graph-hud :is(#graph-fullscreen, #graph-reader-toggle),
   .graph-hud #graph-options > summary { width: var(--h-md); padding: 0; gap: 0; font-size: 0; }
 }
+/* The French words are longer: they would cut the ones of the search field. */
+@container (max-width: 1500px) {
+  .graph-hud:lang(fr) :is(#graph-fullscreen, #graph-reader-toggle),
+  .graph-hud:lang(fr) #graph-options > summary { width: var(--h-md); padding: 0; gap: 0; font-size: 0; }
+}
 .graph-sheet-control label, .graph-depth-control label { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
-.graph-sheet-control select { width: 150px; }
+/* As wide as its first line, in both languages; a longer sheet name ends with an ellipsis. */
+.graph-sheet-control select { width: auto; min-width: 150px; max-width: 200px; }
 .graph-depth-control { display: inline-flex; flex: none; border: 1px solid var(--line-contrast); border-radius: var(--r-sm); }
 .graph-depth-control > button { width: 30px; min-height: 30px; padding: 0; border: 0; font-size: var(--fs-body); }
 .graph-depth-control > input { width: 36px; min-height: 30px; padding: 0; border: 0; border-inline: 1px solid var(--line); border-radius: 0; font-weight: 600; text-align: center; appearance: textfield; }
@@ -518,10 +539,17 @@ header.top {
 .graph-reader-size { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: var(--fs-meta); }
 .graph-reader-size label { margin: 0; font-size: var(--fs-meta); }
 .graph-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-meta); }
-.graph-key::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 6px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--surface); vertical-align: -2px; }
-.graph-key.is-source::before { box-shadow: inset 4px 0 0 var(--ink-2); }
-.graph-key.is-use::before { box-shadow: inset -4px 0 0 var(--ink-2); }
+/* A card in small, wider than tall, with its title and a line under it: a plain square was
+   taken for a box to tick. The edges are those of the cards (flow.css). */
+.graph-key::before { content: ""; --x: 4px; --y: 3px; display: inline-block; width: 22px; height: 14px; margin-right: 6px; border: 1px solid var(--line-contrast); border-radius: 3px; background: linear-gradient(var(--ink-2), var(--ink-2)) var(--x) var(--y) / 10px 2px no-repeat, linear-gradient(var(--line-contrast), var(--line-contrast)) var(--x) calc(var(--y) + 4px) / 6px 2px no-repeat var(--surface); vertical-align: -3px; }
+.graph-key.is-source::before { --x: 7px; box-shadow: inset 4px 0 0 var(--ink-2); }
+.graph-key.is-use::before { --x: 3px; box-shadow: inset -4px 0 0 var(--ink-2); }
+.graph-key.is-sheet::before { --y: 5px; box-shadow: inset 0 3px 0 var(--ink-2); }
+.graph-key.is-group::before { --x: 2px; --y: 1px; border-style: double; border-width: 3px; }
+.graph-key.is-rest::before { border-style: dashed; background-color: var(--surface-2); }
 .graph-key.is-center::before { border-color: var(--accent); background: var(--accent); }
+/* The number a link of the map carries, as it is drawn there. */
+.graph-count { padding: 0 3px; border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--surface); font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* ---------------------------------------------------------------- lineage: canvas, list, reader */
 .graph-investigation { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, var(--reader-share, 38%)); }
@@ -564,9 +592,12 @@ header.top {
   .graph-lanes { grid-template-columns: minmax(0, 1fr); }
 }
 .graph-node { display: block; width: 100%; margin: 8px 0; padding: 8px 12px; text-align: left; overflow-wrap: anywhere; }
-.graph-node :is(strong, small) { display: block; }
-/* A formula or a value, as in the list of cells and in the record. */
-.graph-node small { font-family: var(--font-mono); }
+/* The name of a cell, then its formula or its value: the list that stands for the graph and
+   the record write them alike. A range of a formula goes to the next line whole. */
+:is(.graph-node, .related) :is(strong, small) { display: block; }
+:is(.graph-node, .related) strong { font-weight: 600; }
+:is(.graph-node, .related) small { font-family: var(--font-mono); font-weight: 400; }
+.whole { display: inline-block; max-width: 100%; }
 .graph-node.center { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .graph-node.center small { color: inherit; }
 .graph-direction { color: var(--muted); font-size: var(--fs-meta); }
@@ -606,6 +637,8 @@ header.top {
 .tok-fn { font-weight: 650; }
 .tok-ref { text-decoration: underline dotted; text-underline-offset: 3px; }
 .tok-str { color: var(--ink-2); font-style: italic; }
+/* A line of JSON that wraps goes on two characters inside its own indentation. */
+.json-line { display: block; padding-left: calc((var(--indent) + 2) * 1ch); text-indent: calc((var(--indent) + 2) * -1ch); }
 .json-key { font-weight: 600; }
 .json-string, .json-literal { color: var(--ink-2); }
 .graph-reader-tabs { display: flex; flex: none; padding: 8px 16px 10px; border-bottom: 1px solid var(--line); }
@@ -630,7 +663,6 @@ header.top {
 .value-card strong { display: block; font-size: var(--fs-h); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .relation-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
 .related { display: block; width: 100%; margin: 6px 0; padding: 7px 12px; text-align: left; overflow-wrap: anywhere; }
-.related small { display: block; font-family: var(--font-mono); font-weight: 400; }
 .inspector-evidence { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .inspector-evidence > * + h3 { margin-top: 16px; }
 .source-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
@@ -644,10 +676,12 @@ header.top {
 .structural-step code, .step-card > summary code { font-size: var(--fs-meta); }
 .structural-step span { text-align: right; }
 /* A column of values is as wide as the words it most often holds, "Non disponible"
-   or "Not available": the columns then line up from one row to the next, and only
-   a longer value widens its own row. */
-.step-columns, .step-card > summary { --step-value: 82px; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr) minmax(var(--step-value), auto) minmax(var(--step-value), auto); padding-left: 14px; }
-:is(.step-columns, .step-card > summary):lang(en) { --step-value: 70px; }
+   or "Not available", in digits of the font of the system: the columns then line up
+   from one row to the next, and only a longer value widens its own row. The last one
+   keeps 12 px more on its left: the same words in both columns read as one sentence. */
+.step-columns, .step-card > summary { --step-value: 12.7ch; grid-template-columns: minmax(14.5ch, 1fr) minmax(0, 2fr) minmax(var(--step-value), auto) minmax(calc(var(--step-value) + 12px), auto); padding-left: 14px; }
+.step-columns > span:last-child, .step-card > summary .step-engine { padding-left: 12px; }
+:is(.step-columns, .step-card > summary):lang(en) { --step-value: 10.9ch; }
 .step-columns { color: var(--muted); white-space: nowrap; }
 .step-columns > span { overflow: hidden; text-overflow: ellipsis; }
 .step-columns > span:nth-child(n + 3) { text-align: right; }
@@ -659,8 +693,9 @@ header.top {
 /* A narrow record, beside the graph of a tablet: four columns left the formula three
    letters. The saved value leaves the row, as on a phone, and stays in what the row opens. */
 @container reader (max-width: 400px) {
-  .step-columns, .step-card > summary { grid-template-columns: minmax(90px, 1fr) minmax(0, 1fr) minmax(var(--step-value), auto); gap: 6px; }
+  .step-columns, .step-card > summary { grid-template-columns: minmax(13.9ch, 1fr) minmax(0, 1fr) minmax(var(--step-value), auto); gap: 6px; }
   .step-card .step-cache, .step-columns > span:nth-child(3) { display: none; }
+  .step-columns > span:last-child, .step-card > summary .step-engine { padding-left: 0; }
 }
 .step-proof { padding: 8px 12px; background: var(--surface-2); }
 .step-proof .notice { margin: 0; background: var(--surface); }
@@ -672,6 +707,8 @@ header.top {
 
 .ai-card { margin-top: 12px; }
 .ai-card .between h3 { margin: 0; }
+.ai-written { margin-top: 8px; }
+.ai-written .help { margin: 0; }
 .ai-result { margin-top: 16px; line-height: 1.6; overflow-wrap: anywhere; }
 .ai-result :is(h2, h3) { margin-top: 16px; }
 .ai-result code { padding: 1px 4px; border-radius: var(--r-xs); background: var(--surface-2); }
@@ -688,6 +725,8 @@ header.top {
 
 /* ---------------------------------------------------------------- sheets */
 #sheet-grid, #sheet-captures { margin-top: 12px; }
+/* An action stands apart from the line of help above it. */
+#sheet-grid > .row, :is(#sheet-captures, .task) .help + :is(button, .link) { margin-top: 8px; }
 .data-status:empty { display: none; }
 .data-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 12px 0; }
 .data-toolbar > div { flex: 1; min-width: 0; }
@@ -699,8 +738,11 @@ header.top {
 .data-frame { display: block; width: 100%; height: clamp(320px, calc(100dvh - 230px), 700px); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .excel-position { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 12px 0; }
 .excel-position label { margin: 0; font-size: var(--fs-meta); }
+#data-excel > #excel-key { margin: 2px 0 6px; }
+#excel-key:empty { display: none; }
 .excel-position input { display: block; width: 105px; margin-top: 4px; }
-.excel-window { max-height: clamp(240px, calc(100dvh - 230px), 620px); overflow: auto; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: #fff; }
+/* The frame ends where the sheet does: a blank strip beside the last column read as a column. */
+.excel-window { width: fit-content; max-width: 100%; max-height: clamp(240px, calc(100dvh - 230px), 620px); overflow: auto; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: #fff; }
 /* The workbook's own look: Excel's font and black on white, under its own formats. */
 .excel-grid { border-collapse: collapse; table-layout: fixed; color: #000; font: 14px Calibri, Arial, sans-serif; }
 .excel-grid th { position: sticky; top: 0; z-index: 3; padding: 4px; background: var(--surface-2); color: var(--muted); font: 400 var(--fs-meta) var(--font-ui); }
@@ -731,6 +773,7 @@ header.top {
 .diagnostic-sheet > span { flex: none; max-width: 55%; text-align: right; font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
 .diagnostic-sheet :is(h3, p) { margin: 0; }
 .diagnostic-sheet button { display: flex; margin-left: auto; padding-inline: 0; }
+.diagnostic-sheet + h3 { margin-top: 20px; }
 .diagnostic-list { padding-left: 20px; }
 .diagnostic-list li { margin: 8px 0; }
 .task { padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -740,8 +783,11 @@ header.top {
 /* ---------------------------------------------------------------- dialogs */
 dialog { width: min(680px, calc(100% - 24px)); max-height: 90dvh; overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-pop); }
 dialog::backdrop { background: color-mix(in srgb, var(--ink) 35%, transparent); }
-.dialog-close { float: right; }
-.report-selection { display: grid; gap: 10px; }
+#report-dialog { width: min(680px, calc(100vw - 48px)); }
+.report-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 24px 24px; }
+.report-body > .help:first-child { margin-top: 0; }
+.report-selection { display: grid; gap: 10px; margin-top: 20px; }
+.report-selection > h3 { margin: 0; }
 .report-selection label { margin: 0; }
 #report-cells { display: grid; margin: 0; padding: 0; list-style: none; }
 #report-cells:empty { display: none; }
@@ -749,7 +795,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--ink) 35%, transparent); 
 #report-cells code { color: var(--ink-2); }
 .report-add-row { display: flex; gap: 8px; margin-top: 4px; }
 .report-add-row input { flex: 1; min-width: 0; }
-.report-selection fieldset { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.report-selection fieldset { min-width: 0; margin-inline: 0; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .report-selection fieldset label { display: flex; align-items: start; gap: 8px; min-height: 44px; padding: 8px 0; overflow-wrap: anywhere; }
 .report-selection fieldset input { flex: none; margin-top: 4px; }
 
@@ -808,7 +854,8 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
 .unit-field .unit { position: absolute; right: 10px; top: 50%; color: var(--muted); font-size: var(--fs-label); pointer-events: none; transform: translateY(-50%); }
 .unit-field input[aria-invalid="true"] { border-color: var(--danger); }
 .field-error { margin: 4px 0 0; color: var(--danger); font-size: var(--fs-meta); font-weight: 600; }
-.settings-pane button.quiet { margin-top: 12px; padding: 0 4px; }
+/* A button made of text starts where the fields start: 4 px of padding and its border stay outside. */
+.settings-pane button.quiet { margin: 12px 0 0 -5px; padding: 0 4px; }
 .settings-status { margin: 0 0 18px; padding: 6px 10px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-meta); }
 .settings-status[data-state="warn"] { background: var(--warn-tint); color: var(--warn); font-weight: 600; }
 #restore-status { margin: 8px 0 0; font-size: var(--fs-label); }
@@ -820,6 +867,7 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
 #health-status p:first-child { border-top: 0; }
 .settings-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px 10px 24px; border-top: 1px solid var(--line); }
 .settings-foot p { margin: 0; color: var(--muted); font-size: var(--fs-meta); }
+.settings-foot button { margin-left: auto; }
 
 /* ---------------------------------------------------------------- narrow screens */
 @media (max-width: 1250px) {
@@ -930,8 +978,9 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   .graph-reader-body { padding: 8px 12px 12px; }
   #view-graph:not(.list-reading) #graph-copy { display: none; }
   .inspector-decomposition > .help { display: none; }
-  .step-columns, .step-card > summary { grid-template-columns: minmax(90px, 1fr) minmax(0, 1fr) minmax(var(--step-value), auto); gap: 6px; }
+  .step-columns, .step-card > summary { grid-template-columns: minmax(13.9ch, 1fr) minmax(0, 1fr) minmax(var(--step-value), auto); gap: 6px; }
   .step-card .step-cache, .step-columns > span:nth-child(3) { display: none; }
+  .step-columns > span:last-child, .step-card > summary .step-engine { padding-left: 0; }
   .graph-lanes { grid-template-columns: minmax(0, 1fr); }
   /* The list, then the record of the cell chosen in it, each with the whole height. */
   #view-graph[data-mode="list"] .graph-investigation { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
@@ -963,6 +1012,8 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   dialog { padding: 16px; }
   #workbooks, #settings { width: 100vw; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; }
   .settings-head { padding: 2px 4px 2px 16px; }
+  #report-dialog { width: min(680px, calc(100% - 24px)); padding: 0; }
+  .report-body { padding: 16px; }
   .workbooks-body { display: block; }
   .workbooks-list, #import-panel { padding: 16px; }
   .workbooks-list { border-right: 0; border-bottom: 1px solid var(--line); }
@@ -1013,7 +1064,7 @@ button.dialog-dismiss { min-width: var(--tap); min-height: var(--tap); padding: 
   /* The role of a card and of its key: a thick edge where the inset bar was. */
   .flow-card.source, .graph-key.is-source::before { border-left-width: 4px; }
   .flow-card.usage, .graph-key.is-use::before { border-right-width: 4px; }
-  .react-flow__node-sheet .flow-card { border-top-width: 4px; }
+  .react-flow__node-sheet .flow-card, .graph-key.is-sheet::before { border-top-width: 4px; }
   .flow-card.focus { border: 3px solid Highlight; }
   .graph-key.is-center::before { background: Highlight; forced-color-adjust: none; }
   .storage-meter { border: 1px solid CanvasText; }

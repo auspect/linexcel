@@ -75,7 +75,8 @@ What this rests on in the product (`README.md`):
   sources and uses, the map of the sheets, or the list of cells), **Sheets**
   (the values as Excel shows them, Datasette filters and exports, the sheet
   images) and **Health** (diagnostics and operations). An index beside them
-  lists discrepancies and errors, then labelled results.
+  lists the cells to check (discrepancies, errors, unresolved references, no
+  saved value), then the labeled results.
 - **Check.** Selecting a formula starts a targeted, budgeted calculation of
   that cell and its dependencies. The result sits beside the saved value.
 - **Search.** Search runs across the loaded workbooks and follows external

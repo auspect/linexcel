@@ -14,6 +14,7 @@ a keyboard and for a screen reader, and each is held here:
 Counts and states only, never a duration.
 """
 
+import json
 import re
 
 import pytest
@@ -176,7 +177,7 @@ def test_recalculate_keeps_the_focus_and_says_what_it_found(browser, live_app):
         said = page.evaluate("window.__said")
         after = said[said.index("Recalcul en cours…") + 1 :]
         assert len(after) == 1, said
-        assert after[0].startswith("Summary!B2 · Résultat Linexcel · "), said
+        assert after[0].startswith("Summary!B2 · Résultat Linexcel : "), said
         # The same button, still focused, usable again, and never `disabled`:
         # a disabled button drops the focus to the top of the page.
         page.wait_for_function(f"() => !{button}.hasAttribute('aria-disabled')")
@@ -352,6 +353,33 @@ def test_a_view_or_a_menu_that_closes_leaves_the_focus_on_a_named_control(
         page.close()
 
 
+# The lines of a JSON preview that take several rows, and those whose rows
+# after the first start left of the first one.
+FOLDED = """preview => {
+  const lines = [...preview.querySelectorAll('.json-line')].map(line => {
+    const text = document.createRange();
+    text.selectNodeContents(line);
+    const rows = new Map();
+    for (const box of text.getClientRects()) {
+      if (box.width < 1) continue;
+      const row = Math.round(box.top);
+      rows.set(row, Math.min(rows.get(row) ?? Infinity, box.left));
+    }
+    const indent = /^ */.exec(line.textContent)[0].length;
+    const letter = parseFloat(getComputedStyle(line).fontSize) * 0.5;
+    const [first, ...next] = [...rows.entries()].sort((a, b) => a[0] - b[0])
+      .map(([, left]) => left);
+    return {text: line.textContent, next, start: first + indent * letter};
+  });
+  const folded = lines.filter(line => line.next.length);
+  return {
+    lines: folded.length,
+    outside: folded.filter(line => line.next.some(left => left < line.start))
+      .map(line => line.text),
+  };
+}"""
+
+
 def test_the_health_view_can_be_read_with_the_keyboard_and_hit_with_a_pointer(
     browser, live_app
 ):
@@ -365,6 +393,12 @@ def test_the_health_view_can_be_read_with_the_keyboard_and_hit_with_a_pointer(
         preview.focus()
         playwright.expect(preview).to_be_focused()
         assert preview.get_attribute("aria-label") == "Aperçu JSON"
+        # A value too long for the panel goes on inside its own indentation: it
+        # started again at the left edge, as if it were another level.
+        preview.evaluate("element => { element.style.width = '150px'; }")
+        folded = preview.evaluate(FOLDED)
+        assert folded["lines"] >= 3 and folded["outside"] == [], folded
+        assert isinstance(json.loads(preview.text_content()), dict)
         # WCAG 2.5.8: a disclosure is a target of 24 px at least.
         short = page.locator("#view-health summary").evaluate_all(
             "all => all.filter(e => e.checkVisibility()"
@@ -518,22 +552,25 @@ def test_a_running_operation_can_be_cancelled_with_the_keyboard(browser, live_ap
         page.close()
 
 
+@pytest.mark.parametrize(
+    ("language", "names"),
+    [
+        ("fr", ["Colonne à filtrer", "Comparaison", "Valeur à comparer"]),
+        ("en", ["Column to filter", "Comparison", "Value to compare"]),
+    ],
+)
 def test_the_data_view_names_its_filter_fields_and_its_buttons_can_be_read(
-    browser, live_app
+    browser, live_app, language, names
 ):
-    page, errors = open_cell(browser, live_app)
+    page, errors = open_cell(browser, live_app, language=language)
     try:
         page.locator("#tab-data").click()
         page.locator("#data-mode").select_option("datasette")
         form = page.frame_locator("#data-frame").locator("form.filters")
         form.locator("input[type=submit]").first.wait_for()
         found = form.evaluate(FILTER)
-        assert found["names"][:3] == [
-            "Column to filter",
-            "Comparison",
-            "Value to compare",
-        ]
-        assert all(found["names"]) and found["language"] == "en", found
+        assert found["names"][:3] == names
+        assert all(found["names"]) and found["language"] == language, found
         # WCAG 1.4.3: 4.5:1 for text. Datasette's own blue gave 3.97:1.
         assert page.evaluate(CONTRAST, found["colours"]) >= 4.5, found
         assert errors == []

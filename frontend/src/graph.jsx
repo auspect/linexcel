@@ -104,6 +104,34 @@ const SEARCH_CAP_LABELS = {
   source_index_incomplete: ["index source incomplet", "source index incomplete"],
   external_facts_rebuild_required: ["reconstruction des liens externes requise", "external-link rebuild required"],
 };
+// The limit behind each of these stops, under its name in `library/status`, with what it counts. The
+// application has no setting for them: the program that runs the server sets them (`catalog_limits`).
+const SEARCH_CAP_LIMITS = {
+  hits: ["hits", "", ""],
+  header_candidate_rows: ["header_candidate_rows", "par feuille", "per sheet"],
+  header_scan_cells: ["header_scan_cells", "par feuille", "per sheet"],
+  header_columns: ["header_columns", "par feuille", "per sheet"],
+  header_row_labels: ["header_row_labels", "par en-tête", "per header"],
+  header_bands: ["header_bands", "par feuille", "per sheet"],
+  header_regions: ["header_regions", "par feuille", "per sheet"],
+  entries_per_workbook: ["entries_per_workbook", "", ""],
+  scan_entries: ["scan_entries", "", ""],
+  numeric_cells_per_workbook: ["numeric_cells_per_workbook", "", ""],
+  text_chars: ["text_chars", "caractères", "characters"],
+  build_seconds: ["build_seconds", "s", "s"],
+  link_build_time: ["build_seconds", "s", "s"],
+  catalog_bytes: ["catalog_bytes", "Mio", "MiB", 1048576],
+  response_bytes: ["response_bytes", "Mio", "MiB", 1048576],
+  query_ms: ["query_ms", "s", "s", 1000],
+  time_budget: ["lineage_ms", "s", "s", 1000],
+  lineage_nodes: ["lineage_nodes", "", ""],
+  node_budget: ["lineage_nodes", "", ""],
+  lineage_depth: ["lineage_depth", "", ""],
+  depth: ["lineage_depth", "", ""],
+  edge_budget: ["lineage_edges", "", ""],
+  workbook_budget: ["lineage_workbooks", "", ""],
+  link_budget: ["lineage_links", "", ""],
+};
 const SEARCH_BUDGET_LABELS = {
   limit: ["cellules", "cells"],
   nodes: ["cellules", "cells"],
@@ -552,7 +580,7 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
         ...node, nodeId: node.id,
         kindLabel: kindLabel(node.kind), title: `${node.sheet}!${node.address || node.cell || ""}`,
         subtitle: stops || provenanceLabel(node.valueProvenance, english),
-        valueLabel: node.value == null ? text("Aucune valeur enregistrée", "No saved value") : searchText(node.value, english),
+        valueLabel: node.value == null ? text("Sans valeur enregistrée", "No saved value") : searchText(node.value, english),
         tone: stopped ? "boundary" : node.boundaries.length ? "origin" : "",
         original: node,
       };
@@ -797,7 +825,14 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
   const kindLabel = (kind) => searchText(SEARCH_KIND_LABELS[kind] || kind, english);
   const roleLabel = (role) => searchText(SEARCH_ROLE_LABELS[role] || role || text("étiquette", "label"), english);
   const statusLabel = (value) => searchText(SEARCH_STATUS_LABELS[value] || value, english);
-  const capLabel = (value) => searchText(SEARCH_CAP_LABELS[value] || ["limite de traitement atteinte", "processing limit reached"], english);
+  const capLabel = (value) => {
+    const label = searchText(SEARCH_CAP_LABELS[value] || ["limite de traitement atteinte", "processing limit reached"], english);
+    const [name, unit, unitEnglish, scale = 1] = SEARCH_CAP_LIMITS[value] || [];
+    const limit = status?.limits?.[name];
+    if (!Number.isFinite(limit)) return label;
+    const shown = (limit / scale).toLocaleString(english ? "en-US" : "fr-FR", { maximumFractionDigits: 1 });
+    return `${label} (${text("limite du serveur\u00a0:", "server limit:")} ${[shown, english ? unitEnglish : unit].filter(Boolean).join(" ")})`;
+  };
   const friendlyError = (cause) => {
     const message = String(cause?.message || cause || "");
     if (message.includes("query_chars")) return text("La requête est trop longue. Raccourcissez-la puis réessayez.", "The query is too long. Shorten it and try again.");
@@ -932,13 +967,14 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
         <section className="library-results" hidden={intent === "ask"} aria-labelledby="library-results-heading">
           <h3 id="library-results-heading">{text("Résultats", "Results")}</h3>
           {search && <p className={`library-result-coverage ${complete ? "is-complete" : "is-incomplete"}`} role="status">
-            {complete ? text("Recherche complète dans le périmètre et le contenu indexé.", "Search complete for the indexed content in this scope.") : text("Résultats partiels : la recherche a atteint une limite.", "Partial results: the search reached a limit.")}
-            {/* What the limit left out follows the sentence, as a sentence of its own. */}
+            {complete ? text("Recherche complète dans le périmètre et le contenu indexé.", "Search complete for the indexed content in this scope.") : text("Résultats partiels.", "Partial results.")}
+            {/* Each limit that was reached: what it left out, and its value. */}
             {!!caps.length && <span> {caps.map(capLabel).join(" · ").replace(/^./u, (first) => first.toLocaleUpperCase())}.</span>}
             {search.pagination?.hasMore && <span> {text("D’autres résultats sont disponibles.", "More results are available.")}</span>}
           </p>}
           {search?.trace?.numericMatch && <p className="help library-result-rule">{text("Nombres enregistrés qui s’affichent ainsi, arrondis au nombre de décimales saisi. Ceux qui n’ont pas de libellé indexé sont lus directement dans les classeurs, sans libellé.", "Saved numbers that display this way, rounded to the decimals typed. Those without an indexed label are read straight from the workbooks, without a label.")}</p>}
           {search?.trace?.addressMatch && <p className="help library-result-rule">{text(`Aucun texte ne correspond : cellules situées à l’adresse ${search.trace.addressMatch.address}.`, `No text matches: cells located at address ${search.trace.addressMatch.address}.`)}</p>}
+          {!search && !error && <p className="library-empty">{pending.search ? text("Recherche en cours…", "Searching…") : text("Lancez une recherche : les résultats s’affichent ici.", "Run a search: its results appear here.")}</p>}
           {search && results.length === 0 && <p className="library-empty">{text("Aucun résultat affiché pour cette requête et cette portée.", "No results are displayed for this query and scope.")}</p>}
           {results.slice(0, visibleResultCount).map((hit) => {
             const labels = hit.labels || [];
@@ -1011,7 +1047,7 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
               <summary>{text("Preuves détaillées par classeur et révision", "Evidence grouped by workbook revision")}</summary>
               {lineageGroups.map((group) => <section key={group.key} className="library-revision-group"><h4>{group.title || text("Révision inconnue", "Unknown revision")}</h4><ul>
                 {group.nodes.map((node) => <li key={node.id}><strong>{lineageNodeLabels.get(node.id)}</strong>
-                  <span>{text("Valeur\u00a0:", "Value:")} {node.value == null ? text("aucune valeur enregistrée", "no saved value") : searchText(node.value, english)} · {provenanceLabel(node.valueProvenance, english)}{node.valueProvenance === "saved_cache" && ` · ${text("aucune formule n’a été recalculée", "no formula was recalculated")}`}</span>
+                  <span>{text("Valeur enregistrée\u00a0:", "Saved value:")} {node.value == null ? text("aucune", "none") : searchText(node.value, english)} · {provenanceLabel(node.valueProvenance, english)}{node.valueProvenance === "saved_cache" && ` · ${text("aucune formule n’a été recalculée", "no formula was recalculated")}`}</span>
                   {node.formula && <span>{text("Formule\u00a0:", "Formula:")} <code>{node.formula}</code></span>}
                   {(node.labels || []).map((label, index) => <span key={`${node.id}:label:${index}`}>{roleLabel(label.role || label.method)} · {label.text} · {label.certainty === "heuristic" || !["table_column", "defined_name"].includes(label.method) ? text("inféré · certitude indicative", "inferred · indicative certainty") : text("déclaré", "declared")}{[label.sourceSheet || label.sheet, label.sourceCell || label.cell].filter(Boolean).length ? ` · ${text("source", "source")} ${[label.sourceSheet || label.sheet, label.sourceCell || label.cell].filter(Boolean).join("!")}` : ""}</span>)}
                 </li>)}

@@ -8,6 +8,7 @@ for them, as the import and lazy.py produce them.
 
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -206,13 +207,13 @@ VIEWPORTS = [(1440, 900)]
 
 @pytest.mark.parametrize("viewport", VIEWPORTS)
 def test_the_refused_result_badge_is_translated(browser, viewport):
-    """U1. "Linexcel result · Non pris en charge" in the English interface:
+    """U1. "Linexcel result: Non pris en charge" in the English interface:
     the status of the inspector summary did not go through translation."""
     page, errors = open_app(browser, viewport, "en")
     try:
         select(page, "Third!A7")
         summary = page.locator(".inspector-values")
-        summary.get_by_text("Linexcel result · Unsupported").wait_for()
+        summary.get_by_text("Linexcel result: Unsupported").wait_for()
         assert "Non pris en charge" not in page.locator("body").inner_text()
         assert not errors
     finally:
@@ -306,7 +307,7 @@ def test_a_formula_not_analyzed_is_explained_in_french(browser, viewport):
         # The refused calculation has come back: before it the banner of the
         # index was alone anyway.
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-            "Résultat Linexcel · Non pris en charge"
+            "Résultat Linexcel : Non pris en charge"
         )
         # Said once: the refusal repeats what the index already said of it.
         playwright.expect(
@@ -498,10 +499,10 @@ def test_the_stops_name_the_budget_used(browser, language, texts):
             assert text in shown, (text, shown)
         count = page.locator(".diagnostic-sheet", has_text="First")
         playwright.expect(count).to_contain_text(
-            "1 Formula" if language == "en" else "1 Formule"
+            "1 formula" if language == "en" else "1 formule"
         )
         if language == "en":
-            assert "1 Formulas" not in count.inner_text()
+            assert "1 formulas" not in count.inner_text()
         else:
             duration = page.locator(
                 "#import-estimate .keep-together", has_text="20 s :"
@@ -632,7 +633,7 @@ def test_a_partial_import_says_so_in_operations_and_the_import_form(
     form, never as a plain completion."""
     page, errors = open_app(browser, viewport, language, tasks=[_import_task()])
     partial = "Import partiel" if language == "fr" else "Partial import"
-    completed = "Terminée" if language == "fr" else "Completed"
+    completed = "Terminé" if language == "fr" else "Completed"
     form_old = (
         "Import structurel terminé."
         if language == "fr"
@@ -669,7 +670,7 @@ def test_a_complete_import_keeps_its_completion_wording(browser, viewport, langu
         graph=_complete_graph(),
     )
     partial = "Import partiel" if language == "fr" else "Partial import"
-    completed = "Terminée" if language == "fr" else "Completed"
+    completed = "Terminé" if language == "fr" else "Completed"
     form_expected = (
         "Import structurel terminé."
         if language == "fr"
@@ -680,7 +681,9 @@ def test_a_complete_import_keeps_its_completion_wording(browser, viewport, langu
         entry = page.locator("#task-list .task").first
         entry.wait_for()
         entry_text = entry.inner_text()
-        assert completed in entry_text, entry_text
+        # Once, and in agreement with the French name of the operation.
+        states = re.findall(r"Terminée?|Completed", entry_text)
+        assert states == [completed], entry_text
         assert partial not in entry_text, entry_text
         assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
 

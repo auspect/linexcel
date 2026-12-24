@@ -136,6 +136,7 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
     status = {
         "buildState": {"status": "ready"},
         "stale": False,
+        "limits": {"entries_per_workbook": 100000, "header_scan_cells": 50000},
         "revisions": [
             {"projectId": project_id, "filename": "same.xlsx", "revision": revision},
             {
@@ -309,6 +310,10 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
               return style.content === '"·"' && parseFloat(style.marginInlineEnd) > 0;
             }"""
         )
+        # The place of the results says what will come there.
+        playwright.expect(page.locator(".library-results .library-empty")).to_have_text(
+            "Lancez une recherche : les résultats s’affichent ici."
+        )
         page.locator("#library-search-query").fill("café")
         page.get_by_role("button", name="Rechercher", exact=True).last.click()
         if hits:
@@ -345,14 +350,21 @@ def test_library_search_states_are_traced_and_accessible(browser, state, viewpor
             page.get_by_text("épingle périmée", exact=False).wait_for()
         if state == "capped":
             page.get_by_text("Résultats partiels", exact=False).wait_for()
-            page.get_by_text(
-                "limite d’entrées du classeur", exact=False
-            ).first.wait_for()
+            # The limit that was reached, and its value.
+            playwright.expect(page.locator(".library-result-coverage")).to_have_text(
+                re.compile(
+                    r"Limite d’entrées du classeur "
+                    r"\(limite du serveur\s: 100\s000\)\.$"
+                )
+            )
         if state == "header_capped":
             page.get_by_text("Résultats partiels", exact=False).wait_for()
-            page.get_by_text(
-                "cellules d’en-tête lues en partie", exact=False
-            ).first.wait_for()
+            playwright.expect(page.locator(".library-result-coverage")).to_have_text(
+                re.compile(
+                    r"Cellules d’en-tête lues en partie "
+                    r"\(limite du serveur\s: 50\s000 par feuille\)\.$"
+                )
+            )
         if state == "catalog_failed":
             page.get_by_text("Résultats partiels", exact=False).wait_for()
             page.get_by_text(

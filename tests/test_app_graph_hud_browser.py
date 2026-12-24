@@ -1,4 +1,4 @@
-"""Behaviour tests for graph mode transitions, keyboard order, HUD & MiniMap."""
+"""Behaviour tests for graph mode transitions, keyboard order, HUD, key & MiniMap."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from graph_test_helpers import (
     open_graph,
     open_graph_depth,
     open_project,
+    rest_camera,
     wait_until,
 )
 
@@ -539,7 +540,7 @@ def test_search_isolated_cell_from_overview_clears_loading_overlay(browser, tmp_
             page.locator("#graph-neighborhood[aria-pressed=true]")
         ).to_be_visible()
         playwright.expect(page.locator("#graph-notice")).to_contain_text(
-            "0 source(s), 0 dependent(s)"
+            "0 sources, 0 dependents shown. 1 node · depth 1."
         )
         playwright.expect(
             page.locator("#graph-canvas .graph-pending-overlay")
@@ -547,6 +548,245 @@ def test_search_isolated_cell_from_overview_clears_loading_overlay(browser, tmp_
         card = page.locator("#graph-canvas .react-flow__node").first
         playwright.expect(card).to_be_visible()
         playwright.expect(card).to_contain_text("475000")
+        assert not errors
+    finally:
+        page.close()
+
+
+# The lowest card against what floats over the bottom of the canvas, each line
+# of the status counted alone; then how far the buttons, the key, the map and
+# the credit stand from the edges of the canvas.
+BAND = """() => {
+  const canvas = document.querySelector('#graph-canvas');
+  const frame = canvas.getBoundingClientRect();
+  const boxes = selector => [...canvas.querySelectorAll(selector)]
+    .filter(element => element.checkVisibility())
+    .map(element => element.getBoundingClientRect());
+  const lines = boxes('.graph-status-panel .graph-docked-controls > *');
+  const [buttons] = boxes('.react-flow__controls');
+  const [credit] = boxes('.react-flow__attribution');
+  const [map] = boxes('.react-flow__minimap');
+  const lowest = Math.max(...boxes('.react-flow__node').map(card => card.bottom));
+  const inset = (side, box) => box && Math.round(Math.abs(frame[side] - box[side]));
+  return {
+    gap: Math.round(Math.min(
+      ...[...lines, map, buttons].filter(Boolean).map(box => box.top)) - lowest),
+    bottoms: [buttons, lines.at(-1), credit].map(box => inset('bottom', box)),
+    rights: [map, credit].filter(Boolean).map(box => inset('right', box)),
+    lefts: inset('left', buttons),
+  };
+}"""
+
+
+@pytest.mark.parametrize("language", ["en", "fr"])
+@pytest.mark.parametrize("size", [(1440, 900), (824, 768)])
+def test_the_cards_end_above_what_floats_over_the_bottom_of_the_graph(
+    browser, tmp_path, size, language
+):
+    """Beside the record of a tablet the status stands above the zoom buttons,
+    and the fit counted its height without its place: with the list open the
+    fourth source of Summary!C10 was under it. The hint to zoom in, which comes
+    once the view is framed, and a status of several lines covered more."""
+    xlsx, index, hierarchy = _build_sales_fixture(tmp_path)
+    page = browser.new_page(viewport={"width": size[0], "height": size[1]})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "FY26 Commercial")
+    cards = "document.querySelectorAll('#graph-canvas .react-flow__node').length"
+
+    def band():
+        rest_camera(page)
+        return page.evaluate(BAND)
+
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_project(page, "p1")
+        open_graph(page)
+        page.locator("#graph-search").fill("Summary!C10")
+        page.locator('#graph-results [data-related="Summary!C10"]').click()
+        page.wait_for_function(f"() => {cards} === 5")
+        found = {"closed": band()}
+        page.locator("#graph-list > summary").click()
+        found["open"] = band()
+        # Nineteen cards: the map, and a status of several lines.
+        page.locator("#graph-depth").evaluate(
+            "input => { input.value = 5; input.dispatchEvent(new Event('change')); }"
+        )
+        page.wait_for_function(f"() => {cards} >= 15")
+        found["deep, open"] = band()
+        page.locator("#graph-list > summary").click()
+        found["deep, closed"] = band()
+        assert {name: state["gap"] >= 8 for name, state in found.items()} == (
+            dict.fromkeys(found, True)
+        ), found
+        # One inset, 8 px: the buttons, the key and the credit end on one line,
+        # the map on the edge of the credit. A narrow canvas has its buttons in
+        # a row and the key above them.
+        for state in found.values():
+            buttons, key, credit = state["bottoms"]
+            assert (buttons, credit, state["lefts"]) == (8, 8, 8), found
+            assert set(state["rights"]) == {8}, found
+            assert key == 8 if size[0] > 1100 else key > 8 + 32, found
+        assert len(found["deep, open"]["rights"]) == 2, found
+        assert not errors
+    finally:
+        page.close()
+
+
+def test_the_fit_button_frames_the_view_as_the_page_does(browser, tmp_path):
+    """Its options are those of the last drawing, made before the hint to zoom in
+    came: the cards went under the status."""
+    xlsx, index, hierarchy = _build_sales_fixture(tmp_path)
+    page = browser.new_page(viewport={"width": 824, "height": 768})
+    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "FY26 Commercial")
+    canvas = page.locator("#graph-canvas")
+    try:
+        page.goto("http://localhost/mounted/?lang=fr")
+        open_project(page, "p1")
+        open_graph(page)
+        page.locator("#graph-search").fill("Summary!C10")
+        page.locator('#graph-results [data-related="Summary!C10"]').click()
+        page.locator("#graph-depth").evaluate(
+            "input => { input.value = 5; input.dispatchEvent(new Event('change')); }"
+        )
+        page.wait_for_function(
+            "() => document.querySelectorAll("
+            "'#graph-canvas .react-flow__node').length >= 15"
+        )
+        playwright.expect(page.locator("#graph-readability")).to_be_visible()
+        rest_camera(page)
+        framed = canvas.evaluate("canvas => canvas._flow.getViewport()")
+        canvas.evaluate("canvas => canvas._flow.zoom(2)")
+        page.locator(".react-flow__controls-fitview").click()
+        rest_camera(page)
+        assert canvas.evaluate("canvas => canvas._flow.getViewport()") == framed
+        assert page.evaluate(BAND)["gap"] >= 8
+    finally:
+        page.close()
+
+
+# The room that is left beside the words of a field, in pixels: what an empty field asks
+# for, or the line of a list that is chosen.
+ROOM = """selector => {
+  const field = document.querySelector(selector), style = getComputedStyle(field);
+  const pen = document.createElement('canvas').getContext('2d');
+  pen.font = style.font;
+  const words = field.placeholder || field.selectedOptions[0].textContent;
+  return Math.round(field.clientWidth - parseFloat(style.paddingLeft)
+    - parseFloat(style.paddingRight) - pen.measureText(words).width);
+}"""
+
+
+@pytest.mark.parametrize("folded", [False, True])
+@pytest.mark.parametrize("language", ["en", "fr"])
+def test_the_fields_of_the_toolbar_show_their_words_whole(
+    browser, tmp_path, language, folded
+):
+    """ "Choisir une feuille…" was cut in its list. With the sidebar folded the
+    names of the buttons came back, longer in French, and cut the search field."""
+    xlsx, index, hierarchy = _build_sales_fixture(tmp_path)
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "FY26 Commercial")
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_project(page, "p1")
+        open_graph(page)
+        if folded:
+            page.locator("#workspace-menu").click()
+            page.wait_for_function(
+                "() => document.querySelector('.graph-hud').clientWidth > 1400"
+            )
+        found = {"sheets": page.evaluate(ROOM, "#graph-sheet")}
+        found["search, map"] = page.evaluate(ROOM, "#graph-search")
+        # Around a cell the row also holds the depth: the field has the least room.
+        page.locator("#graph-search").fill("Summary!C10")
+        page.locator('#graph-results [data-related="Summary!C10"]').click()
+        playwright.expect(page.locator("#graph-depth")).to_be_visible()
+        found["search, cell"] = page.evaluate(ROOM, "#graph-search")
+        assert min(found.values()) >= 0, found
+    finally:
+        page.close()
+
+
+KEY = """() => [...document.querySelectorAll('.graph-legend > *')]
+  .filter(key => key.checkVisibility()).map(key => key.textContent.trim())"""
+
+
+@pytest.mark.parametrize(
+    ("language", "sheets", "group", "roles", "status"),
+    [
+        (
+            "en",
+            ["Sheet", "→ Calculation dependency", "2+ Dependencies per link"],
+            [
+                "Group",
+                "Rest of workbook",
+                "→ Calculation dependency",
+                "2+ Dependencies per link",
+            ],
+            ["Sources", "Center", "Dependents", "→ Calculation dependency"],
+            "Workbook graph · 531 nodes · 5 links · 5 groups / cells",
+        ),
+        (
+            "fr",
+            ["Feuille", "→ Dépendance de calcul", "2+ Dépendances par lien"],
+            [
+                "Groupe",
+                "Reste du classeur",
+                "→ Dépendance de calcul",
+                "2+ Dépendances par lien",
+            ],
+            ["Sources", "Centre", "Usages", "→ Dépendance de calcul"],
+            "Graphe du classeur · 531 nœuds · 5 liens · 5 groupes / cellules",
+        ),
+    ],
+)
+def test_the_key_names_what_the_view_draws(
+    browser, tmp_path, language, sheets, group, roles, status
+):
+    """Under the map of the sheets the key named sources, a centre and uses, which
+    a map has not, and left out the bar on top of every sheet. The status told
+    five weighted links where three carry a number: one dependency has none."""
+    xlsx, index, hierarchy = _build_sales_fixture(tmp_path)
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    _mount_workbook_with_overview(page, xlsx, index, hierarchy, "FY26 Commercial")
+    try:
+        page.goto(f"http://localhost/mounted/?lang={language}")
+        open_project(page, "p1")
+        open_graph(page)
+        page.locator("#graph-canvas .react-flow__node-sheet").first.wait_for()
+        assert page.evaluate(KEY) == sheets
+        playwright.expect(page.locator("#graph-notice")).to_have_text(status)
+        weights = page.locator("#graph-canvas").evaluate(
+            "canvas => canvas._flow.getEdges().map(edge => edge.weight)"
+        )
+        numbers = page.locator("#graph-canvas .react-flow__edge-text")
+        assert sorted(weights) == [1, 1, 2, 11, 80]
+        assert sorted(int(text) for text in numbers.all_text_contents()) == [2, 11, 80]
+        # A small card, not a square: a plain one read as a box to tick.
+        shape = page.locator("#graph-sheet-key").evaluate(
+            """key => {
+              const mark = getComputedStyle(key, '::before');
+              return [parseFloat(mark.width) / parseFloat(mark.height),
+                mark.boxShadow];
+            }"""
+        )
+        assert shape[0] >= 1.4 and "inset" in shape[1], shape
+
+        # In a sheet: groups of cells and the rest of the workbook, no sheet.
+        page.locator("#graph-canvas").evaluate(
+            """canvas => canvas._flow.select(canvas._flow.getNodes()
+              .find(node => node.data.title === 'Sales').id)"""
+        )
+        page.locator("#graph-canvas .flow-card.outside").wait_for()
+        assert page.evaluate(KEY) == group
+
+        page.locator("#graph-search").fill("Summary!C10")
+        page.locator('#graph-results [data-related="Summary!C10"]').click()
+        page.locator("#graph-canvas .flow-card.focus").wait_for()
+        assert page.evaluate(KEY) == roles
         assert not errors
     finally:
         page.close()

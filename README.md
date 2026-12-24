@@ -76,13 +76,15 @@ the user's machine. The graph includes a minimap on desktop graphs of 15 nodes o
 A workbook has three views: **Lineage** (one cell with its sources and uses, the
 map of the sheets, or the list of cells), **Sheets** (the values as Excel shows
 them, Datasette and the sheet images) and **Health** (diagnostics and operations).
-A narrow index beside them lists discrepancies and errors, then labelled results:
-the formulas with a label on sheets that read the others at least as often as they
-are read. It folds into a strip of
+A narrow index beside them lists the cells to check (a result that differs from the
+saved one, an error, an unresolved reference, no saved value), then the labeled
+results: the formulas with a label on sheets that read the others at least as often
+as they are read. It folds into a strip of
 tabs, as on a phone. The name of the workbook, in the header, opens the dialog
 that switches to another one or imports it.
 The HTML report of `linexcel analyze` uses the same graph. Choose English or French in the interface, or
-open `/?lang=en`. This choice is independent of the AI documentation language.
+open `/?lang=en`. The AI documentation is written in this language until you choose
+another one in **Settings**, under **AI documentation**.
 
 Large workbooks are indexed once on disk. The interactive path streams sparse
 OOXML records through native ZIP/XML parsers into SQLite (C), without loading an
@@ -216,7 +218,8 @@ The review improves guidance and traceability but cannot certify the final prose
 
 The **Sheets** view offers a static Excel presentation with direct cell styles,
 row and column dimensions, merged cells and common number/date formats. Choose
-**Datasette filters and exports** for filtering, sorting and CSV/JSON exports.
+**Datasette filters and exports** for filtering, sorting and CSV/JSON exports, in the
+language of the interface.
 Both views retain source inputs and saved formula caches; missing caches remain
 explicit. Unsupported formats use raw display, and conditional formatting, charts
 and print layout are outside the preview. See the [data browser guide](https://auspect.github.io/linexcel/guide/datasette/)
