@@ -8,6 +8,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # As exclude-newer in pyproject.toml. It holds version updates only. A
+    # security update is tried at once, but fails for a Python fix younger than
+    # the window: pyproject.toml says what to do then.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
@@ -18,6 +23,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       # One pull request for the whole lockfile: dev and prod together, and
       # majors with them. None of these updates can move a floor in
@@ -37,6 +44,8 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       frontend:
         patterns: ["*"]
