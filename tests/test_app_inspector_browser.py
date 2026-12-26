@@ -199,6 +199,11 @@ def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
         "name:*:RebateRate",
         "Assumptions!D8",
     }
+    # A row spells a defined name as Excel does, not as the index identifies it.
+    shown_sources = {
+        "RebateRate" if source.startswith("name:") else source
+        for source in direct_sources
+    }
     try:
         page.goto("http://localhost/mounted/?lang=en")
         open_project(page, "p1")
@@ -226,7 +231,7 @@ def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
             "#graph-calculation-steps .step-card > summary strong"
         ).all_inner_texts()
         assert detail_step_ids[0] == "Summary!C10"
-        assert set(detail_step_ids[1:5]) == direct_sources, detail_step_ids[:10]
+        assert set(detail_step_ids[1:5]) == shown_sources, detail_step_ids[:10]
         assert "Sales!J10" in detail_step_ids
         assert detail_step_ids.index("Sales!J10") >= 5
         assert french_words(detail.inner_text()) == []
@@ -242,7 +247,7 @@ def test_sales_workbook_inspector_orders_direct_hop_one_sources_first(
             "#graph-calculation-steps .step-card > summary strong"
         ).all_inner_texts()
         assert graph_step_ids[0] == "Summary!C10"
-        assert set(graph_step_ids[1:5]) == direct_sources, graph_step_ids[:10]
+        assert set(graph_step_ids[1:5]) == shown_sources, graph_step_ids[:10]
         assert "Sales!J10" in graph_step_ids
         assert graph_step_ids.index("Sales!J10") >= 5
         assert french_words(preview.inner_text()) == []
@@ -386,7 +391,7 @@ def test_inspector_names_the_workbook_whose_kept_values_it_used(
         for cell, value, kept in (("S!A2", "16", True), ("S!A3", "2", False)):
             page.locator(f"[data-node='{cell}']").click()
             playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-                f" · {value}"
+                f": {value}"
             )
             notice = detail.locator("p.notice", has_text=said + "Rates & co.xlsx")
             playwright.expect(notice).to_have_count(int(kept))
@@ -574,9 +579,9 @@ def test_defined_name_shows_no_recalculation_in_unified_inspector(
     _mount_indexed_workbook(page, xlsx, index, "FY26 Defined Name")
 
     expected = (
-        "Linexcel result · No recalculation"
+        "Linexcel result: No recalculation"
         if language == "en"
-        else "Résultat Linexcel · Sans recalcul"
+        else "Résultat Linexcel : Sans recalcul"
     )
     forbidden = "On selection" if language == "en" else "À la sélection"
     try:

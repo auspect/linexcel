@@ -10,11 +10,23 @@ build/
 .coverage
 coverage.xml
 
-# IDE
+# IDE and local agent tooling
 .vscode/
 .idea/
 .claude/settings.local.json
+.claude/worktrees/
+.claude/checkpoints/
+.claude/mailbox/
+.claude/agents/impeccable-*.md
+.claude/skills/impeccable/
+.agents/skills/impeccable/
+.codex/
+.github/agents/impeccable-*.agent.md
+.github/hooks/impeccable.json
+.github/skills/impeccable/
+.impeccable/
 .gnhf/
+.refonte/
 
 # Local data and secrets
 .env

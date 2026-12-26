@@ -575,7 +575,7 @@ def test_pending_result_cannot_evaluate_same_address_in_another_project(browser)
             "projects/second/tasks",
         ]
         assert (
-            "Résultat Linexcel · 2"
+            "Résultat Linexcel : 2"
             in page.locator("#graph-preview .inspector-values").inner_text()
         )
     finally:
@@ -992,7 +992,7 @@ def test_selection_survives_delayed_workbook_overview_after_import(
             "Selected cell · Summary!C10"
         )
         playwright.expect(page.locator("#graph-preview")).to_contain_text(
-            "Linexcel result · 200"
+            "Linexcel result: 200"
         )
         # Now let build_graph finish on the server and wait for the poll cycle.
         build_state["done"] = True
@@ -1008,7 +1008,7 @@ def test_selection_survives_delayed_workbook_overview_after_import(
             "Selected cell · Summary!C10"
         )
         playwright.expect(page.locator("#graph-preview")).to_contain_text(
-            "Linexcel result · 200"
+            "Linexcel result: 200"
         )
         assert page.locator("#graph-neighborhood[aria-pressed=true]").is_visible()
         assert graph_view_requests == []

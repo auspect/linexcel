@@ -69,12 +69,13 @@ const SEARCH_STATUS_LABELS = {
 };
 const SEARCH_CAP_LABELS = {
   hits: ["limite de résultats atteinte", "result limit reached"],
-  header_candidate_rows: ["analyse des en-têtes limitée", "header scan limited"],
-  header_scan_cells: ["analyse des cellules d’en-tête limitée", "header-cell scan limited"],
-  header_columns: ["analyse des colonnes d’en-tête limitée", "header-column scan limited"],
-  header_row_labels: ["analyse des étiquettes de ligne limitée", "header row-label scan limited"],
-  header_bands: ["détection des zones d’en-tête limitée", "header-band detection limited"],
-  header_regions: ["zones d’en-tête incomplètes", "header regions incomplete"],
+  // What a limit of the header reading left out, in the words of a workbook.
+  header_candidate_rows: ["lignes d’en-tête lues en partie", "header rows partly read"],
+  header_scan_cells: ["cellules d’en-tête lues en partie", "header cells partly read"],
+  header_columns: ["colonnes d’en-tête lues en partie", "header columns partly read"],
+  header_row_labels: ["libellés de ligne écartés : trop de colonnes de libellés", "row labels left out: too many label columns"],
+  header_bands: ["zones d’en-tête repérées en partie", "header areas partly found"],
+  header_regions: ["tableaux et fusions lus en partie", "tables and merged cells partly read"],
   header_merge_metadata_unavailable: ["métadonnées des cellules fusionnées indisponibles", "merged-cell metadata unavailable"],
   catalog_refresh_pending: ["index en cours de mise à jour", "index is updating"],
   catalog_build_failed: ["la construction du catalogue a échoué", "catalog build failed"],
@@ -102,6 +103,34 @@ const SEARCH_CAP_LABELS = {
   link_build_time: ["durée de construction des liens atteinte", "link build time limit reached"],
   source_index_incomplete: ["index source incomplet", "source index incomplete"],
   external_facts_rebuild_required: ["reconstruction des liens externes requise", "external-link rebuild required"],
+};
+// The limit behind each of these stops, under its name in `library/status`, with what it counts. The
+// application has no setting for them: the program that runs the server sets them (`catalog_limits`).
+const SEARCH_CAP_LIMITS = {
+  hits: ["hits", "", ""],
+  header_candidate_rows: ["header_candidate_rows", "par feuille", "per sheet"],
+  header_scan_cells: ["header_scan_cells", "par feuille", "per sheet"],
+  header_columns: ["header_columns", "par feuille", "per sheet"],
+  header_row_labels: ["header_row_labels", "par en-tête", "per header"],
+  header_bands: ["header_bands", "par feuille", "per sheet"],
+  header_regions: ["header_regions", "par feuille", "per sheet"],
+  entries_per_workbook: ["entries_per_workbook", "", ""],
+  scan_entries: ["scan_entries", "", ""],
+  numeric_cells_per_workbook: ["numeric_cells_per_workbook", "", ""],
+  text_chars: ["text_chars", "caractères", "characters"],
+  build_seconds: ["build_seconds", "s", "s"],
+  link_build_time: ["build_seconds", "s", "s"],
+  catalog_bytes: ["catalog_bytes", "Mio", "MiB", 1048576],
+  response_bytes: ["response_bytes", "Mio", "MiB", 1048576],
+  query_ms: ["query_ms", "s", "s", 1000],
+  time_budget: ["lineage_ms", "s", "s", 1000],
+  lineage_nodes: ["lineage_nodes", "", ""],
+  node_budget: ["lineage_nodes", "", ""],
+  lineage_depth: ["lineage_depth", "", ""],
+  depth: ["lineage_depth", "", ""],
+  edge_budget: ["lineage_edges", "", ""],
+  workbook_budget: ["lineage_workbooks", "", ""],
+  link_budget: ["lineage_links", "", ""],
 };
 const SEARCH_BUDGET_LABELS = {
   limit: ["cellules", "cells"],
@@ -216,10 +245,18 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
   }, []);
 
   const request = async (path, options = {}) => {
-    const response = await fetch(`${apiBase}${path}`, {
-      ...options,
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    });
+    let response;
+    try {
+      response = await fetch(`${apiBase}${path}`, {
+        ...options,
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+      });
+    } catch (error) {
+      // A request given up on purpose keeps its name: its callers look for it.
+      if (error.name === "AbortError") throw error;
+      // The browser says "Failed to fetch"; the page says what to do.
+      throw new Error(text("Serveur injoignable : vérifiez qu’il est démarré, puis réessayez.", "Server unreachable: check that it is running, then try again."));
+    }
     let data;
     try {
       data = await response.json();
@@ -543,7 +580,7 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
         ...node, nodeId: node.id,
         kindLabel: kindLabel(node.kind), title: `${node.sheet}!${node.address || node.cell || ""}`,
         subtitle: stops || provenanceLabel(node.valueProvenance, english),
-        valueLabel: node.value == null ? text("Aucune valeur enregistrée", "No saved value") : searchText(node.value, english),
+        valueLabel: node.value == null ? text("Sans valeur enregistrée", "No saved value") : searchText(node.value, english),
         tone: stopped ? "boundary" : node.boundaries.length ? "origin" : "",
         original: node,
       };
@@ -788,7 +825,14 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
   const kindLabel = (kind) => searchText(SEARCH_KIND_LABELS[kind] || kind, english);
   const roleLabel = (role) => searchText(SEARCH_ROLE_LABELS[role] || role || text("étiquette", "label"), english);
   const statusLabel = (value) => searchText(SEARCH_STATUS_LABELS[value] || value, english);
-  const capLabel = (value) => searchText(SEARCH_CAP_LABELS[value] || ["limite de traitement atteinte", "processing limit reached"], english);
+  const capLabel = (value) => {
+    const label = searchText(SEARCH_CAP_LABELS[value] || ["limite de traitement atteinte", "processing limit reached"], english);
+    const [name, unit, unitEnglish, scale = 1] = SEARCH_CAP_LIMITS[value] || [];
+    const limit = status?.limits?.[name];
+    if (!Number.isFinite(limit)) return label;
+    const shown = (limit / scale).toLocaleString(english ? "en-US" : "fr-FR", { maximumFractionDigits: 1 });
+    return `${label} (${text("limite du serveur\u00a0:", "server limit:")} ${[shown, english ? unitEnglish : unit].filter(Boolean).join(" ")})`;
+  };
   const friendlyError = (cause) => {
     const message = String(cause?.message || cause || "");
     if (message.includes("query_chars")) return text("La requête est trop longue. Raccourcissez-la puis réessayez.", "The query is too long. Shorten it and try again.");
@@ -857,7 +901,7 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
           });
         }}>{text("Trace détaillée", "Detailed trace")}</a>
       </section>
-      <section className="library-search-controls" aria-label={text("Recherche dans la bibliothèque", "Search the library")}>
+      <section className="library-search-controls" aria-label={text("Requête et portée", "Query and scope")}>
         {intent === "ask" && <>
           <button type="button" className="library-search-return" onClick={() => showIntent("search")}>{text("Retour à la recherche", "Back to search")}</button>
           <AskQuestion key={`${apiScope().toString()}:${askEpoch}`} config={askConfig} initialQuestion={query} draftQuestion={askQuestion} onQuestionChange={setAskQuestion} sourceOptions={revisions} sourceProjectId={apiScope().get("project") || ""} sourceLocked={mode === "revision" || mode === "attachment"} onSourceChange={(value) => changeScope(() => { setProjectId(value); setMode(value ? "project" : "library"); })} request={request} scope={Object.fromEntries(apiScope())} english={english} onRun={setAskRun} onClear={() => { setSearch(null); setSelected(null); setLineage(null); }} onEvidence={(answer, index = 0) => { setSelected(answer.cells[index]); setLineage(answer.lineages[index]); setDirection("upstream"); setExpandedRevision(null); }} />
@@ -923,22 +967,26 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
         <section className="library-results" hidden={intent === "ask"} aria-labelledby="library-results-heading">
           <h3 id="library-results-heading">{text("Résultats", "Results")}</h3>
           {search && <p className={`library-result-coverage ${complete ? "is-complete" : "is-incomplete"}`} role="status">
-            {complete ? text("Recherche complète dans le périmètre et le contenu indexé.", "Search complete for the indexed content in this scope.") : text("Résultats partiels : la recherche a atteint une limite.", "Partial results: the search reached a limit.")}
-            {!!caps.length && <span> {caps.map(capLabel).join(" · ")}</span>}
+            {complete ? text("Recherche complète dans le périmètre et le contenu indexé.", "Search complete for the indexed content in this scope.") : text("Résultats partiels.", "Partial results.")}
+            {/* Each limit that was reached: what it left out, and its value. */}
+            {!!caps.length && <span> {caps.map(capLabel).join(" · ").replace(/^./u, (first) => first.toLocaleUpperCase())}.</span>}
             {search.pagination?.hasMore && <span> {text("D’autres résultats sont disponibles.", "More results are available.")}</span>}
           </p>}
           {search?.trace?.numericMatch && <p className="help library-result-rule">{text("Nombres enregistrés qui s’affichent ainsi, arrondis au nombre de décimales saisi. Ceux qui n’ont pas de libellé indexé sont lus directement dans les classeurs, sans libellé.", "Saved numbers that display this way, rounded to the decimals typed. Those without an indexed label are read straight from the workbooks, without a label.")}</p>}
           {search?.trace?.addressMatch && <p className="help library-result-rule">{text(`Aucun texte ne correspond : cellules situées à l’adresse ${search.trace.addressMatch.address}.`, `No text matches: cells located at address ${search.trace.addressMatch.address}.`)}</p>}
+          {!search && !error && <p className="library-empty">{pending.search ? text("Recherche en cours…", "Searching…") : text("Lancez une recherche : les résultats s’affichent ici.", "Run a search: its results appear here.")}</p>}
           {search && results.length === 0 && <p className="library-empty">{text("Aucun résultat affiché pour cette requête et cette portée.", "No results are displayed for this query and scope.")}</p>}
           {results.slice(0, visibleResultCount).map((hit) => {
             const labels = hit.labels || [];
             const occurrenceState = occurrences[hit.handle];
             const shownOccurrences = occurrenceState?.rows || hit.occurrences || [];
             return <article className={`library-result ${selected?.handle === hit.handle ? "is-selected" : ""}`} key={`${hit.revision?.id}:${hit.kind}:${hit.address}:${hit.sheet}:${hit.entryId || ""}`}>
-              <button type="button" className="library-result-select" onClick={() => selectResult(hit)} aria-label={`${text("Afficher la piste pour", "Show lineage for")} ${hit.filename || ""} ${hit.sheet || ""}!${hit.address || ""}`}>
+              <button type="button" className="library-result-select" onClick={() => selectResult(hit)}>
                 <strong className="library-result-value">{searchText(hit.value, english)}</strong>
                 <span>{revisionLabel({ filename: hit.filename, projectId: hit.revision?.projectId, sha256: hit.revision?.sha256 })}</span>
                 <span>{hit.sheet}{hit.address ? `!${hit.address}` : ""} · {kindLabel(hit.kind)}</span>
+                {/* The name of the button is what it shows, then what it does: speech input finds it by the words on screen. */}
+                <span className="sr-only">{text("Afficher la piste", "Show lineage")}</span>
               </button>
               {hit.formula && <p className="library-evidence">{text("Formule enregistrée\u00a0:", "Saved formula:")} <code>{hit.formula}</code></p>}
               {hit.valueProvenance && <p className="library-evidence">{text("Origine de la valeur\u00a0:", "Value source:")} {provenanceLabel(hit.valueProvenance, english)}{hit.valueProvenance === "saved_cache" && ` · ${text("aucune formule n’a été recalculée", "no formula was recalculated")}`}</p>}
@@ -999,7 +1047,7 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
               <summary>{text("Preuves détaillées par classeur et révision", "Evidence grouped by workbook revision")}</summary>
               {lineageGroups.map((group) => <section key={group.key} className="library-revision-group"><h4>{group.title || text("Révision inconnue", "Unknown revision")}</h4><ul>
                 {group.nodes.map((node) => <li key={node.id}><strong>{lineageNodeLabels.get(node.id)}</strong>
-                  <span>{text("Valeur\u00a0:", "Value:")} {node.value == null ? text("aucune valeur enregistrée", "no saved value") : searchText(node.value, english)} · {provenanceLabel(node.valueProvenance, english)}{node.valueProvenance === "saved_cache" && ` · ${text("aucune formule n’a été recalculée", "no formula was recalculated")}`}</span>
+                  <span>{text("Valeur enregistrée\u00a0:", "Saved value:")} {node.value == null ? text("aucune", "none") : searchText(node.value, english)} · {provenanceLabel(node.valueProvenance, english)}{node.valueProvenance === "saved_cache" && ` · ${text("aucune formule n’a été recalculée", "no formula was recalculated")}`}</span>
                   {node.formula && <span>{text("Formule\u00a0:", "Formula:")} <code>{node.formula}</code></span>}
                   {(node.labels || []).map((label, index) => <span key={`${node.id}:label:${index}`}>{roleLabel(label.role || label.method)} · {label.text} · {label.certainty === "heuristic" || !["table_column", "defined_name"].includes(label.method) ? text("inféré · certitude indicative", "inferred · indicative certainty") : text("déclaré", "declared")}{[label.sourceSheet || label.sheet, label.sourceCell || label.cell].filter(Boolean).length ? ` · ${text("source", "source")} ${[label.sourceSheet || label.sheet, label.sourceCell || label.cell].filter(Boolean).join("!")}` : ""}</span>)}
                 </li>)}

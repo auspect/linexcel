@@ -24,6 +24,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from functools import lru_cache
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,30 @@ _WINDOWS_DEVICE_NAMES = {
     "CONOUT$",
     *(f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"),
 }
+
+
+@lru_cache(maxsize=4)
+def _bundle_version(name: str, modified_ns: int, size: int) -> tuple[bytes, str]:
+    content = (Path(__file__).parent / "assets" / name).read_bytes()
+    return content, f'"{hashlib.sha256(content).hexdigest()[:32]}"'
+
+
+def _bundle(name: str) -> tuple[bytes, str]:
+    """A file of the graph bundle and the validator a browser sends back for it.
+
+    Read again when the file on disk changes, so that a rebuilt bundle is
+    served without restarting the server.
+    """
+    stat = (Path(__file__).parent / "assets" / name).stat()
+    return _bundle_version(name, stat.st_mtime_ns, stat.st_size)
+
+
+def _validator_sent(etag: str, if_none_match: str) -> bool:
+    """Whether the request already holds the representation named by `etag`."""
+    return any(
+        candidate.strip().removeprefix("W/") in {etag, "*"}
+        for candidate in if_none_match.split(",")
+    )
 
 
 def _write(path: Path, value: Any) -> None:
@@ -597,7 +622,7 @@ class TaskStore:
         workbook = self._file(body.get("workbook"))
         workspace_name = body.get("name") or workbook[0]
         if not isinstance(workspace_name, str) or len(workspace_name) > 200:
-            raise APIError(400, "Nom de l’espace invalide")
+            raise APIError(400, "Nom de l’espace de travail invalide")
         refs = body.get("references", [])
         if not isinstance(refs, list) or len(refs) > 32:
             raise APIError(400, "Au plus 32 classeurs de référence")
@@ -1958,9 +1983,19 @@ class WebApp:
                     if path.endswith(".css")
                     else "text/javascript; charset=utf-8"
                 )
-                payload = (
-                    Path(__file__).parent / "assets" / path.rsplit("/", 1)[-1]
-                ).read_bytes()
+                payload, etag = _bundle(
+                    "app-graph.css" if path.endswith(".css") else "app-graph.js"
+                )
+                # The bundle holds nothing of a workbook: a browser may keep it,
+                # and asks each time whether it changed. The page and the API
+                # stay `no-store`.
+                headers = [
+                    *(header for header in headers if header[0] != "Cache-Control"),
+                    ("Cache-Control", "no-cache"),
+                    ("ETag", etag),
+                ]
+                if _validator_sent(etag, environ.get("HTTP_IF_NONE_MATCH", "")):
+                    status, payload = 304, b""
             elif (
                 backup_match := re.fullmatch(
                     r"/api/projects/([a-f0-9]{32})/backup", path

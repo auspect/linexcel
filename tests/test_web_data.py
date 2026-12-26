@@ -198,6 +198,49 @@ def test_datasette_html_and_static_assets_keep_mount_and_escape_source(data_app)
     assert status == 200 and body == b""
 
 
+def test_datasette_pages_take_the_application_colours_and_name_their_filter_fields(
+    data_app,
+):
+    """Datasette writes its buttons in white on #007bff, under the 4.5:1 that
+    WCAG asks of text, and tells its filter fields apart by position only.
+    Each of its pages carries the override of `assets/datasette/base.html`."""
+    app, project, _ = data_app
+    prefix = f"/tools/api/projects/{project}/datasette"
+    for path in ["/", "/source", "/source/sheet_001", "/source/cells"]:
+        status, _, body = request(app, prefix + path)
+        html = body.decode()
+        assert status == 200, path
+        assert "background-color: #145b4b" in html, path
+        assert 'select[name^="_filter_column"]' in html, path
+        assert "Column to filter" in html, path
+
+
+def test_datasette_pages_name_the_sheet_and_describe_it_in_both_languages(data_app):
+    """The title was `sheet_001`, and the description in French whatever the
+    interface spoke. One instance serves both languages: the page holds both,
+    and `base.html` shows the one of the application."""
+    app, project, _ = data_app
+    source = f"/tools/api/projects/{project}/datasette/source"
+    for path, title in [
+        ("/sheet_001", "Data &amp; Source"),
+        ("/cells", "All cells"),
+        ("/source_metadata", "Import metadata"),
+        ("", "Workbook data"),
+    ]:
+        status, _, body = request(app, source + path)
+        page = body.decode()
+        assert status == 200 and f"<h1>{title}</h1>" in page, path
+        told = re.search(
+            r'<div class="metadata-description">(.*?)</div>', page, re.DOTALL
+        )[1]
+        if path:
+            spoken = re.findall(r'<span lang="(\w+)">[^<]+</span>', told)
+            assert spoken == ["fr", "en"], told
+            assert not re.sub(r"<span.*?</span>", "", told).strip(), told
+        else:
+            assert re.fullmatch(r"SHA-256 [0-9a-f]{64}", told.strip()), told
+
+
 def test_native_generated_links_remain_scoped_and_functional(data_app):
     app, project, _ = data_app
     prefix = f"/tools/api/projects/{project}/datasette"

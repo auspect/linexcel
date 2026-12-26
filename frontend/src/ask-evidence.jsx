@@ -60,7 +60,7 @@ function linkedFilename(path) {
 }
 
 function valueText(value, english) {
-  if (value == null) return english ? "no saved value" : "aucune valeur enregistrée";
+  if (value == null) return english ? "none" : "aucune";
   return typeof value === "object" ? JSON.stringify(value) : displayValue(value);
 }
 

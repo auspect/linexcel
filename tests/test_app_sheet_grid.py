@@ -79,6 +79,69 @@ def test_a_long_text_does_not_push_the_values_away(browser, live):
 
 
 @pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        (
+            "en",
+            "Columns B–D, F are hidden in Excel and are not in the grid. "
+            "Rows 2–3 are hidden in Excel and are not in the grid.",
+        ),
+        (
+            "fr",
+            "Colonnes B–D, F masquées dans Excel, absentes de la grille. "
+            "Lignes 2–3 masquées dans Excel, absentes de la grille.",
+        ),
+    ],
+)
+def test_the_grid_says_what_excel_hides(browser, live, language, expected):
+    """The area announced seven columns over a grid that drew three, with a blank
+    strip where the others would be."""
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    for row in range(1, 6):
+        book.active.append([f"{row}{letter}" for letter in "abcdefg"])
+    for column in "BCDF":
+        book.active.column_dimensions[column].hidden = True
+    for row in (2, 3):
+        book.active.row_dimensions[row].hidden = True
+    raw = BytesIO()
+    book.save(raw)
+    page = grid(browser, live, shell.DESKTOP, raw.getvalue(), language)
+    try:
+        playwright.expect(page.locator("#excel-key")).to_have_text(expected)
+        window = page.locator("#excel-window")
+        assert window.locator("thead th").all_inner_texts()[1:] == ["A", "E", "G"]
+        # The frame ends with the last column, but for its own border.
+        beyond = window.evaluate(
+            """frame => frame.getBoundingClientRect().right
+              - frame.querySelector('table').getBoundingClientRect().right"""
+        )
+        assert 0 <= beyond <= 3, beyond
+        assert not page.failures
+    finally:
+        page.close()
+
+
+def test_the_grid_explains_its_sign_only_where_it_uses_it(browser, live):
+    page = grid(browser, live, shell.DESKTOP, build_discrepancy_workbook())
+    try:
+        # Board!B5 is a formula without a saved value; nothing is hidden.
+        cell = page.locator("#excel-window td[data-cell='B5']")
+        playwright.expect(cell).to_have_text("∅")
+        key = page.locator("#excel-key")
+        playwright.expect(key).to_have_text("∅: a formula without a saved value.")
+        page.locator("#data-sheet").select_option(index=1)
+        playwright.expect(cell).not_to_have_text("∅")
+        playwright.expect(key).to_be_hidden()
+        assert not page.failures
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
     ("language", "name"), [("en", "Sheet grid"), ("fr", "Grille de la feuille")]
 )
 def test_the_grid_is_named_for_what_it_shows(browser, live, language, name):

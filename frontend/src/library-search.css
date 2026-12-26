@@ -137,6 +137,8 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   justify-self: start;
   gap: 8px;
   min-height: var(--tap);
+  /* The arrow is drawn 4 px inside its box: 12 px on each side of what is seen. */
+  padding: 4px 12px 4px 8px;
 }
 .library-back svg { flex: none; }
 .library-search-heading p:last-child {
@@ -192,8 +194,9 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   background: var(--warn-tint);
   color: var(--warn);
 }
+/* The lines of a result start where its title and its buttons do. */
 .library-evidence {
-  padding-inline: 4px;
+  padding-inline: 0;
   color: var(--muted);
 }
 .library-file-input {
@@ -408,11 +411,14 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   box-shadow: 0 0 0 2px var(--accent-ring);
 }
 .library-result-select {
+  /* Holds the words kept for a screen reader: without it they would leave the
+     list that scrolls and make the page itself taller. */
+  position: relative;
   display: grid !important;
   justify-items: start;
   width: 100%;
   min-height: var(--tap);
-  padding: 4px !important;
+  padding: 4px 0 !important;
   border: 0 !important;
   background: transparent !important;
   text-align: left;
@@ -469,8 +475,10 @@ body.library-search-active :is(button, input, select, summary, a, h3) {
   gap: 8px;
   margin-top: 10px;
 }
+/* The title is level with the one of the results beside it. */
 .library-section-heading {
   flex-wrap: wrap;
+  align-items: flex-start;
 }
 .library-lineage-controls {
   display: flex;

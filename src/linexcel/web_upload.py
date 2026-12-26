@@ -173,7 +173,7 @@ class UploadStore:
             raise APIError(413, upload_limit_message(self.store.config.max_upload_mb))
         name = body.get("name") or files[0]["name"]
         if not isinstance(name, str) or len(name) > 200:
-            raise APIError(400, "Nom de l’espace invalide")
+            raise APIError(400, "Nom de l’espace de travail invalide")
         # Acquire the owner mutation gate before the global lock. Expired
         # completed attachments also consume the quota, not just upload tails.
         self.store.library.cleanup_expired_attachments(owner)

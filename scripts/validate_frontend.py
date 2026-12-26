@@ -245,7 +245,7 @@ def main():
             page.locator("#search").fill(target)
             page.locator(f'[data-node="{target}"]').first.click()
             page.wait_for_function(
-                "() => !document.querySelector('#graph-recalculate').disabled && document.querySelector('.step-card')",
+                "() => document.querySelector('#graph-recalculate').ariaDisabled !== 'true' && document.querySelector('.step-card')",
                 timeout=1_830_000,
             )
             capture("auto-decomposition", width, height)

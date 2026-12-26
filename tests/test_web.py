@@ -452,6 +452,38 @@ def test_graph_asset_is_packaged_mounted_and_allowlisted(tmp_path):
         app.close()
 
 
+def test_graph_bundle_is_sent_once_then_revalidated(tmp_path):
+    """A browser keeps the bundle and asks whether it changed: it is not sent
+    again on each page load. The page and the API, which can hold workbook
+    content, stay out of every cache."""
+    app = create_app(tmp_path, resolve_user=lambda env: env.get("user"))
+    try:
+        for name in ["app-graph.js", "app-graph.css"]:
+            code, body, headers = request(app, "GET", f"/assets/{name}")
+            assert code == 200 and body
+            assert headers["Cache-Control"] == "no-cache"
+            etag = headers["ETag"]
+            for sent in [etag, f"W/{etag}", f'"other", {etag}', "*"]:
+                code, again, headers = request(
+                    app, "GET", f"/assets/{name}", HTTP_IF_NONE_MATCH=sent
+                )
+                assert (code, again) == (304, b""), sent
+                assert headers["ETag"] == etag
+                assert headers["Cache-Control"] == "no-cache"
+            code, again, _ = request(
+                app, "GET", f"/assets/{name}", HTTP_IF_NONE_MATCH='"other"'
+            )
+            assert code == 200 and again == body
+        css = request(app, "GET", "/assets/app-graph.css")[2]["ETag"]
+        assert css != request(app, "GET", "/assets/app-graph.js")[2]["ETag"]
+        for path in ["/", "/api/config"]:
+            code, _, headers = request(app, "GET", path, HTTP_IF_NONE_MATCH="*")
+            assert code == 200 and headers["Cache-Control"] == "no-store"
+            assert "ETag" not in headers
+    finally:
+        app.close()
+
+
 def test_uploaded_reference_change_never_reuses_old_calculation(app):
     main = Workbook()
     main.active["B1"] = "='[reference.xlsx]Sheet'!A1*2"

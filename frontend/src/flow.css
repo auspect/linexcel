@@ -29,36 +29,47 @@
 .react-flow__node-sheet .flow-card { box-shadow: inset 0 4px 0 var(--ink-2); }
 :is(.react-flow__node-cellGroup, .react-flow__node-formulaGroup) .flow-card { border-style: double; border-width: 3px; }
 .flow-card.outside { border-style: dashed; background: var(--surface-2); }
-.flow-card.focus { border-color: var(--accent); background: var(--accent); color: #fff; }
+.flow-card.focus { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .flow-card.focus :is(.flow-kind, .flow-subtitle) { color: inherit; }
 .flow-card.is-selected { outline: 2px solid var(--accent); outline-offset: 3px; }
 .flow-mobile-status { display: none; }
 .flow-edge-label { position: absolute; padding: 1px 4px; border: 1px solid var(--line); border-radius: var(--r-xs); background: var(--surface); color: var(--ink-2); font: 400 var(--fs-meta) var(--font-ui); pointer-events: none; }
-.react-flow__edge-path { stroke: #748c80; stroke-width: 1.7; }
+.react-flow__edge-path { stroke: var(--line-contrast); stroke-width: 1.7; }
 /* The library's focus stroke, whose layered default would lose to the rule above. */
 .react-flow__edge:is(.selected, .selectable:focus) .react-flow__edge-path { stroke: var(--xy-edge-stroke-selected, var(--xy-edge-stroke-selected-default)); }
 .react-flow__edge.membership path { stroke-dasharray: 6 4; }
 .react-flow__edge-text { fill: var(--ink-2); font: 500 var(--fs-meta) var(--font-ui); font-variant-numeric: tabular-nums; }
 .react-flow__edge-textbg { fill: var(--surface); }
-.react-flow__handle { width: 6px; height: 6px; border: 0; background: #748c80; }
-.react-flow__attribution { font-size: 10px; }
-.react-flow__minimap { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-md); }
+.react-flow__handle { width: 6px; height: 6px; border: 0; background: var(--line-contrast); }
+/* What floats over the canvas keeps one inset, 8 px: the zoom buttons, the key and the credit
+   end on one line, and the map stands on the same edge as the credit. */
+/* The credit of the library, in the smallest size of the scale; its link is a 24 px target. */
+.react-flow__attribution { margin: 8px; padding: 0; border-radius: var(--r-xs); font-size: var(--fs-meta); }
+.react-flow__attribution a { display: block; padding: 3px 6px; }
+/* The map stands above the credit, 24 px tall in the same corner. */
+.react-flow__minimap { overflow: hidden; margin: 8px 8px 36px; border: 1px solid var(--line); border-radius: var(--r-md); }
 .react-flow__minimap svg { width: 100%; height: 100%; }
-.react-flow__controls { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: none; }
+.react-flow__controls { overflow: hidden; margin: 8px; border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: none; }
 .react-flow__controls .react-flow__controls-button { display: flex; width: 32px; height: 32px; min-height: 0; padding: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--surface); color: var(--ink-2); }
 .react-flow__controls .react-flow__controls-button:last-child { border-bottom: 0; }
 .react-flow__controls .react-flow__controls-button:hover { color: var(--ink); }
 .react-flow__controls.horizontal .react-flow__controls-button { border-bottom: 0; border-right: 1px solid var(--line); }
 .react-flow__controls.horizontal .react-flow__controls-button:last-child { border-right: 0; }
-.react-flow__panel.graph-breadcrumb-panel { top: 8px; left: 0; z-index: 6; max-width: calc(100% - 20px); margin: 0 10px; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.react-flow__panel.graph-breadcrumb-panel { top: 8px; left: 0; z-index: 6; max-width: calc(100% - 16px); margin: 0 8px; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
 .react-flow__panel.graph-breadcrumb-panel:not(:has(#graph-breadcrumbs:not([hidden]) :is(button, select))) { padding: 0; border-color: transparent; background: none; }
 #graph-breadcrumbs { flex-wrap: nowrap; gap: 0; max-width: 100%; color: var(--muted); }
 #graph-breadcrumbs button { display: block; min-width: 0; max-width: 190px; min-height: 28px; padding: 0 6px; overflow: hidden; border-color: transparent; background: transparent; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
 #graph-breadcrumbs button[aria-current="page"] { opacity: 1; color: var(--ink); font-weight: 600; }
 #graph-ancestors { width: 48px; min-width: 48px; min-height: 28px; padding: 4px; border-color: transparent; }
-/* Bottom left, clear of the zoom controls and of the map of the graph on the right. */
-.react-flow__panel.graph-status-panel { left: 48px; bottom: 0; max-width: calc(100% - 60px); margin: 6px; pointer-events: none; }
-.react-flow:has(.react-flow__minimap) .react-flow__panel.graph-status-panel { max-width: calc(100% - 283px); }
-.react-flow.flow-portrait .react-flow__panel.graph-status-panel { left: 0; bottom: 64px; max-width: calc(100% - 12px); }
-.react-flow.flow-portrait:has(.react-flow__minimap) .react-flow__panel.graph-status-panel { max-width: calc(100% - 235px); }
-.graph-status-panel :is(.notice, .help, .graph-legend) { margin: 2px 0; padding: 4px 8px; border: 0; border-radius: var(--r-xs); background: rgb(255 255 255 / 0.92); color: var(--ink-2); font-size: var(--fs-meta); }
+/* Bottom left, clear of the zoom buttons (34 px wide) and of the map of the graph on the
+   right. Its lines keep 2 px of margin: with 6 px here, the last one ends 8 px from the edge.
+   In a narrow canvas the buttons lie in a row and the panel stands above them, and the map
+   is smaller (flow.jsx). */
+.react-flow__panel.graph-status-panel { left: 50px; bottom: 6px; max-width: calc(100% - 58px); margin: 0; pointer-events: none; }
+.react-flow:has(.react-flow__minimap) .react-flow__panel.graph-status-panel { max-width: calc(100% - 266px); }
+.react-flow.flow-portrait .react-flow__panel.graph-status-panel { left: 8px; bottom: 44px; max-width: calc(100% - 16px); }
+.react-flow.flow-portrait:has(.react-flow__minimap) .react-flow__panel.graph-status-panel { max-width: calc(100% - 144px); }
+/* The key is the lowest line of the panel, level with the credit in the right
+   corner: where the canvas is narrow it wraps before the credit, not under it. */
+.react-flow:not(.flow-portrait) .graph-status-panel .graph-legend { max-width: calc(var(--graph-stage-width, 100vw) - 136px); }
+.graph-status-panel :is(.notice, .help, .graph-legend) { margin: 2px 0; padding: 4px 8px; border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--surface) 92%, transparent); color: var(--ink-2); font-size: var(--fs-meta); }
