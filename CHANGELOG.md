@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   3.11.0 to 3.11.4 got `soupsieve` 2.10 through it, a version with three known
   denial-of-service flaws whose fixes need Python 3.11.5. The other extras and
   the minimum Python, 3.11, are unchanged.
+- The dependencies locked in this repository are taken seven days after their
+  release, so that a malicious one has time to be found. A security fix can pass
+  sooner, after review. What `pip install linexcel` installs is unchanged.
 
 ## [2.0.0] — 2026-12-17
 

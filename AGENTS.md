@@ -65,6 +65,7 @@ without it; when a rule here is broken anyway, fix the check.
 | Every test file that drives a browser runs in the CI job `viewer-browser`, at both speeds, and the command above lists the same files | `tests/test_check_gates.py::test_every_browser_test_runs_in_the_browser_job` | `uv run pytest tests/test_check_gates.py` |
 | Published `llms.txt` mirrors `mkdocs.yml` nav, every link and internal `.md` link resolves, no `:::` stubs remain and every CLI command/flag matches `linexcel.cli` | `llms` gate (`scripts/verify_llms.py`), `tests/test_llms_gate.py`, CI `docs` job and `docs.yml` | `uv run python scripts/check.py llms` |
 | The published skill (`skills/linexcel`) names only commands, options and MCP tools that exist, its examples run as written, and it stays within 500 tokens with CRLF line endings; its evaluation graders refuse wrong answers, and linexcel finds the answers the tasks expect. After a change to the skill, `evals/linexcel/scripts/run_evals.py offline` counts its tokens again: it needs waza and calls no model | `tests/test_agent_skill.py` | `uv run pytest tests/test_agent_skill.py` |
+| A dependency is locked seven days after its release, in Python, npm and the actions; a Python release let past sooner names the advisory it fixes (the steps are in `[tool.uv]` of `pyproject.toml` and in `frontend/.npmrc`) | `tests/test_dependency_cooldown.py`; `uv sync --locked` fails in CI when `uv.lock` was made without the rule | `uv run pytest tests/test_dependency_cooldown.py` |
 
 # Formualizer
 

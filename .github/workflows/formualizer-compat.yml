@@ -64,7 +64,9 @@ jobs:
 
       - name: Upgrade Formualizer to the latest stable release
         if: matrix.channel == 'latest'
-        run: uv sync --upgrade-package formualizer
+        # The newest release on purpose, without the seven days of pyproject.toml:
+        # this job has no secret, a read-only token, and throws its lock away.
+        run: uv sync --upgrade-package formualizer --exclude-newer-package formualizer=false
 
       - name: Record the selected Formualizer version
         if: always()
