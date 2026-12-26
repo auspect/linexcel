@@ -348,7 +348,7 @@ def test_group_membership_counts_null_evidence_and_current_pin_confirmation(
             page.locator(".library-revision-navigation button[aria-pressed=true]")
         ).to_contain_text("reader.xlsx")
         assert (
-            "aucune valeur enregistrée"
+            "Valeur enregistrée\u00a0: aucune"
             in page.locator(".library-accessible-graph").inner_text()
         )
         assert (

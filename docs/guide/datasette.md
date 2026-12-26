@@ -13,8 +13,14 @@ and move through the result pages. The interface also provides JSON and CSV expo
 selected data. Datasette is included in the normal installation; it does not
 require an AI provider or a second server process.
 
+The page of a table has the name of its sheet as title, and its words follow the
+language of the interface. Two things stay as Datasette writes them: the operators
+that are SQL words (`like`, `glob`, `date`) and the SQL definition of a table. What
+the workbook holds, column names, sheet names and values, is never translated.
+
 Each worksheet normally has a grid table named `sheet_001`, `sheet_002`, and
-so on, in workbook order. Column names are Excel letters rather than guessed
+so on, in workbook order: these names stand in the addresses and in the exports.
+Column names are Excel letters rather than guessed
 headers. The `row` key is the original Excel row number, so gaps remain gaps.
 Only rows containing imported source cells with provenance from this workbook
 are present. Blank dependency placeholders synthesized for the graph are excluded.
@@ -32,10 +38,14 @@ Each column keeps the width set in the workbook, with two exceptions: it is at
 least 88 pixels wide, and it widens until its numbers and dates are whole. A
 free text widens it to 240 pixels at most.
 
+The columns and rows that Excel hides are not in the grid. A line above it names
+them, for example "Columns D–G are hidden in Excel and are not in the grid."
+
 Common decimal, grouping, currency, accounting, percentage and numeric date/time
 formats have an explicit formatter status. A complex or unsupported format displays the raw
 value and is counted in the notice below the grid. A missing formula cache is
-shown as `∅`; selecting that cell explains the missing saved value. Empty strings
+shown as `∅`, which the line above the grid explains when the area has one;
+selecting that cell explains the missing saved value. Empty strings
 and actual blanks remain distinct in the cell detail. Select cells with a click
 or use the arrow keys, Home/End and Ctrl+Home/End to read their raw value, number
 format and source formula. Datasette's `cells` table retains the fuller source

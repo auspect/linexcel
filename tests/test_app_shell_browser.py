@@ -40,9 +40,9 @@ def browser():
         instance.close()
 
 
-@pytest.fixture
-def live(tmp_path):
-    app = create_app(tmp_path / "data", resolve_user=lambda env: "alice")
+def serve(folder):
+    """The application on a real server with its data in `folder`, and an upload."""
+    app = create_app(folder / "data", resolve_user=lambda env: "alice")
 
     class Server(ThreadingMixIn, WSGIServer):
         daemon_threads = True
@@ -84,6 +84,11 @@ def live(tmp_path):
     thread.join(5)
     server.server_close()
     app.close()
+
+
+@pytest.fixture
+def live(tmp_path):
+    yield from serve(tmp_path)
 
 
 def reads(locator, text, timeout=5000):
@@ -321,7 +326,7 @@ def open_rail(page):
 
 
 @pytest.mark.parametrize("size", VIEWPORTS)
-def test_the_rail_lists_problems_and_labelled_results_and_opens_each(
+def test_the_rail_lists_problems_and_labeled_results_and_opens_each(
     browser, live, size
 ):
     _, url, upload = live
@@ -333,7 +338,7 @@ def test_the_rail_lists_problems_and_labelled_results_and_opens_each(
         reads(problems, "Growth on last year")
         reads(problems, "Forecast")
         results = page.locator("#rail-results")
-        reads(results, "Labelled results")
+        reads(results, "Labeled results")
         reads(results, "Net revenue")
         reads(results, "EBITDA")
         reads(results, "at least as often as they are read")
@@ -341,7 +346,7 @@ def test_the_rail_lists_problems_and_labelled_results_and_opens_each(
         growth = problems.locator("[data-rail-node='Model!B4']")
         reads(growth, "Model")
         reads(results.locator("[data-rail-node='Summary!B3']"), "Summary")
-        # Summary reads Model: its totals are steps, not labelled results.
+        # Summary reads Model: its totals are steps, not labeled results.
         assert "Total revenue" not in results.inner_text()
 
         results.get_by_role("button").filter(has_text="EBITDA").press("Enter")
@@ -360,15 +365,15 @@ def test_the_rail_lists_problems_and_labelled_results_and_opens_each(
 
 
 def choose_in_rail(page, cell, result):
-    """Open a labelled result from the rail, and wait until no task is left.
+    """Open a labeled result from the rail, and wait until no task is left.
 
     The page is rendered as a whole when a task ends, and that marks any cell.
     """
     page.locator(f"#rail-results [data-rail-node='{cell}']").click()
     reader = page.locator("#graph-preview")
     reads(reader, f"Selected cell · {cell}")
-    reads(reader, f"Linexcel result · {result}", timeout=20000)
-    reads(page.locator("#stats"), "0 active operation(s)", timeout=20000)
+    reads(reader, f"Linexcel result: {result}", timeout=20000)
+    reads(page.locator("#stats"), "0 active operations", timeout=20000)
 
 
 def marks_only(page, cell):
@@ -397,6 +402,28 @@ def test_the_rail_marks_a_cell_chosen_again(browser, live):
         page.close()
 
 
+def test_a_cell_of_both_lists_is_marked_once(browser, live):
+    """EBITDA is a result to read, and once calculated a cell to check: its two
+    rows were marked, as if two cells were chosen."""
+    _, url, upload = live
+    project = upload("model.xlsx", model_bytes())
+    page = open_page(browser, url, query=f"lang=en&project={project['id']}")
+    marked = page.locator("#rail-index [aria-current]")
+    try:
+        choose_in_rail(page, "Summary!B3", 210)
+        to_check = page.locator("#rail-discrepancies [data-rail-node='Summary!B3']")
+        playwright.expect(to_check).to_be_visible(timeout=20000)
+        # The row that was pressed keeps the mark; then the other one takes it.
+        for part in ("#rail-results", "#rail-discrepancies"):
+            row = page.locator(f"{part} [data-rail-node='Summary!B3']")
+            row.click()
+            playwright.expect(row).to_have_attribute("aria-current", "true")
+            playwright.expect(marked).to_have_count(1)
+        assert not page.failures
+    finally:
+        page.close()
+
+
 def test_the_rail_marks_a_calculated_cell_after_a_reload(browser, live):
     """The cell the workbook opens on: its neighbourhood comes with the page."""
     _, url, upload = live
@@ -415,12 +442,26 @@ def test_the_rail_marks_a_calculated_cell_after_a_reload(browser, live):
         # The sheet map is the last thing that opening a workbook renders.
         sheets = page.locator(".react-flow__node")
         playwright.expect(sheets).to_have_count(2, timeout=20000)
-        reads(page.locator("#stats"), "0 active operation(s)")
+        reads(page.locator("#stats"), "0 active operations")
         choose_in_rail(page, "Summary!B1", 4)
         marks_only(page, "Summary!B1")
         assert not page.failures
     finally:
         page.close()
+
+
+# The lines of a row of the rail, and how many of its dots are inside the part
+# of it that is drawn.
+DOTS = """row => {
+  const cut = parseFloat(/inset\\(0px 0px 0px ([\\d.]+)px\\)/
+    .exec(getComputedStyle(row).clipPath)[1]);
+  const edge = row.getBoundingClientRect().left + cut;
+  const parts = [...row.children].map(part => part.getBoundingClientRect());
+  return {
+    lines: new Set(parts.map(part => Math.round(part.top))).size,
+    seen: parts.filter(part => part.left >= edge - 1).length,
+  };
+}"""
 
 
 @pytest.mark.parametrize("language", ["en", "fr"])
@@ -432,6 +473,16 @@ def test_a_rail_line_shows_the_whole_reason_and_sheet(browser, live, language):
         line = page.locator("#rail-discrepancies [data-rail-node='Summary!B5'] small")
         reads(line, {"en": "No saved value", "fr": "Sans valeur enregistrée"}[language])
         reads(line, "Summary")
+        # The title covers a cell without a saved value, which is no discrepancy.
+        title = {"en": "Cells to check", "fr": "Cellules à vérifier"}[language]
+        reads(page.locator("#rail-discrepancies h3"), title)
+        # Where the two do not fit on one line, the dot between them goes: the
+        # part that holds it is cut off at the start of a line.
+        page.add_style_tag(content=".rail-row > small { width: 150px }")
+        wrapped = line.evaluate(DOTS)
+        assert wrapped["lines"] == 2 and wrapped["seen"] == 0, wrapped
+        page.add_style_tag(content=".rail-row > small { width: 300px }")
+        assert line.evaluate(DOTS) == {"lines": 1, "seen": 1}
         cut = """root => [root, ...root.querySelectorAll('*')]
             .filter(e => e.scrollWidth > e.clientWidth && e.clientWidth)
             .map(e => e.textContent)"""
@@ -485,7 +536,7 @@ def test_a_scan_that_was_cut_is_never_an_all_clear(
         for part in ("#rail-discrepancies", "#rail-results"):
             reads(page.locator(part), read)
             text = page.locator(part).inner_text()
-            for wrong in ("No saved error", "Aucune erreur", "No labelled", "Aucune f"):
+            for wrong in ("No saved error", "Aucune erreur", "No labeled", "Aucune f"):
                 assert wrong not in text
             assert not re.search(r"\b0 (of|sur)\b", text), text
     finally:
@@ -652,7 +703,7 @@ def test_nothing_of_the_seven_former_tabs_is_out_of_reach(browser, live, size):
         ]:
             reads(health, text)
         sheet = health.locator(".diagnostic-sheet").filter(has_text="Summary")
-        reads(sheet, "3 Formulas")
+        reads(sheet, "3 formulas")
         sheet.get_by_role("button", name="Explore this sheet").click()
         expect(page.locator("#sheet-filter")).to_have_value("Summary")
         expect(rows.first).to_be_visible()

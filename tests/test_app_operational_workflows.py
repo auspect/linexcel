@@ -211,7 +211,7 @@ def test_session_fragment_consumed_and_health_never_generates(app):
                     "storage": {
                         "status": "ready",
                         "usedBytes": 1024,
-                        "quotaBytes": 1048576,
+                        "quotaBytes": 200 * 2**30,
                     },
                     "ai": {"status": "disabled", "visionCapability": "not_probed"},
                     "libreoffice": {
@@ -228,6 +228,8 @@ def test_session_fragment_consumed_and_health_never_generates(app):
     page.locator("#health-status").get_by_text("Stockage", exact=True).wait_for()
     assert "PATH" in page.locator("#health-status").inner_text()
     assert "non testée" in page.locator("#health-status").inner_text()
+    # In the unit of the storage line and of the memory field.
+    assert "< 0,1 Go sur 200 Go" in page.locator("#health-status").inner_text()
     # The graph of the workbook may be built; nothing is calculated or generated.
     started = [sent["operation"] for path, sent in requests if path.endswith("/tasks")]
     assert set(started) <= {"build_graph"}
@@ -270,6 +272,10 @@ def test_current_capability_registry_is_localized_without_legacy_refusals(app):
     page.locator("#ui-language").select_option("en")
     assert "static computed definitions" in page.locator("#diagnostics").inner_text()
     assert "Recorded UTC clock" in page.locator("#diagnostics").inner_text()
+    # A limit starts with a capital, as in French.
+    limits = page.locator("#diagnostics .diagnostic-sheet li").all_text_contents()
+    assert "Empty data regions" in limits, limits
+    assert all(limit[0].isupper() for limit in limits), limits
     assert (
         "parity with native Excel is not established"
         in page.locator("#diagnostics").inner_text()

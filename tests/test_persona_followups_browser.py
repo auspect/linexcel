@@ -219,7 +219,7 @@ def test_range_and_uncached_formula_cards_say_what_they_hold(browser, live_libra
         # A range has no value of its own: "Not available" read as a failure.
         assert cards["Summary!B2:B4"] == ["3 cellules · sans valeur propre", ""]
         # openpyxl saves no cached result for a formula.
-        assert cards["Summary · B6"][1] == "Aucune valeur enregistrée"
+        assert cards["Summary · B6"][1] == "Sans valeur enregistrée"
         page.locator("#ui-language").select_option("en")
         page.wait_for_function(
             """() => document.querySelector('#graph-canvas')._flow.getNodes()

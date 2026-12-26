@@ -13,7 +13,7 @@ the result beside the dependency cells.
 - `calc-dependencies` lists the dependency cells with their own values.
 - `calc-task` records the calculation as a completed operation.
 - `calc-from-list` reaches the same cell from the list of cells.
-- `calc-from-rail` reaches a cell from the discrepancies or the labelled results.
+- `calc-from-rail` reaches a cell from the cells to check or the labeled results.
 
 ## How to get to it (user POV)
 
@@ -22,7 +22,7 @@ the result beside the dependency cells.
 - In the `Lineage` view, choose `Cell list`, search or filter by sheet, choose
   a cell.
 - In the `Health` view, choose `Explore this sheet`, then choose a cell.
-- Choose a line of `Discrepancies & errors` or `Labelled results` beside the views
+- Choose a line of `Cells to check` or `Labeled results` beside the views
   (`Index` first on a narrow screen).
 - Click a node on the graph canvas.
 - Choose `Recalculate` on an already selected cell.
@@ -50,7 +50,7 @@ with these steps in order.
   `wait #graph-calculation-steps .step-card` and `wait-tasks`. No click on
   `Recalculate` is needed.
 - **Result.** Steps
-  `expect-text #graph-preview :: Linexcel result · 816668.1`,
+  `expect-text #graph-preview :: Linexcel result: 816668.1`,
   `expect-text #graph-preview :: Saved cache: Not available` and
   `expect-text #graph-preview :: Comparison unknown`. The value equals the one
   `linexcel analyze` reports for the same cell.
@@ -61,7 +61,8 @@ with these steps in order.
   and `shot calculation`.
 - **Second view.** The operation is recorded. Steps `click #tab-health`,
   `expect-text #task-list :: Targeted recalculation`,
-  `expect-text #task-list :: Summary!C10 · Completed`, `text tasks :: #task-list`.
+  `expect-text #task-list :: Summary!C10`, `expect-text #task-list :: Completed`,
+  `text tasks :: #task-list`.
 - **List entry.** Run a second session,
   `ctl browser --run <run> --open app --name calc-list`, with steps
   `click #graph-list-mode`, `fill #search :: Summary!C10`,

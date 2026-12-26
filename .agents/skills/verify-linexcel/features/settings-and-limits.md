@@ -26,7 +26,7 @@ by a limit names the setting that changes it.
 
 - `Settings` in the header, an icon on a narrow screen. It opens on the section shown last, `Operation limits` at
   first.
-- In the open `Import a workbook` form, the line `Limits: 60 min · 120 s · …`
+- In the open `Import a workbook` form, the line `Import limits: 60 min · … GB of memory`
   above `Import`, then `Change`.
 - In the dialog, the sections `Operation limits`, `AI documentation`,
   `Backup and recovery` and `Feature availability`: a side list.
@@ -55,10 +55,11 @@ steps in order.
   `expect-text #settings-limits :: Operation limits`, `aria settings :: #settings`
   and `shot settings-limits`. Then `press Escape` and `expect-hidden #settings`.
 - **Open from the limits line.** Steps `click #workbook-switch`,
-  `expect-text .limits-line :: Limits: 60 min`,
-  `expect-text .limits-line :: 120 s`, `shot import-limits`,
+  `expect-text .limits-line :: Import limits: 60 min`,
+  `expect-text .limits-line :: GB of memory`, `shot import-limits`,
   `click #limits-edit` and
-  `expect-text #settings [aria-current='true'] :: Operation limits`.
+  `expect-text #settings [aria-current='true'] :: Operation limits`. The section
+  sums up its three values: `expect-text #settings-limits-state :: 120 s`.
 - **Refuse a value.** Steps `fill #limit-memory-gb :: 999`,
   `press #limit-memory-gb :: Tab` and
   `expect-text #limit-memory-gb-error :: choose a value from 0.5 to`. The
@@ -68,8 +69,10 @@ steps in order.
   `expect-value #limit-targeted-seconds :: 120` and
   `expect-hidden #limit-memory-gb-error`.
 - **Change a limit.** Steps `fill #limit-targeted-seconds :: 1`,
-  `click #settings-done` and `expect-text .limits-line :: 60 min`, then
-  `expect-text .limits-line :: 1 s`.
+  `press #limit-targeted-seconds :: Tab`,
+  `expect-text #settings-limits-state :: 60 min · 1 s`, then
+  `click #settings-done`. The line of the import names the two limits an import
+  has, and does not change.
 - **Read a limit failure.** Steps `click #workbooks-close`, `click #graph-list-mode`,
   `fill #search :: Summary!C6`, `expect-count #node-list [data-node] :: 1`,
   `click #node-list [data-node='Summary!C6']`, `wait-tasks`, `click #tab-health`,
@@ -81,7 +84,7 @@ steps in order.
 - **Second view of the storage.** Steps `click #settings-open`,
   `click #settings [data-settings='health']`, `click #health-check`,
   `expect-text #health-status :: Storage` and `text health :: #health-status`.
-  The storage check lists the same usage and quota in MiB.
+  The storage check gives the usage and the quota as the meter does, in GB.
 
 ## Gotchas
 
@@ -96,11 +99,14 @@ steps in order.
 - A cell already calculated at this revision reuses its result: no task starts
   and nothing fails. Use a cell no other recipe selected.
 - With the two fixtures the storage line reads `< 0.1 GB of … GB`. It changes
-  visibly only when gigabytes move, so compare it with the health check rather
-  than before and after a deletion.
-- A 1 s targeted recalculation fails because the isolated worker takes longer
-  than that to start. A recipe that needs a successful calculation afterwards
-  must put the advised values back first.
+  visibly only when gigabytes move: to see a deletion, read the MiB of the limits
+  line under Diagnostics, in the `Health` view.
+- A 1 s targeted recalculation fails when the isolated worker takes longer than
+  that to start. On a fast machine it can end in time (0.7 to 0.8 s measured on
+  2026-12-25): the operation reads `Completed` and there is no limit failure to
+  read. `tests/test_app_captures_browser.py::test_limit_failures_read_in_english`
+  holds the sentence at any speed. A recipe that needs a successful calculation
+  afterwards must put the advised values back first.
 - Windows PowerShell 5.1 passes non-ASCII step text to Python mangled (`é`
   arrives as `?`), so these steps assert ASCII fragments. In Git Bash the full
   sentences work.

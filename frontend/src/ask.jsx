@@ -10,7 +10,7 @@ const failures = {
   invalid_or_unavailable_tool_provider: ["Le modèle est indisponible ou a envoyé un appel d’outil invalide.", "The model is unavailable or sent an invalid tool call."],
   invalid_source_handle: ["Le modèle a utilisé une référence de cellule qui n’a pas été renvoyée par les outils. Relancez la question.", "The model used a cell reference that was not returned by the tools. Ask again."],
   scope_or_source_changed: ["La portée ou une révision a changé. Relancez la question.", "The scope or a revision changed. Ask again."],
-  cancelled: ["Question annulée.", "Question cancelled."],
+  cancelled: ["Question annulée.", "Question canceled."],
   interrupted: ["Question interrompue au redémarrage.", "Question interrupted by a restart."],
 };
 // Budget stops end a search early; they never establish that the answer is absent.
@@ -246,7 +246,7 @@ export function AskQuestion({ request, scope, english, onRun, onEvidence, onClea
       {answer.computation && <article className="library-calculation" data-node-id={answer.computation.id}><h4>{text("Calculé par linexcel pour cette réponse, présent dans aucun classeur", "Calculated by linexcel for this answer, present in no workbook")}</h4><p>{operationNames[answer.computation.op]?.[english ? 1 : 0]} · {answer.computation.error ? text("Calcul indisponible : vérifiez les valeurs et erreurs des opérandes.", "Calculation unavailable: check operand values and errors.") : displayValue(answer.computation.value)}{!answer.computation.error && answer.computation.operands.some(cell => cell.formula) ? text(" · à partir de valeurs enregistrées, non recalculées", " · from saved values, not recalculated") : ""}</p><p>{text("Opérandes\u00a0:", "Operands:")} {answer.computation.operands.map(cell => `${cell.filename} · ${cell.sheet}!${cell.address}`).join(" ; ")}</p><p>{text("Un calcul valide ne prouve pas qu’il répond à la question.", "Valid arithmetic does not prove that it answers the question.")}</p><CalculationReceipt receipt={answer.computation.receipt} english={english} /></article>}
       {answer.cells.map((cell, index) => <article className="library-ask-cell" key={cell.handle}>
         <strong>{cell.filename} · {cell.sheet}!{cell.address}</strong><small>{cell.revision.projectId.slice(0, 8)} · {cell.revision.sha256.slice(0, 8)}</small>
-        <span>{text("Valeur enregistrée\u00a0:", "Saved value:")} {cell.value == null ? text("aucune valeur enregistrée", "no saved value") : displayValue(cell.value)}</span>
+        <span>{text("Valeur enregistrée\u00a0:", "Saved value:")} {cell.value == null ? text("aucune", "none") : displayValue(cell.value)}</span>
         <span>{text("Provenance\u00a0:", "Provenance:")} {sourceProvenanceLabel(cell, english)}</span>
         {cell.formula && <code>{cell.formula}</code>}
         {(cell.labels || []).map((label, i) => <span key={i}>{label.text} · {label.sourceSheet || label.sheet}!{label.sourceCell || label.cell} · {(labelNames[label.method] || ["contexte inféré, à vérifier", "inferred context, to verify"])[english ? 1 : 0]}</span>)}

@@ -12,6 +12,7 @@ from graph_test_helpers import (
     open_captures,
     open_project,
     open_settings,
+    wait_until,
 )
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -422,6 +423,80 @@ def test_new_completed_capture_is_loaded_after_cached_gallery_reentry(browser):
             "New gallery", exact=True
         ).wait_for()
         assert reads == ["GET", "GET"]
+        assert errors == []
+    finally:
+        page.close()
+
+
+IMAGE = "document.querySelector('#capture-selected figure img')"
+
+
+def test_a_capture_drawn_twice_before_its_image_loads_keeps_its_scroll(browser):
+    """A capture drawn again gets its scroll back once its image has loaded. A
+    second redraw before that load read zero from the image not yet loaded,
+    and the capture went back to its top: two operations that ended a few
+    milliseconds apart were enough."""
+    page = browser.new_page()
+    capture = _capture("shots", result=_images("Data"))
+    running = {"id": "busy", "operation": "export_html", "status": "running"}
+    blank = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'/>"
+    checks, held, holding = [], [], [False]
+
+    def progress(route, task_id):
+        # A step further at each check: the page draws its operations again.
+        checks.append(task_id)
+        task = {**running, "progress": {"fraction": len(checks) / 10}}
+        route.fulfill(json={"task": task})
+
+    def image(route):
+        if holding[0]:
+            held.append(route)
+        else:
+            # Asked again at each redraw, as the images of the server are.
+            route.fulfill(
+                body=blank,
+                content_type="image/svg+xml",
+                headers={"Cache-Control": "no-store"},
+            )
+
+    try:
+        page.clock.install()
+        _, errors = _route_app(
+            page, [{"id": "p", "name": "Workbook"}], {"p": [capture, running]}, progress
+        )
+        page.route("**/images/**", image)
+        open_captures(page)
+        page.wait_for_function(
+            "() => document.querySelector('#capture-selected figure img')"
+            ".naturalWidth > 0"
+        )
+        page.add_style_tag(
+            content="#capture-selected figure{max-height:100px}"
+            "#capture-selected figure img{min-height:1000px}"
+        )
+        page.wait_for_function(
+            """() => {
+                const figure = document.querySelector('#capture-selected figure');
+                figure.scrollTop = 250;
+                return figure.scrollTop === 250;
+            }"""
+        )
+        holding[0] = True
+        for _ in range(2):
+            # A check of the operation that runs, and the redraw that follows.
+            page.evaluate(f"{IMAGE}.dataset.drawn = 'before'")
+            page.clock.run_for(2000)
+            page.wait_for_function(f"() => !{IMAGE}.dataset.drawn")
+        # The image of both redraws is still on its way.
+        wait_until(page, lambda: len(held) >= 1)
+        assert page.evaluate(f"{IMAGE}.complete") is False
+        holding[0] = False
+        for route in held:
+            route.fulfill(body=blank, content_type="image/svg+xml")
+        page.wait_for_function(
+            "() => document.querySelector('#capture-selected figure').scrollTop === 250"
+        )
+        assert checks == ["busy", "busy"]
         assert errors == []
     finally:
         page.close()

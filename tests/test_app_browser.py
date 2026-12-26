@@ -159,7 +159,7 @@ def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
             page.locator("#node-back-list").click()
         page.locator("[data-node='Budget!A1']").click()
         page.wait_for_function(
-            "document.querySelector('#graph-recalculate').disabled === false"
+            "document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         # Repeated access reuses the immutable revision's completed result.
         assert len(operations) == 1
@@ -201,7 +201,7 @@ def test_lazy_selection_mounted_api_and_tab_boundaries(browser, viewport):
         page.locator("[data-node='Budget!A1']").click()
         page.locator("#graph-recalculate").click()
         page.wait_for_function(
-            "document.querySelector('#graph-recalculate').disabled === false"
+            "document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         assert operations[-1]["force"] is True
         open_captures(page)
@@ -899,7 +899,7 @@ def test_gallery_opt_in_ai_safe_previews_patterns_and_sheet_focus(browser, viewp
         page.locator(".pattern-card summary").click()
         page.locator('.pattern-card [data-related="Deals!A2"]').click()
         page.wait_for_function(
-            "() => !document.querySelector('#graph-recalculate').disabled"
+            "() => document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         open_ai(page)
         page.locator("#graph-ai [data-ai-start]").click()
@@ -1162,7 +1162,7 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
         calculation = page.locator("#graph-panel-calculation")
         page.wait_for_function(
             "() => document.querySelector('#graph-calculation-steps .step-card') "
-            "&& !document.querySelector('#graph-recalculate').disabled"
+            "&& document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         assert calculation.is_visible()
         assert "AI" not in calculation.inner_text()
@@ -1176,7 +1176,7 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
         result["steps"][0]["calculatedValue"] = "Formule"
         page.locator("#graph-recalculate").click()
         page.wait_for_function(
-            "() => !document.querySelector('#graph-recalculate').disabled"
+            "() => document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         page.locator("#graph-calculation-steps .step-card > summary").first.click()
         page.locator("#graph-calculation-steps [data-no-i18n]").get_by_text(
@@ -1192,6 +1192,18 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
         reader = page.locator("#graph-panel-ai")
         assert reader.is_visible() and calculation.is_hidden()
         assert page.locator("#graph-preview").bounding_box()["height"] == size["height"]
+        # The documentation follows the language of the interface. The one that was
+        # written in French is not lost from sight: the panel names it and opens it.
+        assert "Document language: English" in reader.inner_text()
+        assert page.locator("#graph-ai .ai-result").count() == 0
+        written = page.locator("#graph-ai [data-ai-written]")
+        assert written.all_inner_texts() == ["Français"]
+        written.click()
+        page.locator("#graph-ai .ai-result").wait_for()
+        assert "document language: Français" in reader.inner_text()
+        assert page.locator("#graph-ai [data-ai-written]").count() == 0
+        # The button that held the focus is gone: the focus stays in the panel.
+        assert reader.evaluate("el => el.contains(document.activeElement)")
         assert reader.evaluate("el => el.scrollHeight > el.clientHeight * 3")
         reader.evaluate("el => el.scrollTop = 500")
         page.locator("#graph-tab-ai").press("Home")
@@ -1201,7 +1213,7 @@ def test_graph_reader_calculation_first_and_long_document_state(browser, viewpor
         # Its normal render cycle must preserve the active tab, scroll and focus.
         page.locator("#graph-recalculate").evaluate("el => el.click()")
         page.wait_for_function(
-            "document.querySelector('#graph-recalculate').disabled === false"
+            "document.querySelector('#graph-recalculate').ariaDisabled !== 'true'"
         )
         assert page.locator("#graph-tab-ai").get_attribute("aria-selected") == "true"
         assert reader.evaluate("el => el.scrollTop") == 500
@@ -1380,7 +1392,8 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         page.get_by_text("From file to formula.", exact=True).wait_for()
         assert page.locator("html").get_attribute("lang") == "en"
         assert page.locator("#ui-language").input_value() == "en"
-        assert page.locator("#ai-language").input_value() == "fr"
+        # The documentation is asked for in the language of the interface.
+        assert page.locator("#ai-language").input_value() == "en"
         assert page.locator("#workbook").get_attribute("type") == "file"
         open_workbooks(page, importing=True)
         assert page.get_by_role("button", name="+ Choose workbook").is_visible()
@@ -1400,6 +1413,7 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         assert "AI" not in page.locator("#graph-panel-calculation").inner_text()
         assert page.locator("#graph-ai").is_hidden()
         page.get_by_role("tab", name="AI documentation", exact=True).click()
+        page.locator("#graph-ai [data-ai-written=fr]").click()
         page.locator("#graph-ai .ai-result").wait_for()
         assert (
             page.locator('#graph-sheet option[value="Feuilles"]').text_content()
@@ -1445,7 +1459,7 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         assert page.locator("#graph-ai [data-ai-start]").is_disabled()
         page.locator("#graph-ai [data-ai-cancel]").click()
         page.locator("#graph-ai").get_by_text(
-            "Generation cancelled.", exact=True
+            "Generation canceled.", exact=True
         ).wait_for()
         page.get_by_role("tab", name="Lineage").click()
         assert page.locator("#graph-ai [data-ai-cancel]").count() == 0
@@ -1455,12 +1469,14 @@ def test_english_ui_shared_graph_ai_usage_and_explicit_generation(browser, viewp
         close_settings(page)
         assert page.locator("#graph-ai .ai-result").count() == 1
         assert page.locator("#graph-ai .ai-result").count() == 1
-        # Changing UI language does not change documentation language or request AI.
+        # Changing UI language does not change a documentation language that was
+        # chosen, nor request AI.
         page.locator("#ui-language").select_option("fr")
         page.get_by_role("tab", name="Lignage").wait_for()
         assert page.locator("#ai-language").input_value() == "fr"
         page.locator("#ui-language").select_option("en")
         assert "lang=en" in page.url
+        assert page.locator("#ai-language").input_value() == "fr"
         assert len([r for r in requests if r["operation"] == "document"]) == 1
         for opener, title in [
             ("#tab-health", "Operations"),
@@ -1594,7 +1610,7 @@ def test_english_ui_translates_uncalculated_node_status_and_limits(browser, view
         assert "À la sélection" not in detail.inner_text()
         assert "Sans recalcul" not in detail.inner_text()
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-            "Linexcel result · No recalculation"
+            "Linexcel result: No recalculation"
         )
         detail.locator(".inspector-evidence > summary").click()
         detail.locator(".detail-section > summary").first.click()
@@ -1612,11 +1628,11 @@ def test_english_ui_translates_uncalculated_node_status_and_limits(browser, view
         # Toggling UI language switches the status back to French and then English.
         page.locator("#ui-language").select_option("fr")
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-            "Résultat Linexcel · Sans recalcul"
+            "Résultat Linexcel : Sans recalcul"
         )
         page.locator("#ui-language").select_option("en")
         playwright.expect(detail.locator(".inspector-values")).to_contain_text(
-            "Linexcel result · No recalculation"
+            "Linexcel result: No recalculation"
         )
         page.locator("#tab-health").click()
         playwright.expect(page.locator("#task-list")).to_contain_text("Loading…")

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -995,8 +996,8 @@ def test_lazy_range_in_another_node_page_cannot_invent_neighborhood_edges(graph_
     assert len(held) == 1
     pending_notice = page.locator("#graph-notice").inner_text()
     held[0].fulfill(json=neighborhood)
-    assert "source(s)" not in pending_notice
-    assert "usage(s)" not in pending_notice
+    # No count before the answer, not even "0 source".
+    assert not re.search(r"\d+ (source|usage)", pending_notice), pending_notice
     assert "Aucune relation indexée" not in pending_notice
     page.wait_for_function(
         "document.querySelector('#graph-canvas')._flow?.getNodes().length===2"
@@ -1023,12 +1024,16 @@ def test_lazy_range_in_another_node_page_cannot_invent_neighborhood_edges(graph_
         assert foreign_input["id"] not in page.locator("#graph").inner_text()
 
     assert_exact_neighborhood()
-    assert "1 source(s), 0 usage(s)" in page.locator("#graph-notice").inner_text()
+    assert "1 source affichée, 0 usage affiché." in (
+        page.locator("#graph-notice").inner_text()
+    )
     page.locator("#graph-list summary").click()
     page.locator("#graph [data-graph-node='QRA!H2']").click()
     playwright.expect(page.locator(".graph-reader-heading h3")).to_contain_text("H2")
     assert_exact_neighborhood()
-    assert "0 source(s), 1 usage(s)" in page.locator("#graph-notice").inner_text()
+    assert "0 source affichée, 1 usage affiché." in (
+        page.locator("#graph-notice").inner_text()
+    )
     open_graph_depth(page)
     page.locator("#graph-depth").fill("20")
     page.locator("#graph-depth").press("Tab")

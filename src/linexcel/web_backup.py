@@ -162,7 +162,7 @@ def backup(store, owner: str, project_id: str) -> Path:
         destination = Path(filename)
     try:
         if len(files) > MAX_FILES:
-            raise _error("Trop de fichiers dans cet espace", 413)
+            raise _error("Trop de fichiers dans cet espace de travail", 413)
         manifest = {
             "format": FORMAT,
             "version": VERSION,
@@ -541,7 +541,7 @@ def recover_legacy(store, owner: str, identifier: str) -> dict:
                 continue
             previous = _read(path)
             if previous.get("recoveredTo"):
-                raise _error("Cet espace a déjà été récupéré", 409)
+                raise _error("Cet espace de travail a déjà été récupéré", 409)
             archive = backup(store, old_owner, project_id)
             try:
                 result = restore(store, owner, archive)
@@ -551,4 +551,4 @@ def recover_legacy(store, owner: str, identifier: str) -> dict:
                 return result
             finally:
                 archive.unlink(missing_ok=True)
-    raise _error("Ancien espace introuvable", 404)
+    raise _error("Ancien espace de travail introuvable", 404)
