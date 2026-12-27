@@ -299,10 +299,10 @@ def test_token_budget_checks_input_before_call_and_actual_usage_after(monkeypatc
     provider = FakeProvider(usage=aidoc.TokenUsage(16000, 100, 1))
     monkeypatch.setattr(aidoc, "_resolve_provider", lambda **kwargs: provider)
     snapshot = evidence(graph(), "S!B1", [])
-    with pytest.raises(WebAIError, match="insuffisant"):
+    with pytest.raises(WebAIError, match="Insufficient"):
         generate(snapshot, CONFIG, {"language": "fr"}, 100)
     assert provider.calls == []
-    with pytest.raises(WebAIError, match="dépasse"):
+    with pytest.raises(WebAIError, match="exceeds"):
         generate(snapshot, CONFIG, {"language": "fr"}, 16000)
     assert provider.calls[0][-1]["max_tokens"] < 16000
 
@@ -735,7 +735,7 @@ def test_config_is_nonsecret_and_ai_default_is_optional(tmp_path):
         assert "baseUrl" not in raw.decode() and "apiKey" not in raw.decode()
         _, _, headers = request(app, "GET", "/")
         assert "img-src 'self' data: blob:" in headers["Content-Security-Policy"]
-        with pytest.raises(APIError, match="Aucun fournisseur"):
+        with pytest.raises(APIError, match="No AI provider"):
             app.store.submit("alice", "unused", "document", None, {})
     finally:
         app.close()

@@ -263,7 +263,12 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
     } catch {
       throw new Error(text("Réponse du serveur illisible.", "Unreadable server response."));
     }
-    if (!response.ok) throw new Error(translate(data.error?.message || data.message || `HTTP ${response.status}`));
+    if (!response.ok) {
+      const raw = data.error?.message || data.message || `HTTP ${response.status}`;
+      const error = new Error(translate(raw));
+      error.rawMessage = raw;
+      throw error;
+    }
     return data;
   };
   useEffect(() => {
@@ -688,7 +693,12 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
       if (polls >= 1200 && task.status !== "succeeded") {
         throw new Error(text("Délai d’import dépassé. Le fichier temporaire peut être retiré ci-dessous.", "Import timed out. The temporary file can be removed below."));
       }
-      if (task.status !== "succeeded") throw new Error(task.error?.message || text("Import échoué.", "Import failed."));
+      if (task.status !== "succeeded") {
+        const raw = task.error?.message || "";
+        const error = new Error(raw ? translate(raw) : text("Import échoué.", "Import failed."));
+        error.rawMessage = raw;
+        throw error;
+      }
       setAttachment({ project: imported.project, scopeId });
       setProjectId(imported.project.id);
       setMode("attachment");
@@ -834,12 +844,13 @@ function LibrarySearch({ apiBase = "api/", language = "fr", onClose, onOpenInWor
     return `${label} (${text("limite du serveur\u00a0:", "server limit:")} ${[shown, english ? unitEnglish : unit].filter(Boolean).join(" ")})`;
   };
   const friendlyError = (cause) => {
+    const raw = String(cause?.rawMessage || cause?.message || cause || "");
     const message = String(cause?.message || cause || "");
-    if (message.includes("query_chars")) return text("La requête est trop longue. Raccourcissez-la puis réessayez.", "The query is too long. Shorten it and try again.");
-    if (message.includes("Catalog building")) return text("L’indexation est en cours. Réessayez dans quelques instants.", "The index is building. Try again shortly.");
-    if (message.includes("Library revision or cell not found")) return text("Cette révision ou cette cellule n’est plus disponible.", "This revision or cell is no longer available.");
-    if (message.includes("Library build failed")) return text("L’indexation a échoué. Vérifiez le stockage et réimportez un classeur.", "Indexing failed. Check storage and reimport a workbook.");
-    if (message.toLowerCase().includes("not a zip file")) return text("Le fichier Excel est endommagé ou incomplet.", "The Excel file is damaged or incomplete.");
+    if (raw.includes("query_chars")) return text("La requête est trop longue. Raccourcissez-la puis réessayez.", "The query is too long. Shorten it and try again.");
+    if (raw.includes("Catalog building")) return text("L’indexation est en cours. Réessayez dans quelques instants.", "The index is building. Try again shortly.");
+    if (raw.includes("Library revision or cell not found")) return text("Cette révision ou cette cellule n’est plus disponible.", "This revision or cell is no longer available.");
+    if (raw.includes("Library build failed")) return text("L’indexation a échoué. Vérifiez le stockage et réimportez un classeur.", "Indexing failed. Check storage and reimport a workbook.");
+    if (raw.toLowerCase().includes("not a zip file")) return text("Le fichier Excel est endommagé ou incomplet.", "The Excel file is damaged or incomplete.");
     return message;
   };
   const latestTraceEvent = traceEvents[traceEvents.length - 1];

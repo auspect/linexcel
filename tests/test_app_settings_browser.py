@@ -816,3 +816,37 @@ def test_sidebar_upload_limit_uses_the_french_unit(browser, viewport):
         assert server.errors == []
     finally:
         page.close()
+
+
+@pytest.mark.parametrize(
+    ("lang", "expected"),
+    [
+        ("en", "Invalid or incomplete backup"),
+        ("fr", "Sauvegarde invalide ou incomplète"),
+    ],
+)
+def test_broken_backup_error_reads_in_both_languages(browser, lang, expected):
+    """English server errors read natively in English and translate to French."""
+    page, server = _open(browser, lang=lang)
+    try:
+        page.route(
+            "**/api/projects/restore",
+            lambda route: route.fulfill(
+                status=400,
+                json={"error": {"message": "Invalid or incomplete backup"}},
+            ),
+        )
+        page.locator("#settings-open").click()
+        page.locator("[data-settings='backup']").click()
+        page.locator("#restore-file").set_input_files(
+            {
+                "name": "broken.zip",
+                "mimeType": "application/zip",
+                "buffer": b"not-a-zip",
+            }
+        )
+        page.locator("#restore-workspace").click()
+        playwright.expect(page.locator("#restore-status")).to_have_text(expected)
+        assert server.errors == []
+    finally:
+        page.close()

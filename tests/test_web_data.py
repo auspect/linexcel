@@ -395,7 +395,7 @@ def test_timed_out_read_cancels_coroutine_and_next_request_remains_usable(
         status, _, body = request(app, route)
         assert started.is_set()
         assert status == 504
-        assert "Délai dépassé" in json.loads(body)["error"]["message"]
+        assert "Timed out" in json.loads(body)["error"]["message"]
         assert deadlines == [30]
         assert cancelled.wait(2), "The actual event-loop coroutine must stop"
 

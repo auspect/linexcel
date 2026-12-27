@@ -134,7 +134,7 @@ def main():
 
             secret = os.environ.pop("LINEXCEL_WEB_AI_CONFIG", None)
             if not secret:
-                raise WebAIError("ai_configuration", "Aucun fournisseur IA configuré.")
+                raise WebAIError("ai_configuration", "No AI provider configured.")
             snapshot = json.loads((root / "ai_input.json").read_text("utf-8"))
             result = generate(
                 snapshot, json.loads(secret), request["options"], request["tokens"]
@@ -165,8 +165,8 @@ def main():
                 else {
                     "error": {
                         "kind": "ai_failure",
-                        "message": "Échec de l’opération IA. "
-                        "Vérifiez la configuration serveur.",
+                        "message": "AI operation failed. "
+                        "Check the server configuration.",
                     }
                 }
             )

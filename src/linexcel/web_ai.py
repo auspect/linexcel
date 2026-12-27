@@ -506,7 +506,7 @@ def evidence(
     if too_long():
         common["latestCalculation"] = {"omitted": True, "reason": "dossier size limit"}
     if too_long():
-        raise WebAIError("evidence_limit", "Le dossier dépasse la limite de taille.")
+        raise WebAIError("evidence_limit", "The dossier exceeds the size limit.")
     return common
 
 
@@ -514,15 +514,13 @@ def capture_evidence(task: dict, index: int) -> dict:
     shot = task["result"]["screenshots"][index]
     data = shot.get("data", "")
     if not isinstance(data, str) or not data.startswith("data:image/png;base64,"):
-        raise WebAIError("invalid_capture", "Capture PNG indisponible.")
+        raise WebAIError("invalid_capture", "PNG capture unavailable.")
     try:
         image = base64.b64decode(data.split(",", 1)[1], validate=True)
     except ValueError as exc:
-        raise WebAIError("invalid_capture", "Capture PNG invalide.") from exc
+        raise WebAIError("invalid_capture", "Invalid PNG capture.") from exc
     if not image.startswith(b"\x89PNG\r\n\x1a\n") or len(image) > MAX_IMAGE_BYTES:
-        raise WebAIError(
-            "invalid_capture", "Capture PNG invalide ou supérieure à 8 Mio."
-        )
+        raise WebAIError("invalid_capture", "Invalid PNG capture or larger than 8 MiB.")
     return {
         "scope": "capture",
         "captureTaskId": task["id"],
@@ -564,7 +562,7 @@ def generate(snapshot: dict, config: dict, options: dict, token_budget: int) -> 
 
     language = options["language"]
     if not isinstance(language, str) or language not in LANGUAGES:
-        raise WebAIError("language", "Langue non prise en charge.")
+        raise WebAIError("language", "Unsupported language.")
     is_image = snapshot["scope"] == "capture"
     model = config["visionModel"] if is_image else config["model"]
     templates = (
@@ -589,9 +587,7 @@ def generate(snapshot: dict, config: dict, options: dict, token_budget: int) -> 
     reserved = estimate_tokens(system + user) + (4096 if is_image else 512)
     max_output = min(config.get("maxTokens", 12000), token_budget - reserved)
     if max_output < 256:
-        raise WebAIError(
-            "token_budget", "Budget de tokens insuffisant pour ce dossier."
-        )
+        raise WebAIError("token_budget", "Insufficient token budget for this dossier.")
     try:
         extra = {}
         if config.get("reasoningSplit"):
@@ -648,7 +644,7 @@ def generate(snapshot: dict, config: dict, options: dict, token_budget: int) -> 
             if not isinstance(provider, UsageReportingProvider):
                 raise WebAIError(
                     "ai_capability",
-                    "Ce fournisseur ne déclare pas la consommation de tokens.",
+                    "This provider does not report token usage.",
                 )
             text, usage, editorial_review = _reviewed_document(
                 provider,
@@ -670,55 +666,54 @@ def generate(snapshot: dict, config: dict, options: dict, token_budget: int) -> 
         if "not installed" in message or isinstance(exc, ImportError):
             raise WebAIError(
                 "ai_dependency",
-                "L’extension linexcel[ai] est requise.",
+                "The linexcel[ai] extra is required.",
                 usage,
                 review_report=failed_review,
             ) from None
         if "incomplete" in message or "finish_reason" in message:
             raise WebAIError(
                 "ai_truncated",
-                "Réponse IA tronquée ou interrompue ; augmentez le budget.",
+                "AI response truncated or interrupted; raise the budget.",
                 usage,
                 review_report=failed_review,
             ) from None
         if "empty" in message:
             raise WebAIError(
                 "ai_empty",
-                "Le fournisseur a renvoyé une réponse vide.",
+                "The provider returned an empty response.",
                 usage,
                 review_report=failed_review,
             ) from None
         if "budget" in message:
             raise WebAIError(
                 "token_budget",
-                "La consommation déclarée dépasse le budget de tokens."
+                "Reported usage exceeds the token budget."
                 if usage and usage["totalTokens"] > token_budget
-                else "Budget insuffisant pour couvrir l'opération IA et sa revue.",
+                else "Insufficient budget to cover the AI operation and its review.",
                 usage,
                 review_report=failed_review,
             ) from None
         raise WebAIError(
             "ai_provider",
-            "Échec du fournisseur IA ; vérifiez sa disponibilité "
-            "et sa configuration côté serveur.",
+            "AI provider failed; check its availability and server configuration.",
             usage,
             review_report=failed_review,
         ) from None
     if not isinstance(text, str) or not text.strip():
         raise WebAIError(
-            "ai_empty", "Le fournisseur a renvoyé une réponse vide.", _usage(usage)
+            "ai_empty", "The provider returned an empty response.", _usage(usage)
         )
     if usage.total > token_budget:
         raise WebAIError(
             "token_budget",
-            "La consommation déclarée dépasse le budget de tokens.",
+            "Reported usage exceeds the token budget.",
             _usage(usage),
             review_report=editorial_review if not is_image else None,
         )
     markdown = _insert_tables(text).strip()
     if not markdown:
         raise WebAIError(
-            "ai_empty", "Réponse IA vide après mise en forme.", _usage(usage)
+            "ai_empty", "AI response empty after formatting.", _usage(usage)
         )
     # The quotation checker consumes only formula records actually sent.
     validation_dossier = dict(dossier.get("node") or {})

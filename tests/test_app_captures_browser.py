@@ -630,6 +630,8 @@ def test_limit_inputs_show_server_defaults_and_capture_runs_long(browser):
 def test_limit_failures_read_in_english(browser):
     from linexcel.web import WebConfig
     from linexcel.web_limits import (
+        STORAGE_BACKUP,
+        STORAGE_DATA_VIEW,
         STORAGE_REFUSED,
         STORAGE_TRANSFER,
         limit_message,
@@ -647,12 +649,8 @@ def test_limit_failures_read_in_english(browser):
         limit_message("storage_limit", config),
         storage_quota_message(4096, STORAGE_REFUSED),
         storage_quota_message(4096, STORAGE_TRANSFER),
-        storage_quota_message(
-            4096, "la sauvegarde ou la restauration n’a pas pu démarrer."
-        ),
-        storage_quota_message(
-            4096, "la préparation de la vue des données n’a pas pu démarrer."
-        ),
+        storage_quota_message(4096, STORAGE_BACKUP),
+        storage_quota_message(4096, STORAGE_DATA_VIEW),
     ]
     tasks = [
         {
@@ -742,6 +740,92 @@ def test_the_last_capture_reads_as_an_error_only_when_it_failed(browser, status)
         )
         assert ("error" in notice.get_attribute("class").split()) == (
             status == "failed"
+        )
+        assert errors == []
+    finally:
+        page.close()
+
+
+def test_limit_failures_read_in_french(browser):
+    """English server limit failures translate to French in the French UI."""
+    from linexcel.web import WebConfig
+    from linexcel.web_limits import (
+        STORAGE_BACKUP,
+        STORAGE_DATA_VIEW,
+        STORAGE_REFUSED,
+        STORAGE_TRANSFER,
+        limit_message,
+        storage_quota_message,
+    )
+
+    config = WebConfig(Path("unused"), total_memory_mb=16384, max_storage_mb=4096)
+    failures = [
+        limit_message("timeout", config, operation="capture", seconds=3600),
+        limit_message("timeout", config, operation="import", seconds=900),
+        limit_message("timeout", config, operation="evaluate", seconds=120),
+        limit_message("timeout", config, operation="document", seconds=600),
+        limit_message("memory_limit", config, memory_mb=4608),
+        limit_message("memory_limit", config, memory_mb=16384),
+        limit_message("storage_limit", config),
+        storage_quota_message(4096, STORAGE_REFUSED),
+        storage_quota_message(4096, STORAGE_TRANSFER),
+        storage_quota_message(4096, STORAGE_BACKUP),
+        storage_quota_message(4096, STORAGE_DATA_VIEW),
+    ]
+    tasks = [
+        {
+            "id": f"failed-{index}",
+            "operation": "capture",
+            "status": "failed",
+            "error": {"kind": "limit", "message": message},
+        }
+        for index, message in enumerate(failures)
+    ]
+    page = browser.new_page()
+
+    def unexpected_result(route, task_id):
+        raise AssertionError(task_id)
+
+    try:
+        _, errors = _route_app(
+            page,
+            [{"id": "p", "name": "Limits"}],
+            {"p": tasks},
+            unexpected_result,
+            config=_limits(16384, 8192),
+        )
+        page.locator("#tab-health").click()
+        notices = page.locator("#task-list .notice.error")
+        playwright.expect(notices).to_have_count(len(failures))
+        text = "\n".join(notices.all_inner_texts())
+        for french in (
+            "Durée maximale de 3600 s atteinte, la plus longue permise.",
+            "Augmentez « Opérations longues » dans Réglages › Limites par opération "
+            "(au plus 60 min)",
+            "Augmentez « Recalcul ciblé » dans Réglages › Limites par opération "
+            "(au plus 3600 s)",
+            "Augmentez « Durée maximale » dans Réglages › Documentation IA "
+            "(au plus 3600 s)",
+            "Budget mémoire de 4,5 Go (4608 Mio) atteint. Augmentez « Mémoire par "
+            "opération »",
+            "plafond du serveur de 16 Go",
+            "Budget mémoire de 16 Go (16384 Mio) atteint, égal au plafond du serveur.",
+            "--memory-mb plus grande que 16384",
+            "(4096 Mio, classeurs, index et vues compris) : l’opération a été arrêtée "
+            "et son résultat n’a pas été conservé.",
+            "l’opération n’a pas pu démarrer.",
+            "le transfert a été interrompu.",
+            "la sauvegarde ou la restauration n’a pas pu démarrer.",
+            "la préparation de la vue des données n’a pas pu démarrer.",
+            "--max-storage-mb plus grande",
+        ):
+            assert french in text, french
+        assert "Server storage quota" not in text
+        assert "Time limit of" not in text
+        assert "Memory budget of" not in text
+        open_captures(page)
+        playwright.expect(page.locator("#sheet-captures .notice")).to_contain_text(
+            "Supprimez des classeurs ou relancez le serveur"
         )
         assert errors == []
     finally:

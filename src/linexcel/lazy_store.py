@@ -4279,7 +4279,7 @@ def _decode_page_cursor(
         or len(cursor) > MAX_CURSOR_CHARS
         or not cursor.startswith("s1.")
     ):
-        raise InvalidCursorError("Curseur de pagination invalide")
+        raise InvalidCursorError("Invalid pagination cursor")
     text = cursor[3:]
     try:
         padded = text + "=" * (-len(text) % 4)
@@ -4297,13 +4297,13 @@ def _decode_page_cursor(
         ):
             raise ValueError
     except (ValueError, TypeError, RecursionError):
-        raise InvalidCursorError("Curseur de pagination invalide") from None
+        raise InvalidCursorError("Invalid pagination cursor") from None
     if q_dig != expected_query:
-        raise InvalidCursorError("Ce curseur correspond à une autre recherche")
+        raise InvalidCursorError("This cursor belongs to a different search")
     if r_dig != expected_revision:
         raise StaleCursorError(
-            "L’index a changé depuis l’émission de ce curseur ; "
-            "relancez la recherche depuis la première page"
+            "The index changed after this cursor was issued; "
+            "restart the search from the first page"
         )
     return offset
 

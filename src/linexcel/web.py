@@ -130,7 +130,7 @@ def inside(base: Path, name: str) -> Path:
     root = os.path.normpath(base)
     target = os.path.normpath(os.path.join(root, name))
     if not target.startswith(os.path.join(root, "")):
-        raise APIError(404, "Ressource introuvable")
+        raise APIError(404, "Resource not found")
     return Path(target)
 
 
@@ -255,12 +255,12 @@ class WebConfig:
 
 
 NO_INDEX_MESSAGE = (
-    "Aucun index publié : le dernier import n’a pas abouti. "
-    "Consultez Opérations pour la raison."
+    "No index published: the last import did not complete. "
+    "See Operations for the reason."
 )
 OUTDATED_INDEX_MESSAGE = (
-    "Index créé par une version précédente de linexcel : réimportez le "
-    "classeur (le fichier est conservé)."
+    "Index created by an earlier version of linexcel: reimport the "
+    "workbook (the file is kept)."
 )
 #: Files derived from an index, rebuilt from the new one after a reimport.
 _INDEX_DERIVED = ("hierarchy.sqlite", "source-data.sqlite")
@@ -461,8 +461,8 @@ class TaskStore:
                             status="failed",
                             error={
                                 "kind": "interrupted",
-                                "message": "Serveur redémarré : opération interrompue, "
-                                "à relancer.",
+                                "message": "Server restarted: operation interrupted; "
+                                "run it again.",
                             },
                         )
                         _write(task_path, task)
@@ -495,19 +495,17 @@ class TaskStore:
 
     def project_path(self, owner: str, project_id: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{32}", project_id):
-            raise APIError(404, "Classeur introuvable")
+            raise APIError(404, "Workbook not found")
         path = inside(self.root / owner / "projects", project_id)
         if (owner, project_id) in self.unreadable_projects:
-            raise APIError(
-                409, "Métadonnées illisibles ; fichiers conservés pour récupération"
-            )
+            raise APIError(409, "Unreadable metadata; files kept for recovery")
         if not (path / "project.json").is_file():
-            raise APIError(404, "Classeur introuvable")
+            raise APIError(404, "Workbook not found")
         return path
 
     def budget(self, value: Any, operation: str) -> dict:
         if not isinstance(value, dict):
-            raise APIError(400, "Budget invalide")
+            raise APIError(400, "Invalid budget")
         defaults = self.config.task_defaults
         seconds, memory = (
             value.get("seconds", defaults.seconds_for(operation)),
@@ -524,8 +522,8 @@ class TaskStore:
         ):
             raise APIError(
                 400,
-                f"Budget : 0–{MAX_TASK_SECONDS} secondes "
-                "et mémoire dans la limite serveur",
+                f"Budget: 0–{MAX_TASK_SECONDS} seconds "
+                "and memory within the server limit",
             )
         tokens = value.get("tokens", self.config.ai_token_budget)
         if (
@@ -533,15 +531,15 @@ class TaskStore:
             or not isinstance(tokens, int)
             or not 1 <= tokens <= self.config.ai_token_budget
         ):
-            raise APIError(400, "Budget de tokens hors limite serveur")
+            raise APIError(400, "Token budget exceeds server limit")
         return {"seconds": seconds, "memoryMb": memory, "tokens": tokens}
 
     def _has_capacity(self):
         if self.closed:
-            raise APIError(503, "Serveur en cours d’arrêt")
+            raise APIError(503, "Server shutting down")
         pending = sum(t["status"] not in TERMINAL for t in self.tasks.values())
         if pending >= self.config.max_pending_tasks:
-            raise APIError(429, "File des opérations pleine ; réessayez plus tard")
+            raise APIError(429, "Operation queue full; try again later")
         # A new task writes at least one byte: a directory at its quota is full.
         self.require_storage(self._storage_bytes() + 1)
 
@@ -597,23 +595,25 @@ class TaskStore:
             or text.rstrip(". ") != text
             or text.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES
         ):
-            raise APIError(400, "Nom de fichier .xlsx/.xlsm/.xlam/.xla invalide")
+            raise APIError(400, "Invalid .xlsx/.xlsm/.xlam/.xla filename")
         return text
 
     @staticmethod
     def _file(value: Any) -> tuple[str, bytes]:
         if not isinstance(value, dict):
-            raise APIError(400, "Fichier invalide")
+            raise APIError(400, "Invalid file")
         name = TaskStore._filename(value.get("name", ""))
         try:
             data = base64.b64decode(value["data"], validate=True)
         except (KeyError, ValueError, TypeError):
-            raise APIError(400, "Fichier base64 invalide") from None
+            raise APIError(400, "Invalid base64 file") from None
         from linexcel.macros import valid_excel_header
 
         if not valid_excel_header(data[:8], name):
             raise APIError(
-                400, "Le fichier doit être un classeur OOXML ou un add-in OLE .xla"
+                400,
+                "The file must be an OOXML workbook (.xlsx, .xlsm, .xlam) "
+                "or an OLE .xla add-in.",
             )
         return name, data
 
@@ -622,13 +622,13 @@ class TaskStore:
         workbook = self._file(body.get("workbook"))
         workspace_name = body.get("name") or workbook[0]
         if not isinstance(workspace_name, str) or len(workspace_name) > 200:
-            raise APIError(400, "Nom de l’espace de travail invalide")
+            raise APIError(400, "Invalid workspace name")
         refs = body.get("references", [])
         if not isinstance(refs, list) or len(refs) > 32:
-            raise APIError(400, "Au plus 32 classeurs de référence")
+            raise APIError(400, "At most 32 reference workbooks")
         files = [workbook, *(self._file(item) for item in refs)]
         if len({name.casefold() for name, _ in files}) != len(files):
-            raise APIError(400, "Les noms des fichiers doivent être uniques")
+            raise APIError(400, "Filenames must be unique")
         if sum(len(data) for _, data in files) > self.config.max_upload_mb * 1048576:
             raise APIError(413, upload_limit_message(self.config.max_upload_mb))
         with self.lock:
@@ -783,7 +783,7 @@ class TaskStore:
             with turn or nullcontext():
                 with self.lock:
                     if self.closed:
-                        raise APIError(503, "Serveur en cours d’arrêt")
+                        raise APIError(503, "Server shutting down")
                     path = self.project_path(owner, project_id)
                     index = self._published_index(owner, project_id)
                     revision = project_revision(_read(path / "project.json"), path)
@@ -822,7 +822,7 @@ class TaskStore:
         offset, limit, _ = self._pagination(query)
         cursor = self._parameter(query, "cursor") or None
         if cursor is not None and "offset" in query:
-            raise APIError(400, "Indiquez soit cursor, soit offset")
+            raise APIError(400, "Specify either cursor or offset")
         node_kind = self._parameter(query, "kind") or None
         if node_kind not in {
             None,
@@ -834,7 +834,7 @@ class TaskStore:
             "vba",
             "opaque",
         }:
-            raise APIError(400, "Type de nœud invalide")
+            raise APIError(400, "Invalid node type")
         sheet = self._parameter(query, "sheet") or None
         text = self._parameter(query, "q") or None
 
@@ -865,7 +865,7 @@ class TaskStore:
             raise self.missing_index_error(
                 owner,
                 project_id,
-                "Actualisez la structure pour activer l’index sur disque",
+                "Refresh the structure to enable the disk index",
             )
         return index
 
@@ -873,7 +873,7 @@ class TaskStore:
     def _parameter(query: dict, name: str, default: str = "") -> str:
         values = query.get(name, [default])
         if len(values) != 1 or len(values[0]) > 1024:
-            raise APIError(400, "Paramètre de recherche invalide")
+            raise APIError(400, "Invalid search parameter")
         return values[0]
 
     @staticmethod
@@ -886,7 +886,7 @@ class TaskStore:
             limit = int(TaskStore._parameter(query, "limit", "200"))
             depth = int(TaskStore._parameter(query, "depth", "1"))
         except ValueError:
-            raise APIError(400, "Pagination invalide") from None
+            raise APIError(400, "Invalid pagination") from None
         if (
             offset < 0
             or not 1 <= limit <= 200
@@ -894,7 +894,7 @@ class TaskStore:
         ):
             raise APIError(
                 400,
-                f"Pagination : 1–200 éléments, profondeur 1–{MAX_NEIGHBORHOOD_DEPTH}",
+                f"Pagination: 1–200 items, depth 1–{MAX_NEIGHBORHOOD_DEPTH}",
             )
         return offset, limit, depth
 
@@ -942,13 +942,13 @@ class TaskStore:
 
                 artifact = path / "hierarchy.sqlite"
                 if not artifact.is_file():
-                    raise APIError(409, "Construisez le graphe du classeur")
+                    raise APIError(409, "Build the workbook graph")
                 try:
                     view_id = int(value("view", "0"))
                 except ValueError:
-                    raise APIError(400, "Vue invalide") from None
+                    raise APIError(400, "Invalid view") from None
                 if not -(2**63) <= view_id <= 0:
-                    raise APIError(404, "Vue introuvable")
+                    raise APIError(404, "View not found")
                 try:
                     return read_view(
                         artifact,
@@ -959,21 +959,17 @@ class TaskStore:
                         index_path=index,
                     )
                 except KeyError:
-                    raise APIError(404, "Vue introuvable") from None
+                    raise APIError(404, "View not found") from None
                 except ValueError:
-                    raise APIError(
-                        409, "Index modifié ; reconstruisez le graphe"
-                    ) from None
+                    raise APIError(409, "Index changed; rebuild the graph") from None
             if kind == "structure":
                 part = value("part", "nodes")
                 if part not in {"nodes", "edges"}:
-                    raise APIError(400, "Partie du graphe invalide")
+                    raise APIError(400, "Invalid graph part")
                 stat = index.stat()
                 snapshot = f"{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_size}"
                 if value("snapshot") and value("snapshot") != snapshot:
-                    raise APIError(
-                        409, "Structure modifiée ; relancez le graphe complet"
-                    )
+                    raise APIError(409, "Structure changed; rerun the full graph")
                 return {
                     **structure_page(index, part=part, offset=offset, limit=limit),
                     "snapshot": snapshot,
@@ -981,12 +977,12 @@ class TaskStore:
             if kind == "node":
                 node = self._node(path, value("nodeId"))
                 if node is None:
-                    raise APIError(404, "Nœud introuvable")
+                    raise APIError(404, "Node not found")
                 return {"node": node}
             if kind == "neighborhood":
                 node_id = value("nodeId")
                 if self._node(path, node_id) is None:
-                    raise APIError(404, "Nœud introuvable")
+                    raise APIError(404, "Node not found")
                 return graph_neighborhood(index, node_id, limit=limit, depth=depth)
             return patterns_page(
                 index, offset=offset, limit=limit, sheet=value("sheet") or None
@@ -1064,11 +1060,11 @@ class TaskStore:
     def task_export(self, owner: str, task_id: str) -> Path:
         task = self.get_task(owner, task_id, include_result=False)
         if task["operation"] == "ask":
-            raise APIError(404, "Utilisez la trace de question autorisée")
+            raise APIError(404, "Use the authorized question trace")
         path = self.project_path(owner, task["projectId"])
         result = inside(path / "tasks", task_id) / "result-data.json"
         if not task.get("resultAvailable") or not result.is_file():
-            raise APIError(404, "Résultat indisponible")
+            raise APIError(404, "Result unavailable")
         return result
 
     def task_artifact(self, owner: str, task_id: str) -> Path:
@@ -1080,11 +1076,11 @@ class TaskStore:
                 or task["status"] != "succeeded"
                 or task.get("historical")
             ):
-                raise APIError(404, "Rapport indisponible")
+                raise APIError(404, "Report unavailable")
             path = self.project_path(owner, task["projectId"])
             artifact = inside(path / "tasks", task_id) / "investigation.html"
             if not artifact.is_file():
-                raise APIError(404, "Rapport indisponible")
+                raise APIError(404, "Report unavailable")
             return artifact
 
     def get_task(
@@ -1093,7 +1089,7 @@ class TaskStore:
         with self.lock:
             task = self.tasks.get(task_id)
             if task is None or task["owner"] != owner:
-                raise APIError(404, "Opération introuvable")
+                raise APIError(404, "Operation not found")
             result = task.copy()
             if include_result:
                 result["result"] = self._task_result(task)
@@ -1110,13 +1106,11 @@ class TaskStore:
         options: dict | None = None,
     ) -> dict:
         if operation == "ask":
-            raise APIError(
-                400, "Utilisez la préparation de question et son autorisation"
-            )
+            raise APIError(400, "Use question preparation and its authorization")
         budget = self.budget(budget, operation)
         options = {} if options is None else options
         if not isinstance(options, dict):
-            raise APIError(400, "Options invalides")
+            raise APIError(400, "Invalid options")
         if operation == "export_html":
             from linexcel.web_report import normalize_options
 
@@ -1129,22 +1123,21 @@ class TaskStore:
         if operation != "export_html" and set(options) - allowed:
             raise APIError(
                 400,
-                "Option non autorisée ; fournisseur et modèle "
-                "sont configurés côté serveur",
+                "Option not allowed; provider and model are configured on the server",
             )
         if operation in AI_OPERATIONS:
             from linexcel.i18n import LANGUAGES
 
             if not self.config.ai_enabled:
-                raise APIError(409, "Aucun fournisseur IA activé côté serveur")
+                raise APIError(409, "No AI provider enabled on the server")
             language = options.get("language", "fr")
             if not isinstance(language, str) or language not in LANGUAGES:
-                raise APIError(400, "Langue non prise en charge")
+                raise APIError(400, "Unsupported language")
             options = {**options, "language": language}
         if not isinstance(force, bool):
-            raise APIError(400, "force doit être booléen")
+            raise APIError(400, "force must be boolean")
         if operation not in OPERATIONS:
-            raise APIError(400, "Opération indisponible")
+            raise APIError(400, "Operation unavailable")
         with self.lock:
             path = self.project_path(owner, project_id)
             from linexcel.web_library import project_revision
@@ -1167,8 +1160,7 @@ class TaskStore:
                 ):
                     raise APIError(
                         409,
-                        "Import, construction du graphe ou préparation des "
-                        "données en cours",
+                        "Import, graph construction or data preparation in progress",
                     )
             if operation in {"build_graph", "build_data"}:
                 from linexcel.graph_store import generation
@@ -1177,15 +1169,13 @@ class TaskStore:
                     raise self.missing_index_error(
                         owner,
                         project_id,
-                        "Importez le classeur avant de construire le graphe",
+                        "Import the workbook before building the graph",
                     )
                 graph_generation = generation(path / INDEX_FILENAME)
             if operation == "import" and self._project_exports.get((owner, project_id)):
-                raise APIError(409, "Un export est en cours ; réessayez après sa fin")
+                raise APIError(409, "An export is in progress; retry after it finishes")
             if self._revision(path) != project["revision"]:
-                raise APIError(
-                    409, "Sources modifiées sur disque ; importez une nouvelle version"
-                )
+                raise APIError(409, "Sources changed on disk; import a new version")
             if operation == "import":
                 # The user reimports: an index of an earlier schema, kept
                 # until now, and its derived views go, freeing their storage.
@@ -1198,11 +1188,11 @@ class TaskStore:
                     (path / name).is_file() for name in (INDEX_FILENAME, "graph.json")
                 ):
                     raise self.missing_index_error(
-                        owner, project_id, "Importez le graphe avant le recalcul"
+                        owner, project_id, "Import the graph before recalculating"
                     )
                 node = self._node(path, node_id)
                 if node is None:
-                    raise APIError(404, "Nœud introuvable")
+                    raise APIError(404, "Node not found")
                 pattern_id = node.get("patternId")
             ai_snapshot = None
             ai_cache_key = None
@@ -1217,13 +1207,15 @@ class TaskStore:
                     and t["status"] not in TERMINAL
                     for t in self.tasks.values()
                 ):
-                    raise APIError(409, "Attendez la fin de l’import avant l’export")
+                    raise APIError(
+                        409, "Wait for the end of the import before exporting"
+                    )
                 report_snapshot = prepare_report(self, owner, project_id, options)
                 raw = json.dumps(
                     report_snapshot, ensure_ascii=False, allow_nan=False
                 ).encode()
                 if len(raw) > MAX_RESULT_BYTES:
-                    raise APIError(413, "Dossier sélectionné supérieur à 16 Mio")
+                    raise APIError(413, "The chosen evidence exceeds 16 MiB")
                 ai_cache_key = hashlib.sha256(raw).hexdigest()
             if operation in AI_OPERATIONS:
                 from linexcel.web_ai import capture_evidence, digest, evidence
@@ -1236,7 +1228,7 @@ class TaskStore:
                         raise self.missing_index_error(
                             owner,
                             project_id,
-                            "Importez le graphe avant la documentation",
+                            "Import the graph before documenting",
                         )
                     completed = [
                         t
@@ -1268,7 +1260,7 @@ class TaskStore:
                 else:
                     if node_id is not None:
                         raise APIError(
-                            400, "La description d’image ne prend pas de nodeId"
+                            400, "Image description does not accept a nodeId"
                         )
                     capture_id, index = (
                         options.get("captureTaskId"),
@@ -1279,7 +1271,7 @@ class TaskStore:
                         or isinstance(index, bool)
                         or not isinstance(index, int)
                     ):
-                        raise APIError(400, "Capture et index requis")
+                        raise APIError(400, "Capture and index required")
                     captured = self.get_task(owner, capture_id)
                     if (
                         captured["projectId"] != project_id
@@ -1289,11 +1281,11 @@ class TaskStore:
                     ):
                         raise APIError(
                             409,
-                            "Capture réussie requise pour cette version du classeur",
+                            "A completed capture is required for this workbook version",
                         )
                     shots = (captured.get("result") or {}).get("screenshots", [])
                     if not 0 <= index < len(shots):
-                        raise APIError(400, "Index de capture invalide")
+                        raise APIError(400, "Invalid capture index")
                     if "data" not in shots[index]:
                         from linexcel.web_ai import MAX_IMAGE_BYTES
 
@@ -1303,7 +1295,7 @@ class TaskStore:
                         with image_path.open("rb") as image:
                             image_data = image.read(MAX_IMAGE_BYTES + 1)
                         if len(image_data) > MAX_IMAGE_BYTES:
-                            raise APIError(413, "Capture supérieure à 8 Mio pour l’IA")
+                            raise APIError(413, "Capture exceeds 8 MiB for AI")
                         selected = {
                             **shots[index],
                             "data": "data:image/png;base64,"
@@ -1453,19 +1445,19 @@ class TaskStore:
                 <= index
                 < len((task.get("result") or {}).get("screenshots", []))
             ):
-                raise APIError(404, "Capture introuvable")
+                raise APIError(404, "Capture not found")
             filename = f"{index}.thumb.png" if thumbnail else f"{index}.png"
             path = inside(inside(project / "captures", task_id), filename)
             path.resolve().relative_to(project.resolve())
             if not path.is_file():
-                raise APIError(404, "Capture introuvable")
+                raise APIError(404, "Capture not found")
             return path
 
     def delete(self, owner: str, project_id: str):
         with self.library.mutation(owner), self.lock:
             path = self.project_path(owner, project_id)
             if self._project_exports.get((owner, project_id)):
-                raise APIError(409, "Un export est en cours ; réessayez après sa fin")
+                raise APIError(409, "An export is in progress; retry after it finishes")
             tasks = [
                 t
                 for t in self.tasks.values()
@@ -1475,7 +1467,11 @@ class TaskStore:
             for task in active:
                 self.cancel(owner, task["id"])
             if active:
-                raise APIError(409, "Annulation demandée ; réessayez après leur arrêt")
+                raise APIError(
+                    409,
+                    "Cancellation requested; try again once the operations "
+                    "have stopped",
+                )
             # path uses server-generated IDs, verified against this owner's root.
             path.resolve().relative_to(self.root / owner / "projects")
             self.index_readers.release(path / INDEX_FILENAME)
@@ -1580,7 +1576,7 @@ class TaskStore:
                             != task["graphGeneration"]
                         ):
                             raise ValueError(
-                                "Index modifié pendant la préparation des données"
+                                "Index changed while preparing the data view"
                             )
                         publish_source_database(
                             project, root / "source-data.sqlite", task, payload
@@ -1594,9 +1590,7 @@ class TaskStore:
                             != task["graphGeneration"]
                             or payload.get("generation") != task["graphGeneration"]
                         ):
-                            raise ValueError(
-                                "Index modifié pendant la construction du graphe"
-                            )
+                            raise ValueError("Index changed while building the graph")
                         (root / "hierarchy.sqlite").replace(
                             project / "hierarchy.sqlite"
                         )
@@ -1754,9 +1748,8 @@ class TaskStore:
             return {
                 "error": {
                     "kind": "result_limit",
-                    "message": "Résultat trop volumineux ; sélectionnez une cellule "
-                    "avec moins de dépendances. Les autres opérations "
-                    "restent disponibles.",
+                    "message": "Result too large; select a cell with fewer "
+                    "dependencies. Other operations remain available.",
                 }
             }
         output = _read(root / "result.json")
@@ -1821,17 +1814,17 @@ class WebApp:
                 elif path.startswith(mount + "/"):
                     path = path[len(mount) :]
                 else:
-                    raise APIError(404, "Page introuvable")
+                    raise APIError(404, "Page not found")
             method = environ.get("REQUEST_METHOD", "GET")
             if self.local_profile is not None:
                 from linexcel.web_local import loopback_request
 
                 if not loopback_request(environ):
-                    raise APIError(403, "Profil local réservé au serveur loopback")
+                    raise APIError(403, "Local profile restricted to loopback server")
             if self.resolve_user is not None:
                 identity = self.resolve_user(environ)
                 if not isinstance(identity, str) or not identity:
-                    raise APIError(401, "Authentification requise")
+                    raise APIError(401, "Authentication required")
             else:
                 cookies = SimpleCookie()
                 cookies.load(environ.get("HTTP_COOKIE", ""))
@@ -1853,8 +1846,7 @@ class WebApp:
                         }:
                             raise APIError(
                                 401,
-                                "Ouvrez un lien d’accès local avec "
-                                "linexcel session-link",
+                                "Open a local access link with linexcel session-link",
                             )
                 elif not re.fullmatch(r"[a-f0-9]{64}", identity):
                     identity = secrets.token_hex(32)
@@ -1884,14 +1876,14 @@ class WebApp:
                     urlsplit(origin).netloc != environ.get("HTTP_HOST")
                     or urlsplit(origin).scheme != environ.get("wsgi.url_scheme")
                 ):
-                    raise APIError(403, "Origine refusée")
+                    raise APIError(403, "Origin refused")
                 expected_type = (
                     "application/octet-stream"
                     if raw_upload or raw_restore
                     else "application/json"
                 )
                 if environ.get("CONTENT_TYPE", "").split(";")[0] != expected_type:
-                    raise APIError(415, f"Content-Type {expected_type} requis")
+                    raise APIError(415, f"Content-Type {expected_type} required")
             if path == "/api/projects/local" and method == "POST":
                 import ipaddress
 
@@ -1908,7 +1900,7 @@ class WebApp:
                     or not local_peer
                     or host not in {"localhost", "127.0.0.1", "::1"}
                 ):
-                    raise APIError(403, "Import local réservé au serveur loopback")
+                    raise APIError(403, "Local import restricted to loopback server")
             if data_match := re.fullmatch(
                 r"/api/projects/([a-f0-9]{32})/datasette(?P<path>/.*)?", path
             ):
@@ -1920,7 +1912,7 @@ class WebApp:
                 if not re.fullmatch(
                     r"[A-Za-z0-9_.:\[\]-]+", data_host
                 ) or data_scheme not in {"http", "https"}:
-                    raise APIError(400, "Origine de la vue des données invalide")
+                    raise APIError(400, "Invalid data view origin")
                 status, data_headers, payload = self.data_browser.request(
                     owner,
                     data_match[1],
@@ -2126,7 +2118,7 @@ class WebApp:
                 try:
                     image_stream = image_path.open("rb")
                 except FileNotFoundError:
-                    raise APIError(404, "Capture introuvable") from None
+                    raise APIError(404, "Capture not found") from None
                 headers.extend(
                     [
                         ("Content-Type", "image/png"),
@@ -2147,7 +2139,7 @@ class WebApp:
                 try:
                     length = int(environ.get("CONTENT_LENGTH") or "")
                 except ValueError:
-                    raise APIError(400, "Taille de sauvegarde requise") from None
+                    raise APIError(400, "Backup size required") from None
                 payload = json.dumps(
                     receive_restore(self.store, owner, environ["wsgi.input"], length),
                     ensure_ascii=False,
@@ -2157,9 +2149,7 @@ class WebApp:
                     length = int(environ.get("CONTENT_LENGTH") or "")
                     offset = int(environ.get("HTTP_X_UPLOAD_OFFSET") or "")
                 except ValueError:
-                    raise APIError(
-                        400, "Taille et position du fragment requises"
-                    ) from None
+                    raise APIError(400, "Chunk size and position required") from None
                 payload = json.dumps(
                     self.store.uploads.append(
                         owner,
@@ -2177,32 +2167,31 @@ class WebApp:
                     try:
                         length = int(environ.get("CONTENT_LENGTH") or 0)
                     except ValueError:
-                        raise APIError(400, "Taille de requête invalide") from None
+                        raise APIError(400, "Invalid request size") from None
                     # The compatibility JSON API is deliberately bounded; the UI
                     # streams workbook bytes through owner-scoped upload sessions.
                     limit = 8 * 1048576 if path == "/api/projects" else 65536
                     if not 0 <= length <= limit:
                         raise APIError(
                             413,
-                            "JSON trop volumineux ; "
-                            "utilisez le transfert par fragments",
+                            "JSON payload too large; use chunked upload",
                         )
                     try:
                         body = json.loads(environ["wsgi.input"].read(length) or b"{}")
                     except (ValueError, UnicodeError):
-                        raise APIError(400, "JSON invalide") from None
+                        raise APIError(400, "Invalid JSON") from None
                     if not isinstance(body, dict):
-                        raise APIError(400, "Objet JSON requis")
+                        raise APIError(400, "JSON object required")
                 try:
                     query = parse_qs(environ.get("QUERY_STRING", ""), max_num_fields=12)
                 except ValueError:
-                    raise APIError(400, "Trop de paramètres de recherche") from None
+                    raise APIError(400, "Too many search parameters") from None
                 if path == "/api/session" and method == "POST":
                     if self.local_profile is None or not self.local_profile.consume(
                         body.get("token")
                     ):
                         raise APIError(
-                            401, "Lien d’accès invalide, expiré ou déjà utilisé"
+                            401, "Access link invalid, expired or already used"
                         )
                     from linexcel.web_local import COOKIE_SECONDS
 
@@ -2285,7 +2274,7 @@ class WebApp:
                 return self.store.ask.get(owner, parts[3])
             if len(parts) == 5 and parts[4] == "feedback" and method == "POST":
                 return self.store.ask.feedback(owner, parts[3], body)
-            raise APIError(404, "Question introuvable")
+            raise APIError(404, "Question not found")
         if parts == ["api", "library", "attachments"] and method == "GET":
             return self.store.library.list_attachments(owner)
         if len(parts) == 3 and parts[:2] == ["api", "library"] and method == "GET":
@@ -2361,7 +2350,7 @@ class WebApp:
             return health(self.store)
         if parts[:2] == ["api", "recovery"]:
             if self.local_profile is None or owner != self.local_profile.owner:
-                raise APIError(403, "Récupération réservée au profil local")
+                raise APIError(403, "Recovery restricted to local profile")
             from linexcel.web_backup import legacy_projects, recover_legacy
 
             if len(parts) == 2 and method == "GET":
@@ -2401,9 +2390,7 @@ class WebApp:
                     try:
                         options[name] = int(params.get(name, [default])[0])
                     except (ValueError, TypeError, IndexError):
-                        raise APIError(
-                            400, "Fenêtre de présentation invalide"
-                        ) from None
+                        raise APIError(400, "Invalid presentation window") from None
                 return self.data_browser.presentation(
                     owner, project_id, params.get("sheet", [""])[0], **options
                 )
@@ -2447,7 +2434,7 @@ class WebApp:
                 return {"task": self.store.public(self.store.get_task(owner, parts[2]))}
             if parts[3:] == ["cancel"] and method == "POST":
                 return {"task": self.store.cancel(owner, parts[2])}
-        raise APIError(404, "Ressource introuvable")
+        raise APIError(404, "Resource not found")
 
 
 def create_app(

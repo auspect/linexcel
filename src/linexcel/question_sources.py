@@ -16,9 +16,9 @@ def normalized_name(value: str) -> str:
 
 def _missing(name):
     return SourceSelectionError(
-        f"« {name} » n’est ni un classeur importé ni une référence jointe aux "
-        "classeurs de cette portée. Importez-le ou choisissez la source dans "
-        "les options de recherche."
+        f"“{name}” is neither an imported workbook nor a reference attached "
+        "to the workbooks in this scope. Import it or choose the source in "
+        "the search options."
     )
 
 
@@ -154,18 +154,18 @@ def select_question_sources(
             ]
             if not candidates:
                 raise SourceSelectionError(
-                    "La source citée ne correspond pas au classeur ou à la révision "
-                    "sélectionnée. Choisissez la source voulue avant de rechercher."
+                    "The named source does not match the selected workbook or "
+                    "revision. Choose the desired source before searching."
                 )
             if len(candidates) > 1:
                 raise SourceSelectionError(
-                    "Plusieurs classeurs portent le nom cité. Choisissez un classeur "
-                    "ou une révision dans les options de recherche."
+                    "Multiple workbooks share that name. Choose a workbook "
+                    "or revision in the search options."
                 )
             selected.extend(candidates)
         allowed = selected
     if not allowed:
-        raise SourceSelectionError("Aucune révision importée dans cette portée")
+        raise SourceSelectionError("No imported revision in this scope")
     return allowed, {
         "kind": "explicit"
         if project or revision_id

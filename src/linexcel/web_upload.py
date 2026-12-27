@@ -118,7 +118,7 @@ class UploadStore:
 
         session = self.sessions.get(upload_id)
         if session is None or session["owner"] != owner:
-            raise APIError(404, "Transfert introuvable ou expiré")
+            raise APIError(404, "Upload not found or expired")
         return session
 
     def get(self, owner: str, upload_id: str) -> dict:
@@ -156,24 +156,24 @@ class UploadStore:
             raise APIError(400, "Invalid search scope")
         refs = body.get("references", [])
         if not isinstance(refs, list) or len(refs) > 32:
-            raise APIError(400, "Au plus 32 classeurs de référence")
+            raise APIError(400, "At most 32 reference workbooks")
         files: list[dict[str, Any]] = []
         for item in [body.get("workbook"), *refs]:
             if not isinstance(item, dict):
-                raise APIError(400, "Fichier invalide")
+                raise APIError(400, "Invalid file")
             name = self.store._filename(item.get("name"))
             size = item.get("size")
             if isinstance(size, bool) or not isinstance(size, int) or size < 2:
-                raise APIError(400, "Taille de fichier invalide")
+                raise APIError(400, "Invalid file size")
             files.append({"name": name, "size": size, "received": 0})
         if len({item["name"].casefold() for item in files}) != len(files):
-            raise APIError(400, "Les noms des fichiers doivent être uniques")
+            raise APIError(400, "Filenames must be unique")
         total = sum(item["size"] for item in files)
         if total > self.store.config.max_upload_mb * 1048576:
             raise APIError(413, upload_limit_message(self.store.config.max_upload_mb))
         name = body.get("name") or files[0]["name"]
         if not isinstance(name, str) or len(name) > 200:
-            raise APIError(400, "Nom de l’espace de travail invalide")
+            raise APIError(400, "Invalid workspace name")
         # Acquire the owner mutation gate before the global lock. Expired
         # completed attachments also consume the quota, not just upload tails.
         self.store.library.cleanup_expired_attachments(owner)
@@ -181,7 +181,7 @@ class UploadStore:
             self._expire()
             self.store._has_capacity()
             if len(self.sessions) >= self.store.config.max_pending_tasks:
-                raise APIError(429, "Trop de transferts en attente")
+                raise APIError(429, "Too many pending uploads")
             # Reserve all announced bytes, including concurrent incomplete uploads.
             self.store.require_storage(
                 self.store._storage_bytes() + self.remaining_bytes() + total + 65536
@@ -203,7 +203,7 @@ class UploadStore:
             except OSError:
                 self._remove_path(path)
                 raise APIError(
-                    507, "Impossible de réserver le stockage du transfert"
+                    507, "Unable to reserve storage for the upload"
                 ) from None
             self.sessions[session["id"]] = session
             self.locks[session["id"]] = threading.Lock()
@@ -216,7 +216,7 @@ class UploadStore:
             session = self._get(owner, upload_id)
             lock = self.locks[upload_id]
             if not lock.acquire(blocking=False):
-                raise APIError(409, "Un transfert est déjà en cours pour ce fichier")
+                raise APIError(409, "An upload is already in progress for this file")
             return session, lock
 
     def _release(self, session: dict, lock):
@@ -237,21 +237,21 @@ class UploadStore:
         from linexcel.web import APIError, _write
 
         if not 0 < length <= CHUNK_BYTES:
-            raise APIError(413, "Fragment limité à 8 Mio")
+            raise APIError(413, "Chunk limited to 8 MiB")
         session, lock = self._acquire(owner, upload_id)
         try:
             if not 0 <= index < len(session["files"]):
-                raise APIError(404, "Fichier du transfert introuvable")
+                raise APIError(404, "Upload file not found")
             item = session["files"][index]
             if offset != item["received"]:
                 raise APIError(
-                    409, "Position incorrecte ; reprenez le transfert enregistré"
+                    409, "Wrong position in the upload; import again to resume it"
                 )
             if offset + length > item["size"]:
-                raise APIError(413, "Fragment au-delà de la taille annoncée")
+                raise APIError(413, "Chunk exceeds announced size")
             with self.store.lock:
                 if self.store.closed:
-                    raise APIError(503, "Serveur en cours d’arrêt")
+                    raise APIError(503, "Server shutting down")
                 self.store.require_storage(
                     self.store._storage_bytes() + self.remaining_bytes(),
                     STORAGE_TRANSFER,
@@ -264,21 +264,25 @@ class UploadStore:
                     try:
                         while remaining:
                             if session.get("cancelRequested"):
-                                raise APIError(409, "Transfert annulé")
+                                raise APIError(409, "Upload canceled")
                             # 408, not 400: these bytes are not refused, the
                             # page keeps the upload and resumes it.
                             try:
                                 chunk = stream.read(min(COPY_BYTES, remaining))
                             except OSError:
                                 raise APIError(
-                                    408, "Connexion interrompue ; reprenez le transfert"
+                                    408,
+                                    "Connection interrupted; import again to "
+                                    "resume the upload",
                                 ) from None
                             if not chunk:
                                 raise APIError(
-                                    408, "Transfert interrompu ; fragment incomplet"
+                                    408,
+                                    "Upload interrupted before the end of a "
+                                    "block; import again to resume it",
                                 )
                             if len(chunk) > remaining:
-                                raise APIError(400, "Fragment invalide")
+                                raise APIError(400, "Invalid chunk")
                             target.write(chunk)
                             remaining -= len(chunk)
                         if offset == 0 and length >= 2:
@@ -295,14 +299,15 @@ class UploadStore:
                             ):
                                 raise APIError(
                                     400,
-                                    "Le fichier doit être un classeur OOXML "
-                                    "ou un add-in OLE .xla",
+                                    "The file must be an OOXML workbook "
+                                    "(.xlsx, .xlsm, .xlam) or an OLE .xla "
+                                    "add-in.",
                                 )
                         target.flush()
                         os.fsync(target.fileno())
                         with self.store.lock:
                             if session.get("cancelRequested"):
-                                raise APIError(409, "Transfert annulé")
+                                raise APIError(409, "Upload canceled")
                             updated = {
                                 **session,
                                 "files": [dict(f) for f in session["files"]],
@@ -316,7 +321,7 @@ class UploadStore:
                         raise
             except OSError:
                 raise APIError(
-                    507, "Écriture interrompue ; vérifiez le stockage disponible"
+                    507, "Write interrupted; check available storage"
                 ) from None
             return {"upload": self.public(session)}
         finally:
@@ -351,23 +356,23 @@ class UploadStore:
             path = self._path(session)
             for index, item in enumerate(session["files"]):
                 if item["received"] != item["size"]:
-                    raise APIError(409, "Transfert incomplet")
+                    raise APIError(409, "Incomplete upload")
                 file = self._file_path(path, session, index)
                 if file.stat().st_size != item["size"]:
-                    raise APIError(409, "Fichier du transfert incomplet")
+                    raise APIError(409, "Incomplete upload file")
                 with file.open("rb") as source:
                     from linexcel.macros import valid_excel_header
 
                     if not valid_excel_header(source.read(8), item["name"]):
                         raise APIError(
                             400,
-                            "Le fichier doit être un classeur OOXML "
-                            "ou un add-in OLE .xla",
+                            "The file must be an OOXML workbook "
+                            "(.xlsx, .xlsm, .xlam) or an OLE .xla add-in.",
                         )
             revision = self.store._revision(path)
             with self.store.lock:
                 if session.get("cancelRequested"):
-                    raise APIError(409, "Transfert annulé")
+                    raise APIError(409, "Upload canceled")
                 self.store._has_capacity()
                 project_id = uuid.uuid4().hex
                 destination = self.store.root / owner / "projects" / project_id
@@ -427,15 +432,15 @@ class UploadStore:
 
         references = body.get("references", [])
         if not isinstance(references, list) or len(references) > 32:
-            raise APIError(400, "Au plus 32 classeurs de référence")
+            raise APIError(400, "At most 32 reference workbooks")
         with ExitStack() as opened:
             sources = []
             for value in [body.get("path"), *references]:
                 if not isinstance(value, str) or not value or "\x00" in value:
-                    raise APIError(400, "Chemin local absolu requis")
+                    raise APIError(400, "Absolute local path required")
                 path = Path(value)
                 if not path.is_absolute() or value.startswith(("\\\\", "//")):
-                    raise APIError(400, "Chemin de fichier local absolu requis")
+                    raise APIError(400, "Absolute local file path required")
                 self.store._filename(path.name)
                 try:
                     source = opened.enter_context(path.open("rb"))
@@ -443,7 +448,7 @@ class UploadStore:
                     if not stat.S_ISREG(details.st_mode):
                         raise OSError("Not a regular file")
                 except OSError:
-                    raise APIError(400, "Fichier local inaccessible") from None
+                    raise APIError(400, "Local file inaccessible") from None
                 sources.append((path.name, source, details))
             manifest = [
                 {"name": name, "size": info.st_size} for name, _, info in sources
@@ -470,9 +475,7 @@ class UploadStore:
                         initial.st_size,
                         initial.st_mtime_ns,
                     ):
-                        raise APIError(
-                            409, "Source modifiée pendant la copie ; recommencez"
-                        )
+                        raise APIError(409, "Source changed while copying; try again")
                 return self.complete(owner, upload_id)
             except BaseException:
                 self.cancel(owner, upload_id)

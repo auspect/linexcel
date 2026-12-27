@@ -70,7 +70,7 @@ def normalize_options(options: dict) -> dict:
         "captureIds",
         "language",
     }:
-        raise APIError(400, "Options du rapport invalides")
+        raise APIError(400, "Invalid report options")
     nodes = options.get("nodeIds")
     captures = options.get("captureIds", [])
     language = options.get("language", "fr")
@@ -80,7 +80,7 @@ def normalize_options(options: dict) -> dict:
         or any(not isinstance(n, str) or not n or len(n) > 1024 for n in nodes)
         or len(set(nodes)) != len(nodes)
     ):
-        raise APIError(400, "Sélectionnez de 1 à 20 cellules distinctes")
+        raise APIError(400, "Select 1 to 20 distinct cells")
     if (
         not isinstance(captures, list)
         or len(captures) > MAX_CAPTURES
@@ -90,9 +90,9 @@ def normalize_options(options: dict) -> dict:
         )
         or len(set(captures)) != len(captures)
     ):
-        raise APIError(400, "Sélection de captures invalide (20 au maximum)")
+        raise APIError(400, "Invalid capture selection (20 maximum)")
     if language not in ("fr", "en"):
-        raise APIError(400, "Langue du rapport : fr ou en")
+        raise APIError(400, "Report language: fr or en")
     return {"nodeIds": list(nodes), "captureIds": list(captures), "language": language}
 
 
@@ -132,10 +132,10 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
         and t["status"] not in {"succeeded", "failed", "cancelled"}
         for t in tasks
     ):
-        raise APIError(409, "Attendez la fin de l’import avant le rapport")
+        raise APIError(409, "Wait for the end of the import before the report")
     if not (project / INDEX_FILENAME).is_file():
         raise store.missing_index_error(
-            owner, project_id, "Actualisez la structure avant le rapport"
+            owner, project_id, "Refresh the structure before the report"
         )
     completed = sorted(
         (
@@ -193,7 +193,11 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
         meta = index.meta
         for node_id in options["nodeIds"]:
             if node_id not in index:
-                raise APIError(404, f"Cellule sélectionnée introuvable : {node_id}")
+                raise APIError(
+                    404,
+                    f"Chosen cell not found: {node_id}. Remove it, then "
+                    "generate the report again.",
+                )
             neighborhood = graph_neighborhood(project / INDEX_FILENAME, node_id)
             nodes = {n["id"]: n for n in neighborhood["nodes"]}
             counts = {}
@@ -241,7 +245,7 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
             )
             evidence_bytes += len(json.dumps(records[-1], ensure_ascii=False).encode())
             if evidence_bytes > MAX_SNAPSHOT_BYTES:
-                raise APIError(413, "Preuves trop volumineuses ; réduisez la sélection")
+                raise APIError(413, "Too much evidence; choose fewer cells")
         chosen = {
             record["node"]["id"]: (record["calculation"] or {}).get("result")
             for record in records
@@ -268,11 +272,11 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
             None,
         )
         if task is None:
-            raise APIError(404, "Capture de cette révision introuvable")
+            raise APIError(404, "This revision has no such capture")
         path = store.capture_path(owner, project_id, task_id, capture_index)
         total_bytes += path.stat().st_size
         if total_bytes > MAX_CAPTURE_BYTES:
-            raise APIError(413, "Captures du rapport limitées à 64 Mio")
+            raise APIError(413, "The captures of a report are limited to 64 MiB")
         result = store._task_result(task) or {}
         shot = result["screenshots"][capture_index]
         captures.append(
@@ -304,9 +308,7 @@ def prepare_report(store, owner: str, project_id: str, options: dict) -> dict:
         "captures": captures,
     }
     if len(json.dumps(snapshot, ensure_ascii=False).encode()) > MAX_SNAPSHOT_BYTES:
-        raise APIError(
-            413, "Preuves du rapport trop volumineuses ; réduisez la sélection"
-        )
+        raise APIError(413, "Too much evidence for a report; choose fewer cells")
     return snapshot
 
 

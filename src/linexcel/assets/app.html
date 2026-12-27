@@ -629,14 +629,260 @@ Object.assign(UI_EN,{
  'L’index a changé ; les résultats ont été rechargés depuis la première page.':'The index changed; results were reloaded from the first page.',
  'Sa formule et sa valeur enregistrée apparaîtront immédiatement. La sélection lance ensuite un recalcul ciblé dans un processus isolé.':'Its formula and saved value appear immediately. Selecting it then starts a targeted recalculation in an isolated process.'
 });
+// Server error messages default to English; translate them to French when the interface is in French.
+const SERVER_ERRORS_FR={
+ "A completed capture is required for this workbook version":"Capture réussie requise pour cette version du classeur",
+ "AI operation failed. Check the server configuration.":"Échec de l’opération IA. Vérifiez la configuration serveur.",
+ "AI provider failed; check its availability and server configuration.":"Échec du fournisseur IA ; vérifiez sa disponibilité et sa configuration côté serveur.",
+ "AI response empty after formatting.":"Réponse IA vide après mise en forme.",
+ "AI response truncated or interrupted; raise the budget.":"Réponse IA tronquée ou interrompue ; augmentez le budget.",
+ "Absolute local file path required":"Chemin de fichier local absolu requis",
+ "Absolute local path required":"Chemin local absolu requis",
+ "Access link invalid, expired or already used":"Lien d’accès invalide, expiré ou déjà utilisé",
+ "An add-in is a static macro report; worksheet capture is unavailable.":"Complément VBA sans feuilles analysées : aucune capture de feuille disponible.",
+ "An export is in progress; retry after it finishes":"Un export est en cours ; réessayez après sa fin",
+ "An upload is already in progress for this file":"Un transfert est déjà en cours pour ce fichier",
+ "Archive contains too many files or duplicates":"Archive contient trop de fichiers ou des doublons",
+ "Archive too large or invalid size":"Archive trop volumineuse ou taille invalide",
+ "At most 32 reference workbooks":"Au plus 32 classeurs de référence",
+ "Authentication required":"Authentification requise",
+ "Backed-up result too large":"Résultat sauvegardé trop volumineux",
+ "Backup manifest too large":"Manifeste de sauvegarde trop volumineux",
+ "Backup size required":"Taille de sauvegarde requise",
+ "Build the workbook graph":"Construisez le graphe du classeur",
+ "Cancellation requested; try again once the operations have stopped":"Annulation demandée ; réessayez après leur arrêt",
+ "Capture and index required":"Capture et index requis",
+ "Capture exceeds 8 MiB for AI":"Capture supérieure à 8 Mio pour l’IA",
+ "Capture metadata too large":"Métadonnées de capture trop volumineuses",
+ "Capture not found":"Capture introuvable",
+ "Catalog building; retry lookup after completion":"Indexation du catalogue en cours ; réessayez après la fin",
+ "Chunk exceeds announced size":"Fragment au-delà de la taille annoncée",
+ "Chunk limited to 8 MiB":"Fragment limité à 8 Mio",
+ "Chunk size and position required":"Taille et position du fragment requises",
+ "Connection interrupted; import again to resume the upload":"Connexion interrompue ; reprenez le transfert",
+ "Data view is being prepared; try again":"Vue des données en préparation ; réessayez",
+ "Data view is closed":"La vue des données est fermée",
+ "Data view is read-only":"La vue des données est en lecture seule",
+ "Data view preparation canceled. Refresh data restarts it.":"Préparation de la vue des données annulée. Actualiser les données la relance.",
+ "Datasette query too long":"Recherche Datasette trop longue",
+ "Datasette resource not found":"Ressource Datasette introuvable",
+ "Decision limit reached":"Limite de décisions atteinte",
+ "Duplicate backed-up operation":"Opération sauvegardée en double",
+ "Duplicate filenames":"Noms de fichiers en double",
+ "Excel coordinates out of range":"Coordonnées Excel hors limites",
+ "File without matching operation":"Fichier sans opération correspondante",
+ "Filenames must be unique":"Les noms des fichiers doivent être uniques",
+ "Image description does not accept a nodeId":"La description d’image ne prend pas de nodeId",
+ "Import the graph before documenting":"Importez le graphe avant la documentation",
+ "Import the graph before recalculating":"Importez le graphe avant le recalcul",
+ "Import the workbook before browsing data":"Importez le classeur avant de parcourir les données",
+ "Import the workbook before building the graph":"Importez le classeur avant de construire le graphe",
+ "Import, graph construction or data preparation in progress":"Import, construction du graphe ou préparation des données en cours",
+ "Incomplete backup upload":"Transfert de sauvegarde incomplet",
+ "Incomplete indexed cell":"Cellule indexée incomplète",
+ "Incomplete upload":"Transfert incomplet",
+ "Incomplete upload file":"Fichier du transfert incomplet",
+ "Inconsistent backup inventory":"Inventaire de sauvegarde incohérent",
+ "Inconsistent uncompressed size":"Taille décompressée incohérente",
+ "Inconsistent upload size":"Taille du transfert incohérente",
+ "Incorrect file digest; restore canceled":"Empreinte de fichier incorrecte ; restauration annulée",
+ "Index changed while building the graph":"Index modifié pendant la construction du graphe",
+ "Index changed while preparing the data view":"Index modifié pendant la préparation des données",
+ "Index changed; rebuild the graph":"Index modifié ; reconstruisez le graphe",
+ "Index created by an earlier version of linexcel: reimport the workbook (the file is kept).":"Index créé par une version précédente de linexcel : réimportez le classeur (le fichier est conservé).",
+ "Indexed cell too large":"Cellule indexée trop volumineuse",
+ "Insufficient budget to cover the AI operation and its review.":"Budget insuffisant pour couvrir l’opération IA et sa revue.",
+ "Insufficient token budget for this dossier.":"Budget de tokens insuffisant pour ce dossier.",
+ "Invalid .xlsx/.xlsm/.xlam/.xla filename":"Nom de fichier .xlsx/.xlsm/.xlam/.xla invalide",
+ "Invalid JSON":"JSON invalide",
+ "Invalid PNG capture or larger than 8 MiB.":"Capture PNG invalide ou supérieure à 8 Mio.",
+ "Invalid PNG capture.":"Capture PNG invalide.",
+ "Invalid backed-up operation":"Opération sauvegardée invalide",
+ "Invalid backed-up result":"Résultat sauvegardé invalide",
+ "Invalid backup digest or size":"Empreinte ou taille de sauvegarde invalide",
+ "Invalid backup manifest":"Manifeste de sauvegarde invalide",
+ "Invalid backup path":"Chemin de sauvegarde invalide",
+ "Invalid base64 file":"Fichier base64 invalide",
+ "Invalid budget":"Budget invalide",
+ "Invalid capture index":"Index de capture invalide",
+ "Invalid capture selection (20 maximum)":"Sélection de captures invalide (20 au maximum)",
+ "Invalid chunk":"Fragment invalide",
+ "Invalid data view origin":"Origine de la vue des données invalide",
+ "Invalid decision":"Décision invalide",
+ "Invalid file":"Fichier invalide",
+ "Invalid file size":"Taille de fichier invalide",
+ "Invalid graph part":"Partie du graphe invalide",
+ "Invalid library parameter":"Paramètre de bibliothèque invalide",
+ "Invalid node type":"Type de nœud invalide",
+ "Invalid operation metadata":"Métadonnées d’opération invalides",
+ "Invalid options":"Options invalides",
+ "Invalid or incomplete backup":"Sauvegarde invalide ou incomplète",
+ "Invalid pagination":"Pagination invalide",
+ "Invalid pagination cursor":"Curseur de pagination invalide",
+ "Invalid pin parameters":"Paramètres d’épinglage invalides",
+ "Invalid presentation window":"Fenêtre de présentation invalide",
+ "Invalid question authorization":"Autorisation de question invalide",
+ "Invalid question or scope":"Question ou portée invalide",
+ "Invalid report options":"Options du rapport invalides",
+ "Invalid request size":"Taille de requête invalide",
+ "Invalid scope":"Portée invalide",
+ "Invalid search parameter":"Paramètre de recherche invalide",
+ "Invalid search scope":"Portée de recherche invalide",
+ "Invalid source file in backup":"Fichier source invalide dans la sauvegarde",
+ "Invalid view":"Vue invalide",
+ "Invalid workbook metadata":"Métadonnées du classeur invalides",
+ "Invalid workspace name":"Nom de l’espace de travail invalide",
+ "JSON object required":"Objet JSON requis",
+ "JSON payload too large; use chunked upload":"JSON trop volumineux ; utilisez le transfert par fragments",
+ "Library build failed; inspect status and budgets":"Échec de l’indexation de la bibliothèque ; vérifiez l’état et les budgets",
+ "Library link or target revision not found":"Lien de bibliothèque ou révision cible introuvable",
+ "Library revision or cell not found":"Révision ou cellule introuvable dans la bibliothèque",
+ "Local file inaccessible":"Fichier local inaccessible",
+ "Local import restricted to loopback server":"Import local réservé au serveur loopback",
+ "Local profile restricted to loopback server":"Profil local réservé au serveur loopback",
+ "Missing backed-up result":"Résultat sauvegardé manquant",
+ "Missing source files":"Fichiers sources manquants",
+ "Multiple workbooks share that name. Choose a workbook or revision in the search options.":"Plusieurs classeurs portent le nom cité. Choisissez un classeur ou une révision dans les options de recherche.",
+ "No AI provider configured.":"Aucun fournisseur IA configuré.",
+ "No AI provider enabled on the server":"Aucun fournisseur IA activé côté serveur",
+ "No imported revision in this scope":"Aucune révision importée dans cette portée",
+ "No index published: the last import did not complete. See Operations for the reason.":"Aucun index publié : le dernier import n’a pas abouti. Consultez Opérations pour la raison.",
+ "No model configured for questions. Search remains available.":"Aucun modèle configuré pour les questions. La recherche reste disponible.",
+ "No proposal available":"Aucune proposition disponible",
+ "Node not found":"Nœud introuvable",
+ "Number format too long for this preview":"Format numérique trop long pour cet aperçu",
+ "OOXML worksheet source not found":"Source OOXML de la feuille introuvable",
+ "Older workspace not found":"Ancien espace de travail introuvable",
+ "Open a local access link with linexcel session-link":"Ouvrez un lien d’accès local avec linexcel session-link",
+ "Operation not found":"Opération introuvable",
+ "Operation queue full; try again later":"File des opérations pleine ; réessayez plus tard",
+ "Operation unavailable":"Opération indisponible",
+ "Option not allowed; provider and model are configured on the server":"Option non autorisée ; fournisseur et modèle sont configurés côté serveur",
+ "Origin refused":"Origine refusée",
+ "PNG capture unavailable.":"Capture PNG indisponible.",
+ "Page not found":"Page introuvable",
+ "Prepare this question again":"Préparez à nouveau cette question",
+ "Presentation area too large":"Zone de présentation trop volumineuse",
+ "Presentation metadata too large":"Métadonnées de présentation trop volumineuses",
+ "Question interrupted by a restart.":"Question interrompue au redémarrage.",
+ "Question not found":"Question introuvable",
+ "Recovery restricted to local profile":"Récupération réservée au profil local",
+ "Refresh the structure before the report":"Actualisez la structure avant le rapport",
+ "Refresh the structure to enable the disk index":"Actualisez la structure pour activer l’index sur disque",
+ "Remote authorization required for this question":"Autorisation distante requise pour cette question",
+ "Report language: fr or en":"Langue du rapport : fr ou en",
+ "Report unavailable":"Rapport indisponible",
+ "Reported usage exceeds the token budget.":"La consommation déclarée dépasse le budget de tokens.",
+ "Resource not found":"Ressource introuvable",
+ "Result too large; select a cell with fewer dependencies. Other operations remain available.":"Résultat trop volumineux ; sélectionnez une cellule avec moins de dépendances. Les autres opérations restent disponibles.",
+ "Result unavailable":"Résultat indisponible",
+ "Scope too large; choose fewer workbooks":"Portée trop grande ; choisissez moins de classeurs",
+ "Search-scoped attachment not found":"Fichier temporaire introuvable",
+ "Select 1 to 20 distinct cells":"Sélectionnez de 1 à 20 cellules distinctes",
+ "Server restarted: operation interrupted; run it again.":"Serveur redémarré : opération interrompue, à relancer.",
+ "Server shutting down":"Serveur en cours d’arrêt",
+ "Sheet not found":"Feuille introuvable",
+ "Sheet presentation unavailable":"Présentation de la feuille indisponible",
+ "Sheet too complex for this static preview":"Feuille trop complexe pour cet aperçu statique",
+ "Sheet too large for this static preview":"Feuille trop volumineuse pour cet aperçu statique",
+ "Source changed while copying; try again":"Source modifiée pendant la copie ; recommencez",
+ "Source revision differs from manifest":"Révision des sources différente du manifeste",
+ "Sources changed on disk; import a new version":"Sources modifiées sur disque ; importez une nouvelle version",
+ "Sources changed while reading; retry with Show area.":"Sources modifiées pendant la lecture ; réessayez avec Afficher la zone.",
+ "Sources changed; import a new version":"Sources modifiées ; importez une nouvelle version",
+ "Sources changed; reimport before backing up":"Sources modifiées ; réimportez avant la sauvegarde",
+ "Specify either cursor or offset":"Indiquez soit cursor, soit offset",
+ "Structure changed; rerun the full graph":"Structure modifiée ; relancez le graphe complet",
+ "This sheet's XML part is missing from the file: it could not be read at import. The other sheets remain available; see Diagnostics.":"La partie XML de cette feuille est absente du fichier : elle n’a pas pu être lue à l’import. Les autres feuilles restent consultables ; voir Diagnostics.",
+ "The captures of a report are limited to 64 MiB":"Captures du rapport limitées à 64 Mio",
+ "The chosen evidence exceeds 16 MiB":"Dossier sélectionné supérieur à 16 Mio",
+ "The dossier exceeds the size limit.":"Le dossier dépasse la limite de taille.",
+ "The file must be an OOXML workbook (.xlsx, .xlsm, .xlam) or an OLE .xla add-in.":"Le fichier doit être un classeur OOXML ou un add-in OLE .xla",
+ "The index changed after this cursor was issued; restart the search from the first page":"L’index a changé depuis l’émission de ce curseur ; relancez la recherche depuis la première page",
+ "The linexcel[ai] extra is required.":"L’extension linexcel[ai] est requise.",
+ "The model configuration changed":"La configuration du modèle a changé",
+ "The named source does not match the selected workbook or revision. Choose the desired source before searching.":"La source citée ne correspond pas au classeur ou à la révision sélectionnée. Choisissez la source voulue avant de rechercher.",
+ "The provider returned an empty response.":"Le fournisseur a renvoyé une réponse vide.",
+ "The temporary file expired after 24 hours; attach it again to keep it.":"Le fichier temporaire a expiré après 24 heures ; joignez-le à nouveau pour le conserver.",
+ "This add-in contains VBA sources, without a data view":"Cet add-in contient des sources VBA, sans vue de données",
+ "This add-in contains no worksheet":"Cet add-in ne contient pas de feuille de calcul",
+ "This cursor belongs to a different search":"Ce curseur correspond à une autre recherche",
+ "This provider does not report token usage.":"Ce fournisseur ne déclare pas la consommation de tokens.",
+ "This revision has no such capture":"Capture de cette révision introuvable",
+ "This sheet was only partly read at import (see Diagnostics): its presentation is unavailable. The other sheets remain available.":"Cette feuille n’a été lue que partiellement à l’import (voir Diagnostics) : sa présentation est indisponible. Les autres feuilles restent consultables.",
+ "This workspace has already been recovered":"Cet espace de travail a déjà été récupéré",
+ "Timed out while reading data":"Délai dépassé pendant la lecture des données",
+ "Token budget exceeds server limit":"Budget de tokens hors limite serveur",
+ "Too many files in this workspace":"Trop de fichiers dans cet espace de travail",
+ "Too many merged cells in this preview":"Trop de cellules fusionnées dans cet aperçu",
+ "Too many pending uploads":"Trop de transferts en attente",
+ "Too many presentation styles":"Trop de styles de présentation",
+ "Too many search parameters":"Trop de paramètres de recherche",
+ "Too much evidence for a report; choose fewer cells":"Preuves du rapport trop volumineuses ; réduisez la sélection",
+ "Too much evidence; choose fewer cells":"Preuves trop volumineuses ; réduisez la sélection",
+ "Unable to reserve storage for the upload":"Impossible de réserver le stockage du transfert",
+ "Unreadable indexed cell":"Cellule indexée illisible",
+ "Unreadable metadata; files kept for recovery":"Métadonnées illisibles ; fichiers conservés pour récupération",
+ "Unsupported XML declaration":"Déclaration XML non prise en charge",
+ "Unsupported backup file":"Fichier de sauvegarde non pris en charge",
+ "Unsupported backup version":"Version de sauvegarde non prise en charge",
+ "Unsupported language":"Langue non prise en charge",
+ "Unsupported language.":"Langue non prise en charge.",
+ "Upload canceled":"Transfert annulé",
+ "Upload file not found":"Fichier du transfert introuvable",
+ "Upload interrupted before the end of a block; import again to resume it":"Transfert interrompu ; fragment incomplet",
+ "Upload not found or expired":"Transfert introuvable ou expiré",
+ "Use question preparation and its authorization":"Utilisez la préparation de question et son autorisation",
+ "Use the authorized question trace":"Utilisez la trace de question autorisée",
+ "View not found":"Vue introuvable",
+ "Wait for operations to finish before backing up":"Attendez la fin des opérations avant la sauvegarde",
+ "Wait for the end of the import before exporting":"Attendez la fin de l’import avant l’export",
+ "Wait for the end of the import before the report":"Attendez la fin de l’import avant le rapport",
+ "Workbook not found":"Classeur introuvable",
+ "Write interrupted; check available storage":"Écriture interrompue ; vérifiez le stockage disponible",
+ "Wrong position in the upload; import again to resume it":"Position incorrecte ; reprenez le transfert enregistré",
+ "force must be boolean":"force doit être booléen"
+};
+const SETTING_NAMES_FR={
+ "Long operations":"Opérations longues",
+ "Targeted recalculation":"Recalcul ciblé",
+ "Maximum duration":"Durée maximale",
+ "Operation limits":"Limites par opération",
+ "AI documentation":"Documentation IA"
+};
+const STORAGE_CONSEQUENCES_FR={
+ "the operation was stopped and its result was not kept.":"l’opération a été arrêtée et son résultat n’a pas été conservé.",
+ "the operation could not start.":"l’opération n’a pas pu démarrer.",
+ "the transfer was interrupted.":"le transfert a été interrompu.",
+ "the backup or restore could not start.":"la sauvegarde ou la restauration n’a pas pu démarrer.",
+ "the data view preparation could not start.":"la préparation de la vue des données n’a pas pu démarrer."
+};
+const SERVER_ERROR_RULES_FR=[
+ [/^Budget: 0–(\d+) seconds and memory within the server limit$/, "Budget : 0–$1 secondes et mémoire dans la limite serveur"],
+ [/^Pagination: 1–200 items, depth 1–(\d+)$/, "Pagination : 1–200 éléments, profondeur 1–$1"],
+ [/^Content-Type (.+) required$/, "Content-Type $1 requis"],
+ [/^“(.+)” is still being imported or its index is unavailable\. Try again when the import finishes, or choose another source\.$/, "« $1 » est encore en cours d’import ou son index est indisponible. Réessayez quand l’import est terminé, ou choisissez une autre source."],
+ [/^“(.+)” is neither an imported workbook nor a reference attached to the workbooks in this scope\. Import it or choose the source in the search options\.$/, "« $1 » n’est ni un classeur importé ni une référence jointe aux classeurs de cette portée. Importez-le ou choisissez la source dans les options de recherche."],
+ [/^Chosen cell not found: (.+)\. Remove it, then generate the report again\.$/, "Cellule sélectionnée introuvable : $1. Retirez-la, puis générez le rapport à nouveau."],
+ [/^Data view unavailable: (.+)$/, (_,inner)=>'Vue des données indisponible : '+translateServerErrorToFr(inner)],
+ [/^Import too large: the limit is (\d+) MiB per import, references included\. Restart the server with a larger --max-upload-mb value\.$/, "Import trop volumineux : la limite est de $1 Mio par import, références comprises. Relancez le serveur avec une valeur --max-upload-mb plus grande."],
+ [/^Import stopped: the (\S+) s budget ran out at an unknown step\. No new index was published; (the previous index remains available|this workbook has no index yet)\. Try a larger budget, for example (twice as long|the longest allowed) \((\S+) s\): this is not an estimate\. Set it with “Long operations” in Settings › Operation limits\.$/, (_,seconds,kept,example,larger)=>'Import arrêté : le budget de '+seconds+' s s’est écoulé à une étape inconnue. Aucun nouvel index n’a été publié ; '+(kept.startsWith('the previous')?'l’index précédent reste consultable':'ce classeur n’a pas encore d’index')+'. Essayez un budget plus grand, par exemple '+(example==='twice as long'?'le double':'le plus long permis')+' ('+larger+' s) : ce n’est pas une estimation. Il se règle avec « Opérations longues » dans Réglages › Limites par opération.'],
+ [/^Import stopped: the (\S+) s budget, the longest allowed, ran out at an unknown step\. No new index was published; (the previous index remains available|this workbook has no index yet)\.$/, (_,seconds,kept)=>'Import arrêté : le budget de '+seconds+' s, le plus long permis, s’est écoulé à une étape inconnue. Aucun nouvel index n’a été publié ; '+(kept.startsWith('the previous')?'l’index précédent reste consultable':'ce classeur n’a pas encore d’index')+'.'],
+ [/^Time limit of (\S+) s reached\. Raise “(.+)” in Settings › (.+) \(up to (\d+) (s|min)\), then run it again\. The workbook and other results remain available\.$/, (_,seconds,field,section,most,unit)=>'Durée maximale de '+seconds+' s atteinte. Augmentez « '+(SETTING_NAMES_FR[field]||field)+' » dans Réglages › '+(SETTING_NAMES_FR[section]||section)+' (au plus '+most+' '+unit+'), puis relancez. Le classeur et les autres résultats restent accessibles.'],
+ [/^Time limit of (\S+) s reached, the longest allowed\. The workbook and other results remain available\.$/, "Durée maximale de $1 s atteinte, la plus longue permise. Le classeur et les autres résultats restent accessibles."],
+ [/^Memory budget of (\S+) GB \((\d+) MiB\) reached\. Raise “Memory per operation” in Settings › Operation limits, up to the server ceiling of (\S+) GB, or restart the server with a --memory-mb value larger than (\d+)\. The workbook and other results remain available\.$/, (_,gb,mib,ceiling,ceilingMib)=>'Budget mémoire de '+gb.replace('.',',')+' Go ('+mib+' Mio) atteint. Augmentez « Mémoire par opération » dans Réglages › Limites par opération, jusqu’au plafond du serveur de '+ceiling.replace('.',',')+' Go, ou relancez le serveur avec une valeur --memory-mb plus grande que '+ceilingMib+'. Le classeur et les autres résultats restent accessibles.'],
+ [/^Memory budget of (\S+) GB \((\d+) MiB\) reached, equal to the server ceiling\. Restart the server with a --memory-mb value larger than (\d+)\. The workbook and other results remain available\.$/, (_,gb,mib,ceilingMib)=>'Budget mémoire de '+gb.replace('.',',')+' Go ('+mib+' Mio) atteint, égal au plafond du serveur. Relancez le serveur avec une valeur --memory-mb plus grande que '+ceilingMib+'. Le classeur et les autres résultats restent accessibles.'],
+ [/^Server storage quota reached \((\d+) MiB, workbooks, indexes and views included\): ([^]+?) Delete workbooks or restart the server with a larger --max-storage-mb value\.$/, (_,mib,consequence)=>'Quota de stockage du serveur atteint ('+mib+' Mio, classeurs, index et vues compris) : '+(STORAGE_CONSEQUENCES_FR[consequence]||consequence)+' Supprimez des classeurs ou relancez le serveur avec une valeur --max-storage-mb plus grande.']
+];
+function translateServerErrorToFr(value){const trimmed=value.trim();if(Object.hasOwn(SERVER_ERRORS_FR,trimmed))return value.replace(trimmed,SERVER_ERRORS_FR[trimmed]);for(const [pattern,replacement] of SERVER_ERROR_RULES_FR){const replaced=value.replace(pattern,replacement);if(replaced!==value)return replaced}return value}
 function translateUiText(value){const trimmed=value.trim();if(Object.hasOwn(UI_EN,trimmed))return value.replace(trimmed,UI_EN[trimmed]);let result=value.replace(/^Service configuré · Documentation : /,'Service configured · Documentation: ').replace(/^Service indisponible · Documentation : /,'Service unavailable · Documentation: ').replace(/ · Vision : /g,' · Vision: ');for(const [pattern,replacement] of UI_RULES)result=result.replace(pattern,replacement);
  // A phrase has more than 18 characters: a shorter text, an address or a number, holds none.
  if(result.length>18)for(const [original,translated] of UI_LONG_PHRASES){if(result.includes(original))result=result.split(original).join(translated)}return result.replace(/^Total : /,'Total: ').replace(/^Rendu LibreOffice/,'LibreOffice rendering')}
 // The tables above are complete once the page has loaded: a text is translated once and
 // its translation kept. The values and addresses of a workbook pass here too, so the
 // memory is emptied before it grows with them.
-const uiTextCache=new Map();
-function uiText(value){if(uiLanguage!=='en')return value;let text=uiTextCache.get(value);if(text===undefined){if(uiTextCache.size>=5000)uiTextCache.clear();text=translateUiText(value);uiTextCache.set(value,text)}return text}
+const uiTextCacheEn=new Map(),uiTextCacheFr=new Map();
+function uiText(value){if(typeof value!=='string')return value;if(uiLanguage==='en'){let text=uiTextCacheEn.get(value);if(text===undefined){if(uiTextCacheEn.size>=5000)uiTextCacheEn.clear();text=translateUiText(value);uiTextCacheEn.set(value,text)}return text}let text=uiTextCacheFr.get(value);if(text===undefined){if(uiTextCacheFr.size>=5000)uiTextCacheFr.clear();text=translateServerErrorToFr(value);uiTextCacheFr.set(value,text)}return text}
 window.linexcelUiText=uiText;
 const originalText=new WeakMap(),originalAttributes=new WeakMap();let languageObserver;
 const I18N_ATTRIBUTES=['aria-label','placeholder','title','alt'],I18N_ATTRIBUTE_SELECTOR='[aria-label],[placeholder],[title],[alt]';
@@ -657,7 +903,7 @@ function localizeChanges(records){for(const record of records){
  languageObserver.takeRecords()}
 // The whole page: when it opens and when the language changes.
 function localizeUI(){languageObserver?.disconnect();document.documentElement.lang=uiLanguage;document.title=uiText('Linexcel · Atelier Excel');localizeTree(document.body);if(uiLanguage==='en')languageObserver?.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:I18N_ATTRIBUTES})}
-function initializeUILanguage(){document.getElementById('ui-language').value=uiLanguage;followInterfaceLanguage();languageObserver=new MutationObserver(localizeChanges);document.getElementById('ui-language').onchange=()=>{uiLanguage=document.getElementById('ui-language').value;followInterfaceLanguage();try{localStorage.setItem('linexcel-ui-language',uiLanguage);const url=new URL(location.href);url.searchParams.set('lang',uiLanguage);history.replaceState(null,'',url)}catch{}if(current)render();renderFiles();renderRetention();renderLimits();renderStorage();renderSettingsState();renderRestoreFile();renderAIService();renderConnection();renderDataSource();renderDataLanguage();renderPresentationLabels();localizeUI()};localizeUI()}
+function initializeUILanguage(){document.getElementById('ui-language').value=uiLanguage;followInterfaceLanguage();languageObserver=new MutationObserver(localizeChanges);document.getElementById('ui-language').onchange=()=>{uiLanguage=document.getElementById('ui-language').value;followInterfaceLanguage();try{localStorage.setItem('linexcel-ui-language',uiLanguage);const url=new URL(location.href);url.searchParams.set('lang',uiLanguage);history.replaceState(null,'',url)}catch{}if(current)render();renderFiles();renderRetention();renderLimits();renderStorage();renderSettingsState();renderRestoreFile();renderAIService();renderConnection();renderDataSource();renderDataLanguage();renderPresentationLabels();if(lastMessageRaw)$('message').textContent=uiText(lastMessageRaw);localizeUI()};localizeUI()}
 
 let aiPending=new Set();
 let aiConfig={available:false},captureSelected=0,captureTaskKey='',captureObjectUrls=new Map();
@@ -911,7 +1157,7 @@ async function loadPresentation(){
  const request=++presentationRequest,projectId=current.id,key=dataKey();presentationPayload=null;presentationCell=null;$('excel-understand').disabled=true;$('excel-add-report').disabled=true;$('excel-window').replaceChildren();$('excel-cell-detail').textContent='';$('excel-key').textContent='';$('excel-notices').replaceChildren();$('excel-status').textContent=uiText('Chargement de la présentation…');$('excel-window').setAttribute('aria-busy','true');$('excel-prev').disabled=true;$('excel-next').disabled=true;
  const params=new URLSearchParams({sheet:sheet.sheet,row:$('excel-row').value,column:$('excel-column').value,rows:'60',columns:'20'});
  try{const payload=await api('projects/'+encodeURIComponent(projectId)+'/data/presentation?'+params);if(request!==presentationRequest||key!==dataKey()||$('data-excel').hidden)return;if(!payload.window||payload.sheet!==sheet.sheet||payload.sourceSha256!==dataState.payload.sourceSha256)throw Error(uiText('Réponse du serveur illisible (données).'));presentationPayload=payload;renderPresentation(payload)}
- catch(error){if(request!==presentationRequest||key!==dataKey())return;$('excel-status').textContent=error.status===409?uiText(error.message):uiText('Présentation indisponible. Réessayez avec Afficher la zone.')+' '+error.message}
+ catch(error){if(request!==presentationRequest||key!==dataKey())return;$('excel-status').textContent=error.status===409?uiText(error.message):uiText('Présentation indisponible. Réessayez avec Afficher la zone.')+' '+uiText(error.message)}
  finally{if(request===presentationRequest)$('excel-window').setAttribute('aria-busy','false')}
 }
 // A reference typed the way a person reads it: Cross Refs!$B$15, O'Brien's Café!B3,
@@ -1035,12 +1281,13 @@ async function loadVisibleResults(){
  const results=await Promise.allSettled(wanted.map(loadTaskResult));if(current?.id!==projectId)return;
  const focused=selected||(tab==='graph'?graphCenter()?.id:null);if(nodeId&&focused!==nodeId)return;if(!nodeId&&tab!==view)return;
  const error=results.find(r=>r.status==='rejected');
- if(error){if(nodeId){setAccessError(projectId,nodeId,error.reason.message);renderInspector()}else if(view==='health')$('workbook-ai').insertAdjacentHTML('afterbegin','<p class="notice error" role="status">'+esc(error.reason.message)+'</p>');return}
+ if(error){if(nodeId){setAccessError(projectId,nodeId,error.reason.message);renderInspector()}else if(view==='health')$('workbook-ai').insertAdjacentHTML('afterbegin','<p class="notice error" role="status">'+esc(uiText(error.reason.message))+'</p>');return}
  render();
 }
 $('workbook-ai-panel').addEventListener('toggle',()=>{if(tab==='health')loadVisibleResults()});
 function trimTaskResults(){const cached=tasks.filter(t=>t.result&&t.resultAvailable),priority=t=>resultRecent.includes(t.id)?1e15+resultRecent.lastIndexOf(t.id):taskTime(t);cached.sort((a,b)=>priority(b)-priority(a));for(const task of cached.slice(12))delete task.result}
-function message(s=''){placeMessage();$('message').textContent=s;if(s)$('message').scrollIntoView({block:'nearest'})}
+let lastMessageRaw='';
+function message(s=''){lastMessageRaw=s;placeMessage();$('message').textContent=uiText(s);if(s)$('message').scrollIntoView({block:'nearest'})}
 // Said once to a screen reader, for what changes on screen away from the focus: the result of a
 // search, the cell that was chosen, what a recalculation found. The last one asked for is said;
 // the region is emptied first, so that the same words can be said twice.
@@ -1152,7 +1399,7 @@ function updateRecalculationPolicy(){
 }
 updateRecalculationPolicy();
 function nodeAccessKey(id){return current?.id+':'+id}
-function accessErrorHTML(id){const errors=nodeAccessErrors.get(nodeAccessKey(id));return errors?Object.values(errors).map(message=>'<p class="notice error node-access-error" role="status">'+esc(message)+' '+uiText('Vous pouvez continuer à explorer les autres nœuds.')+'</p>').join(''):''}
+function accessErrorHTML(id){const errors=nodeAccessErrors.get(nodeAccessKey(id));return errors?Object.values(errors).map(message=>'<p class="notice error node-access-error" role="status">'+esc(uiText(message))+' '+uiText('Vous pouvez continuer à explorer les autres nœuds.')+'</p>').join(''):''}
 function setAccessError(projectId,id,message,kind='result'){const key=projectId+':'+id;nodeAccessErrors.set(key,{...nodeAccessErrors.get(key),[kind]:message});while(nodeAccessErrors.size>32)nodeAccessErrors.delete(nodeAccessErrors.keys().next().value)}
 function clearAccessError(projectId,id,kind){const key=projectId+':'+id,errors=nodeAccessErrors.get(key);if(!errors)return;delete errors[kind];if(!Object.keys(errors).length)nodeAccessErrors.delete(key)}
 function calculationSubmissionFailed(id){return !!nodeAccessErrors.get(nodeAccessKey(id))?.evaluate}
@@ -1520,7 +1767,7 @@ function inspectorValuesHTML(s){
 }
 function inspectorAlertsHTML(n,s){
  return accessErrorHTML(n.id)
-  +(!s.pending&&!s.submissionFailed&&s.last?.error?'<p class="notice error">'+esc(s.last.error.message)+'</p>':'')
+  +(!s.pending&&!s.submissionFailed&&s.last?.error?'<p class="notice error">'+esc(uiText(s.last.error.message))+'</p>':'')
   +nodeDiagnosticHTML(n,s.r)
   +(s.r?.volatile?'<p class="notice">'+uiText('Formule volatile : le cache historique n’est pas une référence de comparaison.')+'</p>':'')
   +(s.r?.linkCache?.length?'<p class="notice">'+uiText('Classeur non fourni. Calculé avec les valeurs qu’Excel en a gardées : ')+esc(s.r.linkCache.join(', '))+'</p>':'')
@@ -1671,7 +1918,7 @@ async function startTask(operation,nodeId,force=false,signal=null,automatic=fals
  const promise=Promise.resolve().then(run);taskStarts.set(key,promise);renderInspector();return promise;
 }
 async function cancelTask(id){try{const data=await api('tasks/'+encodeURIComponent(id)+'/cancel',{method:'POST',body:'{}'});tasks=orderedTasks(tasks.map(t=>t.id===id?data.task:t));render()}catch(e){message(e.message)}}
-function renderTasks(){const latestImport=lastSucceededImport(),list=$('task-list'),opened=[...list.querySelectorAll('[data-task]')].filter(task=>task.querySelector('details[open]')).map(task=>task.dataset.task);if(redraw(list,tasks.length?[...tasks].reverse().map(t=>{const partial=importTaskPartial(t,latestImport),badge=t.result?.status==='unsupported'?uiText('Non pris en charge'):partial?uiText('Import partiel'):stateLabel(t.status,t.operation),phase=partial?uiText('Voir Diagnostics pour les limites.'):active(t)?phaseLabel(t.progress?.phase):'';return `<article class="task" data-task="${esc(t.id)}"><div class="row between"><strong>${esc(OPERATION_LABELS[t.operation]||t.operation)}</strong>${t.historical?'<span class="badge">'+uiText('Historique restauré')+'</span>':''}<span class="badge">${esc(badge)}</span></div><p class="help">${t.nodeId?'<span data-no-i18n>'+esc(nodeSpelling(t.nodeId))+'</span>':'<span>Classeur entier</span>'}${phase&&phase!==badge?' · '+esc(phase):''}</p>${active(t)?'<progress max="1" '+(Number.isFinite(t.progress?.fraction)?'value="'+Math.max(0,Math.min(1,t.progress.fraction))+'"':'')+'></progress><button data-cancel="'+esc(t.id)+'">Annuler</button>':''}${t.operation==='export_html'&&t.status==='succeeded'&&!t.historical&&(!t.revision||t.revision===current.revision)&&(!serverCacheVersion||t.cacheVersion===serverCacheVersion)?'<a class="link" download="investigation.html" href="api/tasks/'+encodeURIComponent(t.id)+'/artifact">'+uiText('Télécharger le rapport HTML')+'</a>':''}${t.error?'<div class="notice error">'+esc(t.error.message||show(t.error))+'</div>':''}${t.result?'<details><summary data-result="'+esc(t.id)+'">Résultat de l’opération</summary>'+jsonHTML(t.result)+'<button data-download-task="'+esc(t.id)+'">Télécharger JSON complet</button></details>':t.resultAvailable?'<button data-load-task="'+esc(t.id)+'">Charger le résultat enregistré</button>':''}</article>`}).join(''):'<p class="muted">Aucune opération.</p>',['data-cancel','data-load-task','data-download-task','data-result']))for(const task of list.querySelectorAll('[data-task]'))if(opened.includes(task.dataset.task)&&task.querySelector('details'))task.querySelector('details').open=true;
+function renderTasks(){const latestImport=lastSucceededImport(),list=$('task-list'),opened=[...list.querySelectorAll('[data-task]')].filter(task=>task.querySelector('details[open]')).map(task=>task.dataset.task);if(redraw(list,tasks.length?[...tasks].reverse().map(t=>{const partial=importTaskPartial(t,latestImport),badge=t.result?.status==='unsupported'?uiText('Non pris en charge'):partial?uiText('Import partiel'):stateLabel(t.status,t.operation),phase=partial?uiText('Voir Diagnostics pour les limites.'):active(t)?phaseLabel(t.progress?.phase):'';return `<article class="task" data-task="${esc(t.id)}"><div class="row between"><strong>${esc(OPERATION_LABELS[t.operation]||t.operation)}</strong>${t.historical?'<span class="badge">'+uiText('Historique restauré')+'</span>':''}<span class="badge">${esc(badge)}</span></div><p class="help">${t.nodeId?'<span data-no-i18n>'+esc(nodeSpelling(t.nodeId))+'</span>':'<span>Classeur entier</span>'}${phase&&phase!==badge?' · '+esc(phase):''}</p>${active(t)?'<progress max="1" '+(Number.isFinite(t.progress?.fraction)?'value="'+Math.max(0,Math.min(1,t.progress.fraction))+'"':'')+'></progress><button data-cancel="'+esc(t.id)+'">Annuler</button>':''}${t.operation==='export_html'&&t.status==='succeeded'&&!t.historical&&(!t.revision||t.revision===current.revision)&&(!serverCacheVersion||t.cacheVersion===serverCacheVersion)?'<a class="link" download="investigation.html" href="api/tasks/'+encodeURIComponent(t.id)+'/artifact">'+uiText('Télécharger le rapport HTML')+'</a>':''}${t.error?'<div class="notice error">'+esc(uiText(t.error.message||show(t.error)))+'</div>':''}${t.result?'<details><summary data-result="'+esc(t.id)+'">Résultat de l’opération</summary>'+jsonHTML(t.result)+'<button data-download-task="'+esc(t.id)+'">Télécharger JSON complet</button></details>':t.resultAvailable?'<button data-load-task="'+esc(t.id)+'">Charger le résultat enregistré</button>':''}</article>`}).join(''):'<p class="muted">Aucune opération.</p>',['data-cancel','data-load-task','data-download-task','data-result']))for(const task of list.querySelectorAll('[data-task]'))if(opened.includes(task.dataset.task)&&task.querySelector('details'))task.querySelector('details').open=true;
  document.querySelectorAll('[data-load-task]').forEach(b=>b.onclick=async()=>{try{b.disabled=true;await loadTaskResult(tasks.find(t=>t.id===b.dataset.loadTask));render()}catch(e){message(e.message);b.disabled=false}});document.querySelectorAll('[data-download-task]').forEach(b=>b.onclick=()=>downloadTask(tasks.find(t=>t.id===b.dataset.downloadTask),'operation.json'));document.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=()=>cancelTask(b.dataset.cancel))}
 function graphCenter(){return nodes().find(n=>n.id===selected)||nodes().find(canCalculate)||nodes().find(n=>n.kind==='input')||nodes()[0]}
 function graphSheetNames(){
@@ -1938,7 +2185,7 @@ function renderCaptures(){
  $('capture').disabled=!!graph?.meta?.macroOnly||captures.some(active);$('capture').onclick=()=>startTask('capture');
  let html=graph?.meta?.macroOnly?'<p class="notice">Complément VBA sans feuilles analysées : aucune capture de feuille disponible.</p>':last?'<p class="notice'+(last.status==='failed'?' error':'')+'">'+esc(uiText(last.error?.message||last.result?.notice||stateLabel(last.status)))+' · '+esc(dateLabel(last.finishedAt||last.createdAt))+'</p>':'<p class="help">Générez les captures pour parcourir les feuilles en images.</p>';
  if(load.loading)html+='<p id="capture-load-status" class="notice" role="status">'+uiText('Chargement des captures enregistrées…')+'</p>';
- if(load.error)html+='<p id="capture-load-error" class="notice error" role="alert">'+esc(load.error)+'</p><button id="capture-retry" type="button">'+uiText('Réessayer de charger les captures')+'</button>';
+ if(load.error)html+='<p id="capture-load-error" class="notice error" role="alert">'+esc(uiText(load.error))+'</p><button id="capture-retry" type="button">'+uiText('Réessayer de charger les captures')+'</button>';
  if(load.more)html+='<p class="help">'+uiText('Douze résultats vérifiés ; d’autres captures plus anciennes sont disponibles.')+'</p><button id="capture-older" type="button">'+uiText('Chercher dans les captures plus anciennes')+'</button>';
  if(source&&last?.id!==source.id)html+='<p class="help">'+uiText('La galerie affiche les dernières images disponibles ; l’opération plus récente n’a pas fourni de nouvelles images.')+'</p>';
  if(!source&&!load.loading&&last?.status==='succeeded'&&last.result&&!load.error)html+='<p class="notice">'+uiText('Cette opération n’a fourni aucune image de feuille.')+'</p>';
@@ -2017,7 +2264,7 @@ function renderAI(root,operation,nodeId,options={}){
  const localPixels=result?.observationOrigin==='deterministic_pixels',configuredModel=operation==='describe_capture'&&aiConfig.visionModel||aiConfig.model,actor=localPixels?uiText('Contrôle pixel local · aucun appel IA'):result?.model||'',en=uiLanguage==='en',
   // What was written in another language is not lost from sight when this one has nothing yet.
   written=related.length?[]:[...new Set(tasks.filter(t=>t.status==='succeeded'&&aiTaskAbout(t,operation,nodeId,options)).map(aiTaskLanguage))].filter(code=>[...$('ai-language').options].some(option=>option.value===code)),reviewHelp=operation==='document'&&aiConfig.specializedReview===true?'<p class="help ai-review-policy">Deux appels texte : brouillon puis revue spécialisée. Cette revue vérifie certaines preuves sources ; elle ne certifie pas tous les faits. Les deux appels consomment le budget de jetons.</p>':'';
- const html='<section class="ai-card">'+(last?.historical?'<p class="help">'+uiText('Résultat restauré depuis une sauvegarde ; les sources et dates d’origine sont conservées.')+'</p>':'')+'<div class="row between"><h3>'+kind+'</h3><span class="badge">'+(localPixels?'Contrôle pixel local':'IA · sur demande')+'</span></div><p class="help" data-no-i18n>'+esc((configuredModel?(en?'Configured model: ':'Modèle prévu : ')+configuredModel+(en?' · document language: ':' · langue du document : '):en?'Document language: ':'Langue du document : ')+languageName($('ai-language').value)+(en?' (Settings › AI documentation). Verify the response against its sources.':' (Réglages › Documentation IA). La réponse doit être vérifiée contre les sources.'))+'</p>'+reviewHelp+(aiConfig.available?'':'<p class="notice">Service IA non configuré ou dépendance indisponible sur ce serveur.</p>')+'<div class="row"><button data-ai-start class="primary" '+(!aiConfig.available||running||pending?'disabled':'')+'>'+(pending?'Envoi…':last?'Régénérer':'Générer')+'</button>'+(running?'<button data-ai-cancel>Annuler</button><span role="status">'+esc(stateLabel(running.status))+' · '+esc(running.progress?.phase||'')+'</span>':'')+'</div>'+(saved?'<button data-ai-load>Charger la documentation enregistrée</button>':'')+(written.length?'<div class="row ai-written"><span class="help">'+uiText('Documentation déjà enregistrée en :')+'</span>'+written.map(code=>'<button type="button" class="quiet" data-ai-written="'+esc(code)+'" data-no-i18n>'+esc(languageName(code))+'</button>').join('')+'</div>':'')+(last?.error?'<p class="notice error">'+esc(last.error.message||show(last.error))+'</p>':'')+(last?.status==='cancelled'?'<p class="notice">Génération annulée.</p>':'')+(result?.markdown?'<p class="help ai-result-origin" data-no-i18n>'+esc([actor,result.language?(en?'document language: ':'langue du document : ')+languageName(result.language):en?'document language not specified':'langue du document non précisée',dateLabel(result.generatedAt||last.finishedAt)].filter(Boolean).join(' · '))+'</p>'+tokenUsageHTML(result.usage,localPixels)+' '+aiSourceHTML(result,nodeId)+'<div class="ai-result">'+markdownHTML(result.markdown)+'</div>':'')+(result?.warnings?.length?'<div class="notice">'+result.warnings.map(w=>esc(show(w))).join('<br>')+'</div>':'')+'</section>';
+ const html='<section class="ai-card">'+(last?.historical?'<p class="help">'+uiText('Résultat restauré depuis une sauvegarde ; les sources et dates d’origine sont conservées.')+'</p>':'')+'<div class="row between"><h3>'+kind+'</h3><span class="badge">'+(localPixels?'Contrôle pixel local':'IA · sur demande')+'</span></div><p class="help" data-no-i18n>'+esc((configuredModel?(en?'Configured model: ':'Modèle prévu : ')+configuredModel+(en?' · document language: ':' · langue du document : '):en?'Document language: ':'Langue du document : ')+languageName($('ai-language').value)+(en?' (Settings › AI documentation). Verify the response against its sources.':' (Réglages › Documentation IA). La réponse doit être vérifiée contre les sources.'))+'</p>'+reviewHelp+(aiConfig.available?'':'<p class="notice">Service IA non configuré ou dépendance indisponible sur ce serveur.</p>')+'<div class="row"><button data-ai-start class="primary" '+(!aiConfig.available||running||pending?'disabled':'')+'>'+(pending?'Envoi…':last?'Régénérer':'Générer')+'</button>'+(running?'<button data-ai-cancel>Annuler</button><span role="status">'+esc(stateLabel(running.status))+' · '+esc(running.progress?.phase||'')+'</span>':'')+'</div>'+(saved?'<button data-ai-load>Charger la documentation enregistrée</button>':'')+(written.length?'<div class="row ai-written"><span class="help">'+uiText('Documentation déjà enregistrée en :')+'</span>'+written.map(code=>'<button type="button" class="quiet" data-ai-written="'+esc(code)+'" data-no-i18n>'+esc(languageName(code))+'</button>').join('')+'</div>':'')+(last?.error?'<p class="notice error">'+esc(uiText(last.error.message||show(last.error)))+'</p>':'')+(last?.status==='cancelled'?'<p class="notice">Génération annulée.</p>':'')+(result?.markdown?'<p class="help ai-result-origin" data-no-i18n>'+esc([actor,result.language?(en?'document language: ':'langue du document : ')+languageName(result.language):en?'document language not specified':'langue du document non précisée',dateLabel(result.generatedAt||last.finishedAt)].filter(Boolean).join(' · '))+'</p>'+tokenUsageHTML(result.usage,localPixels)+' '+aiSourceHTML(result,nodeId)+'<div class="ai-result">'+markdownHTML(result.markdown)+'</div>':'')+(result?.warnings?.length?'<div class="notice">'+result.warnings.map(w=>esc(show(w))).join('<br>')+'</div>':'')+'</section>';
  if(root._renderedHTML===html)return false;root._renderedHTML=html;root.innerHTML=html;
  if(saved)root.querySelector('[data-ai-load]').onclick=async()=>{try{await loadTaskResult(saved);renderAI(root,operation,nodeId,options)}catch(e){message(e.message)}};
  root.querySelector('[data-ai-start]').onclick=()=>startAI(operation,nodeId,options,!!last);
@@ -2177,14 +2424,14 @@ $('sheet-filter').onchange=()=>{clearTimeout(searchTimer);searchTimer=null;filte
 // the page asks again as soon as it is shown.
 async function poll(){if(polling||sessionRequired||document.hidden)return;polling=true;try{if(current){const id=current.id,pending=activeTasks();if(pending.length){const updates=await Promise.all(pending.map(t=>api('tasks/'+encodeURIComponent(t.id)).then(data=>data.task)));if(updates.some(t=>!active(t)))await refreshStorage();if(current?.id===id){if(updates.some(t=>t.operation==='import'&&!active(t))){const data=await api('projects/'+encodeURIComponent(id));if(current?.id===id){current=data.project;resetDataView();outdatedIndex=!!data.outdatedIndex;setProjectGraph(data.graph);tasks=orderedTasks(data.tasks||[]);render();searchNewGraph();if(tab==='graph'&&graph?.lazy)showLineage();await loadVisibleResults()}}else{const byId=new Map(updates.map(t=>[t.id,t])),shown=t=>JSON.stringify([t.status,t.progress,t.error,t.resultAvailable,t.finishedAt]);
  // What the page shows of an operation: nothing is drawn again while none of it changes.
- if(tasks.some(t=>byId.has(t.id)&&shown(byId.get(t.id))!==shown(t))){tasks=orderedTasks(tasks.map(t=>byId.get(t.id)||t));render()}const built=updates.find(t=>t.operation==='build_graph'&&!active(t));if(built){if(built.status==='succeeded'&&structureWanted)await loadStructureView();else if(built.status==='succeeded')$('graph-build-status').textContent='';else{structureWanted=false;$('graph-build-status').textContent=built.error?.message||stateLabel(built.status)}}}}}else await api('config')}else await refreshProjects();setConnection('Serveur connecté','ok')}catch(e){setConnection('Connexion interrompue · nouvelle tentative automatique','warn')}finally{polling=false}}
+ if(tasks.some(t=>byId.has(t.id)&&shown(byId.get(t.id))!==shown(t))){tasks=orderedTasks(tasks.map(t=>byId.get(t.id)||t));render()}const built=updates.find(t=>t.operation==='build_graph'&&!active(t));if(built){if(built.status==='succeeded'&&structureWanted)await loadStructureView();else if(built.status==='succeeded')$('graph-build-status').textContent='';else{structureWanted=false;$('graph-build-status').textContent=uiText(built.error?.message||stateLabel(built.status))}}}}}else await api('config')}else await refreshProjects();setConnection('Serveur connecté','ok')}catch(e){setConnection('Connexion interrompue · nouvelle tentative automatique','warn')}finally{polling=false}}
 $('restore-workspace').onclick=async()=>{
  const file=$('restore-file').files[0];if(!file){$('restore-status').textContent=uiText('Choisissez une sauvegarde ZIP.');return}if(file.size>limits.uploadMb*1048576){$('restore-status').textContent=uiText('La sauvegarde dépasse la limite de transfert.');return}
  $('restore-workspace').disabled=true;$('restore-status').textContent=uiText('Restauration en cours…');
- try{const data=await api('projects/restore',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});await refreshProjects();listMode=false;await openProject(data.project.id);switchTab('graph');refreshStorage().catch(e=>message(e.message));$('restore-file').value='';renderRestoreFile();$('restore-status').textContent=uiText('Espace de travail restauré.');$('settings').close()}catch(error){$('restore-status').textContent=error.message}finally{$('restore-workspace').disabled=false}
+ try{const data=await api('projects/restore',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});await refreshProjects();listMode=false;await openProject(data.project.id);switchTab('graph');refreshStorage().catch(e=>message(e.message));$('restore-file').value='';renderRestoreFile();$('restore-status').textContent=uiText('Espace de travail restauré.');$('settings').close()}catch(error){$('restore-status').textContent=uiText(error.message)}finally{$('restore-workspace').disabled=false}
 };
-$('legacy-load').onclick=async()=>{const root=$('legacy-projects');$('legacy-load').disabled=true;root.textContent=uiText('Recherche…');try{const data=await api('recovery');root.innerHTML=(data.projects||[]).map(project=>'<p><span data-no-i18n>'+esc(project.name)+'</span> <button data-recover="'+esc(project.id)+'">'+uiText('Restaurer')+'</button></p>').join('')||'<p>'+uiText('Aucun ancien espace de travail à récupérer.')+'</p>';root.querySelectorAll('[data-recover]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{const restored=await api('recovery/'+encodeURIComponent(button.dataset.recover),{method:'POST',body:'{}'});await refreshProjects();await openProject(restored.project.id);refreshStorage().catch(e=>message(e.message));switchTab('health');$('settings').close()}catch(error){message(error.message);button.disabled=false}})}catch(error){root.textContent=error.message}finally{$('legacy-load').disabled=false}};
-$('health-check').onclick=async()=>{const root=$('health-status');$('health-check').disabled=true;root.textContent=uiText('Vérification en cours…');try{const data=await api('health'),names={formualizer:'Moteur de calcul',openpyxl:'Lecture Excel',openai:'Client IA',playwright:'Navigateur de validation',pillow:'Images',libreoffice:'Rendu LibreOffice',poppler:'Conversion PDF',storage:'Stockage',ai:'Service IA'},advice={package_missing:'Installez le composant manquant dans l’environnement du serveur.',executable_missing:'Installez le programme et ajoutez-le au PATH du serveur.',client_missing:'Installez linexcel avec l’option ai.',model_missing:'Installez le modèle configuré dans le service IA.',service_unreachable_or_listing_unavailable:'Démarrez le service IA et vérifiez son adresse.'};root.innerHTML=Object.entries(data.checks||{}).map(([name,check])=>'<p><strong>'+esc(uiText(names[name]||name))+'</strong> · '+uiText(({ready:'Prêt',unavailable:'Indisponible',disabled:'Désactivé',configured:'Configuré'})[check.status]||'Indisponible')+(check.version?' · '+esc(check.version):'')+(advice[check.code]?'<br>'+uiText(advice[check.code]):'')+(name==='storage'?'<br>'+esc(storageUse(Number(check.usedBytes||0)/1048576,Number(check.quotaBytes||0)/1048576)):'')+(check.visionCapability==='not_probed'?'<br>'+uiText('Modèle déclaré ; capacité vision non testée.'):'')+'</p>').join('')}catch(error){root.textContent=error.message}finally{$('health-check').disabled=false}};
+$('legacy-load').onclick=async()=>{const root=$('legacy-projects');$('legacy-load').disabled=true;root.textContent=uiText('Recherche…');try{const data=await api('recovery');root.innerHTML=(data.projects||[]).map(project=>'<p><span data-no-i18n>'+esc(project.name)+'</span> <button data-recover="'+esc(project.id)+'">'+uiText('Restaurer')+'</button></p>').join('')||'<p>'+uiText('Aucun ancien espace de travail à récupérer.')+'</p>';root.querySelectorAll('[data-recover]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{const restored=await api('recovery/'+encodeURIComponent(button.dataset.recover),{method:'POST',body:'{}'});await refreshProjects();await openProject(restored.project.id);refreshStorage().catch(e=>message(e.message));switchTab('health');$('settings').close()}catch(error){message(error.message);button.disabled=false}})}catch(error){root.textContent=uiText(error.message)}finally{$('legacy-load').disabled=false}};
+$('health-check').onclick=async()=>{const root=$('health-status');$('health-check').disabled=true;root.textContent=uiText('Vérification en cours…');try{const data=await api('health'),names={formualizer:'Moteur de calcul',openpyxl:'Lecture Excel',openai:'Client IA',playwright:'Navigateur de validation',pillow:'Images',libreoffice:'Rendu LibreOffice',poppler:'Conversion PDF',storage:'Stockage',ai:'Service IA'},advice={package_missing:'Installez le composant manquant dans l’environnement du serveur.',executable_missing:'Installez le programme et ajoutez-le au PATH du serveur.',client_missing:'Installez linexcel avec l’option ai.',model_missing:'Installez le modèle configuré dans le service IA.',service_unreachable_or_listing_unavailable:'Démarrez le service IA et vérifiez son adresse.'};root.innerHTML=Object.entries(data.checks||{}).map(([name,check])=>'<p><strong>'+esc(uiText(names[name]||name))+'</strong> · '+uiText(({ready:'Prêt',unavailable:'Indisponible',disabled:'Désactivé',configured:'Configuré'})[check.status]||'Indisponible')+(check.version?' · '+esc(check.version):'')+(advice[check.code]?'<br>'+uiText(advice[check.code]):'')+(name==='storage'?'<br>'+esc(storageUse(Number(check.usedBytes||0)/1048576,Number(check.quotaBytes||0)/1048576)):'')+(check.visionCapability==='not_probed'?'<br>'+uiText('Modèle déclaré ; capacité vision non testée.'):'')+'</p>').join('')}catch(error){root.textContent=uiText(error.message)}finally{$('health-check').disabled=false}};
 document.addEventListener('click',event=>{const actions=document.querySelector('.project-utilities');if(actions.open&&!actions.contains(event.target))actions.open=false});document.addEventListener('keydown',event=>{const actions=document.querySelector('.project-utilities');if(event.key!=='Escape'||!actions.open)return;const held=actions.contains(document.activeElement);actions.open=false;if(held)actions.querySelector(':scope>summary').focus()});
 document.addEventListener('click',event=>{const options=$('graph-options');if(options.open&&(!options.contains(event.target)||event.target.closest('button:not(#graph-depth-minus,#graph-depth-plus)')))options.open=false});document.addEventListener('keydown',event=>{const options=$('graph-options');if(event.key==='Escape'&&options.open){const hadFocus=options.contains(document.activeElement);options.open=false;if(hadFocus)options.querySelector(':scope>summary').focus()}});
 initializeUILanguage();
@@ -2254,7 +2501,7 @@ initializeApplication().then(async()=>{const params=new URLSearchParams(location
           toggle(false, false);
           if (window.linexcelOpenWorkspace) await window.linexcelOpenWorkspace(target);
         },
-        // Server messages are French; translate them like the rest of the app.
+        // Server error messages default to English; translate them to match the UI language.
         translate: (message) => (window.linexcelUiText ? window.linexcelUiText(message) : message),
       });
     }

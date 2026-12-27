@@ -146,26 +146,26 @@ class TaskDefaults:
 
 
 # Consequences of the storage quota, worded as the page shows them.
-STORAGE_STOPPED = "l’opération a été arrêtée et son résultat n’a pas été conservé."
-STORAGE_REFUSED = "l’opération n’a pas pu démarrer."
-STORAGE_TRANSFER = "le transfert a été interrompu."
-STORAGE_BACKUP = "la sauvegarde ou la restauration n’a pas pu démarrer."
-STORAGE_DATA_VIEW = "la préparation de la vue des données n’a pas pu démarrer."
+STORAGE_STOPPED = "the operation was stopped and its result was not kept."
+STORAGE_REFUSED = "the operation could not start."
+STORAGE_TRANSFER = "the transfer was interrupted."
+STORAGE_BACKUP = "the backup or restore could not start."
+STORAGE_DATA_VIEW = "the data view preparation could not start."
 
 
 def storage_quota_message(max_storage_mb: int, consequence: str) -> str:
     return (
-        f"Quota de stockage du serveur atteint ({max_storage_mb} Mio, classeurs, "
-        f"index et vues compris) : {consequence} Supprimez des classeurs ou "
-        "relancez le serveur avec une valeur --max-storage-mb plus grande."
+        f"Server storage quota reached ({max_storage_mb} MiB, workbooks, "
+        f"indexes and views included): {consequence} Delete workbooks or "
+        "restart the server with a larger --max-storage-mb value."
     )
 
 
 def upload_limit_message(max_upload_mb: int) -> str:
     return (
-        f"Import trop volumineux : la limite est de {max_upload_mb} Mio par import, "
-        "références comprises. Relancez le serveur avec une valeur --max-upload-mb "
-        "plus grande."
+        f"Import too large: the limit is {max_upload_mb} MiB per import, "
+        "references included. Restart the server with a larger --max-upload-mb "
+        "value."
     )
 
 
@@ -178,46 +178,46 @@ def import_timeout_remedy(seconds: float, previous_index: bool) -> dict:
     used, not an estimate; there is none at the longest duration.
     """
     kept = (
-        "l’index précédent reste consultable."
+        "the previous index remains available."
         if previous_index
-        else "ce classeur n’a pas encore d’index."
+        else "this workbook has no index yet."
     )
     suggested = min(2 * seconds, MAX_TASK_SECONDS)
     if suggested <= seconds:
         return {
-            "message": f"Import arrêté : le budget de {seconds:g} s, le plus long "
-            "permis, s’est écoulé à une étape inconnue. Aucun nouvel index n’a "
-            f"été publié ; {kept}",
+            "message": f"Import stopped: the {seconds:g} s budget, the longest "
+            "allowed, ran out at an unknown step. No new index was published; "
+            f"{kept}",
             "previousIndex": previous_index,
         }
-    example = "le double" if suggested == 2 * seconds else "le plus long permis"
+    example = "twice as long" if suggested == 2 * seconds else "the longest allowed"
     return {
-        "message": f"Import arrêté : le budget de {seconds:g} s s’est écoulé à "
-        f"une étape inconnue. Aucun nouvel index n’a été publié ; {kept} Essayez "
-        f"un budget plus grand, par exemple {example} ({suggested:g} s) : ce "
-        "n’est pas une estimation. Il se règle avec « Opérations longues » dans "
-        "Réglages › Limites par opération.",
+        "message": f"Import stopped: the {seconds:g} s budget ran out at an "
+        f"unknown step. No new index was published; {kept} Try a larger "
+        f"budget, for example {example} ({suggested:g} s): this is not an "
+        "estimate. Set it with “Long operations” in Settings › Operation "
+        "limits.",
         "previousIndex": previous_index,
         "suggestedSeconds": suggested,
     }
 
 
 def gib_text(mib: int) -> str:
-    """Mio as Go of 1024 Mio, in French, one decimal when it has one: 4608 is 4,5."""
-    return f"{round(mib / 1024, 1):g}".replace(".", ",")
+    """MiB as GB of 1024 MiB, one decimal when it has one: 4608 is 4.5."""
+    return f"{round(mib / 1024, 1):g}"
 
 
 def _duration_setting(operation: str | None) -> tuple[str, str, str]:
     """The field that sets an operation's duration, its section and its maximum."""
     if operation in {"document", "describe_capture"}:
-        return "Durée maximale", "Documentation IA", f"{MAX_TASK_SECONDS} s"
+        return "Maximum duration", "AI documentation", f"{MAX_TASK_SECONDS} s"
     if operation in LONG_OPERATIONS:
         return (
-            "Opérations longues",
-            "Limites par opération",
+            "Long operations",
+            "Operation limits",
             f"{MAX_TASK_SECONDS // 60} min",
         )
-    return "Recalcul ciblé", "Limites par opération", f"{MAX_TASK_SECONDS} s"
+    return "Targeted recalculation", "Operation limits", f"{MAX_TASK_SECONDS} s"
 
 
 def limit_message(
@@ -228,32 +228,30 @@ def limit_message(
     seconds: float = 0,
     memory_mb: int = 0,
 ) -> str:
-    """French source text naming the limit, its value and the setting that changes it.
+    """English source text naming the limit, its value and the setting that changes it.
 
-    Settings are named by their labels on the page: Réglages › section › field.
+    Settings are named by their labels on the page: Settings › section › field.
     """
-    kept = "Le classeur et les autres résultats restent accessibles."
+    kept = "The workbook and other results remain available."
     if kind == "timeout":
-        reached = f"Durée maximale de {seconds:g} s atteinte"
+        reached = f"Time limit of {seconds:g} s reached"
         if seconds >= MAX_TASK_SECONDS:
-            return f"{reached}, la plus longue permise. {kept}"
+            return f"{reached}, the longest allowed. {kept}"
         field, section, most = _duration_setting(operation)
         return (
-            f"{reached}. Augmentez « {field} » dans Réglages › {section} "
-            f"(au plus {most}), puis relancez. {kept}"
+            f"{reached}. Raise “{field}” in Settings › {section} "
+            f"(up to {most}), then run it again. {kept}"
         )
     if kind == "memory_limit":
         ceiling = config.total_memory_mb
-        reached = (
-            f"Budget mémoire de {gib_text(memory_mb)} Go ({memory_mb} Mio) atteint"
-        )
-        restart = f"le serveur avec une valeur --memory-mb plus grande que {ceiling}."
+        reached = f"Memory budget of {gib_text(memory_mb)} GB ({memory_mb} MiB) reached"
+        restart = f"the server with a --memory-mb value larger than {ceiling}."
         if memory_mb >= ceiling:
-            return f"{reached}, égal au plafond du serveur. Relancez {restart} {kept}"
+            return f"{reached}, equal to the server ceiling. Restart {restart} {kept}"
         return (
-            f"{reached}. Augmentez « Mémoire par opération » dans Réglages › "
-            "Limites par opération, jusqu’au plafond du serveur de "
-            f"{gib_text(ceiling)} Go, ou relancez {restart} {kept}"
+            f"{reached}. Raise “Memory per operation” in Settings › "
+            "Operation limits, up to the server ceiling of "
+            f"{gib_text(ceiling)} GB, or restart {restart} {kept}"
         )
     if kind == "storage_limit":
         return storage_quota_message(config.max_storage_mb, STORAGE_STOPPED)

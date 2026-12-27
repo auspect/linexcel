@@ -493,11 +493,13 @@ def test_a_storage_quota_stop_says_what_happened(tmp_path):
         assert task["status"] == "failed"
         assert task["error"]["kind"] == "storage_limit"
         message = task["error"]["message"]
-        assert "Quota de stockage" in message and "--max-storage-mb" in message
+        assert (
+            "Server storage quota reached" in message and "--max-storage-mb" in message
+        )
         project = imported["project"]["id"]
         code, nodes = call(app, "GET", f"/api/projects/{project}/nodes")
         assert code == 409
-        assert "le dernier import n’a pas abouti" in nodes["error"]["message"]
+        assert "the last import did not complete" in nodes["error"]["message"]
         # The Data tab, the only tab that asks the server, says the same.
         code, data = call(app, "GET", f"/api/projects/{project}/data")
         assert code == 409
@@ -534,7 +536,7 @@ def test_a_missing_sheet_part_is_named_in_the_presentation(serve):
     assert code == 200, first
     code, second = presentation(app, project, "Second")
     assert code == 409, second
-    assert "absente du fichier" in second["error"]["message"]
+    assert "missing from the file" in second["error"]["message"]
 
 
 def test_a_partly_read_sheet_is_named_in_the_presentation(serve):
@@ -553,7 +555,7 @@ def test_a_partly_read_sheet_is_named_in_the_presentation(serve):
     assert task["status"] == "succeeded", task
     code, second = presentation(app, project, "Second")
     assert code == 409, second
-    assert "lue que partiellement" in second["error"]["message"]
+    assert "only partly read" in second["error"]["message"]
 
 
 # F25: the presentation streams styles.xml and bounds what it keeps.
@@ -612,7 +614,7 @@ def test_too_many_cell_formats_are_still_refused(serve):
     assert task["status"] == "succeeded", task
     code, window = presentation(app, project, "S")
     assert code == 413, window
-    assert window["error"]["message"] == "Trop de styles de présentation"
+    assert window["error"]["message"] == "Too many presentation styles"
 
 
 # F18: the Data tab copy is built by a background task, never in the request.
@@ -701,11 +703,14 @@ def test_a_failed_copy_says_why_and_can_be_prepared_again(tmp_path):
         assert finish(app, first["taskId"], seconds=300)["status"] == "failed"
         failed = data_state(app, project)
         assert failed["state"] == "failed" and failed["taskId"] == first["taskId"]
-        assert "Quota de stockage" in failed["error"]
+        assert "Server storage quota reached" in failed["error"]
         code, refused = call(
             app, "GET", f"/api/projects/{project}/datasette/source/sheet_001.json"
         )
-        assert code == 409 and "Quota de stockage" in refused["error"]["message"]
+        assert (
+            code == 409
+            and "Server storage quota reached" in refused["error"]["message"]
+        )
         again = data_state(app, project, query="retry=1")
         assert again["state"] == "building" and again["taskId"] != first["taskId"]
         finish(app, again["taskId"], seconds=300)
@@ -735,7 +740,7 @@ def test_a_preparation_the_quota_cannot_start_says_so(tmp_path):
         for query in ("", "retry=1"):
             state = data_state(app, project, query=query)
             assert state["state"] == "failed", state
-            assert "Quota de stockage du serveur atteint (2 Mio" in state["error"]
+            assert "Server storage quota reached (2 MiB" in state["error"]
             assert "--max-storage-mb" in state["error"]
         assert not any(t["operation"] == "build_data" for t in app.store.tasks.values())
     finally:
@@ -756,7 +761,7 @@ def test_a_cancelled_preparation_is_not_reported_as_a_failure(serve):
     code, refused = call(
         app, "GET", f"/api/projects/{project}/datasette/source/sheet_001.json"
     )
-    assert code == 409 and "annulée" in refused["error"]["message"]
+    assert code == 409 and "canceled" in refused["error"]["message"]
     again = data_state(app, project, query="retry=1")
     assert again["state"] == "building" and again["taskId"] != first["taskId"]
     assert finish(app, again["taskId"], seconds=300)["status"] == "succeeded"
@@ -790,7 +795,7 @@ def test_an_operation_the_quota_cannot_start_says_so(tmp_path):
         for code, answer in refused:
             assert code == 413, answer
             message = answer["error"]["message"]
-            assert message.startswith("Quota de stockage du serveur atteint (2 Mio")
-            assert "n’a pas pu démarrer" in message and "--max-storage-mb" in message
+            assert message.startswith("Server storage quota reached (2 MiB")
+            assert "could not start" in message and "--max-storage-mb" in message
     finally:
         app.close()
