@@ -239,7 +239,7 @@ def test_corrupt_project_and_task_are_preserved_without_blocking_healthy_data(tm
         assert path.read_text() == '{"partial":'
         assert task_path.read_text() == "[]"
         assert (path.parent / "workbook.xlsx").exists()
-        with pytest.raises(APIError, match="conservés"):
+        with pytest.raises(APIError, match="kept for recovery"):
             store.project_path("alice", damaged)
     finally:
         store.close()
@@ -471,7 +471,7 @@ def test_restore_rolls_back_if_reindex_cannot_be_scheduled(workspace, monkeypatc
 
 def test_raw_restore_enforces_body_and_disk_limits(workspace):
     store, pid, _ = workspace
-    with pytest.raises(APIError, match="incomplet"):
+    with pytest.raises(APIError, match="Incomplete"):
         receive_restore(store, "bob", io.BytesIO(b"zip"), 20)
     assert not list((store.root / ".archives").glob("restore-*.zip"))
     with pytest.raises(APIError) as error:

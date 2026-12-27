@@ -897,7 +897,7 @@ def test_persistent_results_and_single_coordinator(tmp_path):
         assert restored.get_task("owner", task_id)["status"] == "succeeded"
         path = restored.project_path("owner", created["project"]["id"])
         (path / "workbook.xlsx").write_bytes(b"modified")
-        with pytest.raises(APIError, match="Sources modifiées"):
+        with pytest.raises(APIError, match="Sources changed"):
             restored.submit("owner", created["project"]["id"], "import", None, {})
     finally:
         restored.close()

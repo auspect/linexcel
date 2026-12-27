@@ -694,8 +694,8 @@ class Library:
                     ):
                         raise APIError(
                             410,
-                            "Le fichier temporaire a expiré après 24 heures ; "
-                            "joignez-le à nouveau pour le conserver.",
+                            "The temporary file expired after 24 hours; "
+                            "attach it again to keep it.",
                         )
                     project.pop("searchScopeId")
                     project.pop("searchScopeExpiresAt", None)

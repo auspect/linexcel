@@ -223,7 +223,7 @@ def test_report_gives_a_capture_the_description_made_of_it(tmp_path, monkeypatch
 
 def test_report_rejects_missing_node_and_foreign_project(report_project):
     app, owner, pid = report_project
-    with pytest.raises(APIError, match="introuvable"):
+    with pytest.raises(APIError, match="not found"):
         prepare_report(app.store, owner, pid, {"nodeIds": ["Sheet!Z999"]})
     with pytest.raises(APIError):
         prepare_report(app.store, "different-owner", pid, {"nodeIds": ["Sheet!A1"]})

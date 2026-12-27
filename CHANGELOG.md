@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-27
+
 ### Changed
 
 - The English interface of `linexcel serve` translates what changes on the page.
@@ -58,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A limit of the search in the library that left labels out says what it left
   out and its value, for example "row labels left out: too many label columns
   (server limit: 4 per header)", where it said "header row-label scan limited".
+- Server API, limit, upload, backup, report, presentation, cursor and AI error
+  messages of `linexcel serve` now default to English, and the French interface
+  translates every server error message to French.
 - Lock the `formualizer` engine to `0.18.0`; the minimum stays `0.17.0`. Values
   the engine calculates change where 0.18.0 follows Excel more closely, among
   them: `REGEXEXTRACT` is calculated; text is compared and sorted in an

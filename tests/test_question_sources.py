@@ -182,7 +182,7 @@ def test_linked_names_are_only_read_when_needed():
 
 
 def test_missing_name_is_quoted_in_the_message():
-    with pytest.raises(SourceSelectionError, match="« inconnu.xlsx »"):
+    with pytest.raises(SourceSelectionError, match="“inconnu.xlsx”"):
         select_question_sources(
             [rev("r", "rapport.xlsx")], "via inconnu.xlsx", linked=[]
         )

@@ -566,7 +566,7 @@ class DataBrowser:
         path = self.store.project_path(owner, project_id)
         project = _read(path / "project.json")
         if self.store._revision(path) != project["revision"]:
-            raise APIError(409, "Sources modifiées ; importez une nouvelle version")
+            raise APIError(409, "Sources changed; import a new version")
         if project["filename"].lower().endswith((".xla", ".xlam")):
             return None, {
                 "available": False,
@@ -577,7 +577,7 @@ class DataBrowser:
         index = path / INDEX_FILENAME
         if not index.is_file():
             raise self.store.missing_index_error(
-                owner, project_id, "Importez le classeur avant de parcourir les données"
+                owner, project_id, "Import the workbook before browsing data"
             )
         index_generation = generation(index)
         signature = data_signature(project["revision"], index_generation)
@@ -652,15 +652,15 @@ class DataBrowser:
             path = self.store.project_path(owner, project_id)
             project = _read(path / "project.json")
             if self.store._revision(path) != project["revision"]:
-                raise APIError(409, "Sources modifiées ; importez une nouvelle version")
+                raise APIError(409, "Sources changed; import a new version")
             if project["filename"].lower().endswith((".xla", ".xlam")):
-                raise APIError(409, "Cet add-in ne contient pas de feuille de calcul")
+                raise APIError(409, "This add-in contains no worksheet")
             index = path / INDEX_FILENAME
             if not index.is_file():
                 raise self.store.missing_index_error(
                     owner,
                     project_id,
-                    "Importez le classeur avant de parcourir les données",
+                    "Import the workbook before browsing data",
                 )
             before = generation(index)
             with WorkbookIndex(index) as source:
@@ -670,7 +670,7 @@ class DataBrowser:
                     for detail in source.meta.get("sheetDetails", [])
                 )
             if file_sha256(path / "workbook.xlsx") != source_sha:
-                raise APIError(409, "Sources modifiées ; importez une nouvelle version")
+                raise APIError(409, "Sources changed; import a new version")
             try:
                 result = sheet_presentation(
                     path / "workbook.xlsx",
@@ -684,7 +684,7 @@ class DataBrowser:
             except SheetSourceUnavailableError as exc:
                 raise APIError(409, str(exc)) from None
             except KeyError:
-                raise APIError(404, "Feuille introuvable") from None
+                raise APIError(404, "Sheet not found") from None
             except PresentationLimitError as exc:
                 raise APIError(413, str(exc)) from None
             except (ValueError, OSError, zipfile.BadZipFile, ET.ParseError):
@@ -692,11 +692,11 @@ class DataBrowser:
                     # The import already found this sheet damaged (F22).
                     raise APIError(
                         409,
-                        "Cette feuille n’a été lue que partiellement à l’import "
-                        "(voir Diagnostics) : sa présentation est indisponible. "
-                        "Les autres feuilles restent consultables.",
+                        "This sheet was only partly read at import "
+                        "(see Diagnostics): its presentation is unavailable. "
+                        "The other sheets remain available.",
                     ) from None
-                raise APIError(400, "Présentation de la feuille indisponible") from None
+                raise APIError(400, "Sheet presentation unavailable") from None
             if (
                 self.store._revision(path) != project["revision"]
                 or generation(index) != before
@@ -705,8 +705,7 @@ class DataBrowser:
                 # Shown alone by the interface: say that a retry can help.
                 raise APIError(
                     409,
-                    "Sources modifiées pendant la lecture ; "
-                    "réessayez avec Afficher la zone.",
+                    "Sources changed while reading; retry with Show area.",
                 )
             return {"available": True, "revision": project["revision"], **result}
 
@@ -725,36 +724,33 @@ class DataBrowser:
         # Keep introspection, plugin endpoints, actor management and other
         # database names outside this read-only, per-project view.
         if method not in {"GET", "HEAD"}:
-            raise APIError(405, "La vue des données est en lecture seule")
+            raise APIError(405, "Data view is read-only")
         decoded = unquote(path)
         if any(part in {".", ".."} for part in decoded.split("/")) or "\\" in decoded:
-            raise APIError(404, "Ressource Datasette introuvable")
+            raise APIError(404, "Datasette resource not found")
         if not (
             path in {"", "/", "/source", "/source.json"}
             or path.startswith(("/source/", "/-/static/"))
         ):
-            raise APIError(404, "Ressource Datasette introuvable")
+            raise APIError(404, "Datasette resource not found")
         if len(query) > 8192:
-            raise APIError(400, "Recherche Datasette trop longue")
+            raise APIError(400, "Datasette query too long")
         with self._lock, self.store.lock:
             if self._closed:
-                raise APIError(503, "La vue des données est fermée")
+                raise APIError(503, "Data view is closed")
             database, metadata = self._snapshot(owner, project_id)
             if database is None and metadata.get("state") == "building":
-                raise APIError(409, "Vue des données en préparation ; réessayez")
+                raise APIError(409, "Data view is being prepared; try again")
             if database is None and metadata.get("state") == "cancelled":
                 raise APIError(
                     409,
-                    "Préparation de la vue des données annulée. "
-                    "Actualiser les données la relance.",
+                    "Data view preparation canceled. Refresh data restarts it.",
                 )
             if database is None and metadata.get("state") == "failed":
-                raise APIError(
-                    409, "Vue des données indisponible : " + metadata["error"]
-                )
+                raise APIError(409, "Data view unavailable: " + metadata["error"])
             if database is None:
                 raise APIError(
-                    409, "Cet add-in contient des sources VBA, sans vue de données"
+                    409, "This add-in contains VBA sources, without a data view"
                 )
             key = (owner, project_id, metadata["signature"])
             existing = self._instances.get(key)
@@ -858,9 +854,7 @@ class DataBrowser:
                 response = pending.result(timeout=30)
             except TimeoutError:
                 pending.cancel()
-                raise APIError(
-                    504, "Délai dépassé pendant la lecture des données"
-                ) from None
+                raise APIError(504, "Timed out while reading data") from None
             headers = [
                 (name, value)
                 for name, value in response.headers.items()

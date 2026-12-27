@@ -63,7 +63,9 @@ class ProjectExport:
                     t["operation"] == "import" and t["status"] not in TERMINAL
                     for t in tasks
                 ):
-                    raise APIError(409, "Attendez la fin de l’import avant l’export")
+                    raise APIError(
+                        409, "Wait for the end of the import before exporting"
+                    )
                 store._project_exports[self.key] = (
                     store._project_exports.get(self.key, 0) + 1
                 )

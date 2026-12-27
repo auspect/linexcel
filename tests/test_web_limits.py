@@ -114,7 +114,7 @@ def _config(**limits):
     return WebConfig(data_dir=Path("unused"), **limits)
 
 
-KEPT = "Le classeur et les autres résultats restent accessibles."
+KEPT = "The workbook and other results remain available."
 
 
 @pytest.mark.parametrize(
@@ -123,25 +123,25 @@ KEPT = "Le classeur et les autres résultats restent accessibles."
         (
             "import",
             90,
-            "Durée maximale de 90 s atteinte. Augmentez « Opérations longues » dans "
-            "Réglages › Limites par opération (au plus 60 min), puis relancez. " + KEPT,
+            "Time limit of 90 s reached. Raise “Long operations” in "
+            "Settings › Operation limits (up to 60 min), then run it again. " + KEPT,
         ),
         (
             "capture",
             3600,
-            "Durée maximale de 3600 s atteinte, la plus longue permise. " + KEPT,
+            "Time limit of 3600 s reached, the longest allowed. " + KEPT,
         ),
         (
             "evaluate",
             45,
-            "Durée maximale de 45 s atteinte. Augmentez « Recalcul ciblé » dans "
-            "Réglages › Limites par opération (au plus 3600 s), puis relancez. " + KEPT,
+            "Time limit of 45 s reached. Raise “Targeted recalculation” in "
+            "Settings › Operation limits (up to 3600 s), then run it again. " + KEPT,
         ),
         (
             "document",
             600,
-            "Durée maximale de 600 s atteinte. Augmentez « Durée maximale » dans "
-            "Réglages › Documentation IA (au plus 3600 s), puis relancez. " + KEPT,
+            "Time limit of 600 s reached. Raise “Maximum duration” in "
+            "Settings › AI documentation (up to 3600 s), then run it again. " + KEPT,
         ),
     ],
 )
@@ -157,9 +157,9 @@ def test_time_limit_names_the_value_and_the_field_of_the_settings(
 @pytest.mark.parametrize(
     ("seconds", "suggested", "example"),
     [
-        (600, 1200, "par exemple le double (1200 s)"),
+        (600, 1200, "for example twice as long (1200 s)"),
         # Twice the budget would pass the longest duration: that one is offered.
-        (2400, 3600, "par exemple le plus long permis (3600 s)"),
+        (2400, 3600, "for example the longest allowed (3600 s)"),
     ],
 )
 def test_an_import_stopped_at_its_budget_is_offered_a_larger_one(
@@ -171,9 +171,9 @@ def test_an_import_stopped_at_its_budget_is_offered_a_larger_one(
     assert remedy["suggestedSeconds"] == suggested
     assert remedy["previousIndex"] is False
     message = remedy["message"]
-    assert f"le budget de {seconds} s" in message and example in message
-    assert "ce classeur n’a pas encore d’index" in message
-    assert "« Opérations longues » dans Réglages › Limites par opération" in message
+    assert f"the {seconds} s budget" in message and example in message
+    assert "this workbook has no index yet" in message
+    assert "“Long operations” in Settings › Operation limits" in message
 
 
 def test_an_import_stopped_at_the_longest_duration_is_offered_none():
@@ -182,9 +182,9 @@ def test_an_import_stopped_at_the_longest_duration_is_offered_none():
     remedy = import_timeout_remedy(3600, previous_index=True)
     assert "suggestedSeconds" not in remedy
     assert remedy["message"] == (
-        "Import arrêté : le budget de 3600 s, le plus long permis, s’est écoulé à "
-        "une étape inconnue. Aucun nouvel index n’a été publié ; l’index précédent "
-        "reste consultable."
+        "Import stopped: the 3600 s budget, the longest allowed, ran out at "
+        "an unknown step. No new index was published; the previous index "
+        "remains available."
     )
 
 
@@ -194,17 +194,16 @@ def test_an_import_stopped_at_the_longest_duration_is_offered_none():
         (
             4608,
             15360,
-            "Budget mémoire de 4,5 Go (4608 Mio) atteint. Augmentez « Mémoire par "
-            "opération » dans Réglages › Limites par opération, jusqu’au plafond du "
-            "serveur de 15 Go, ou relancez le serveur avec une valeur --memory-mb "
-            "plus grande que 15360. " + KEPT,
+            "Memory budget of 4.5 GB (4608 MiB) reached. Raise “Memory per "
+            "operation” in Settings › Operation limits, up to the server ceiling of "
+            "15 GB, or restart the server with a --memory-mb value larger than "
+            "15360. " + KEPT,
         ),
         (
             2048,
             2048,
-            "Budget mémoire de 2 Go (2048 Mio) atteint, égal au plafond du serveur. "
-            "Relancez le serveur avec une valeur --memory-mb plus grande que 2048. "
-            + KEPT,
+            "Memory budget of 2 GB (2048 MiB) reached, equal to the server ceiling. "
+            "Restart the server with a --memory-mb value larger than 2048. " + KEPT,
         ),
     ],
 )
@@ -224,9 +223,9 @@ def test_memory_limit_names_the_budget_the_ceiling_and_the_remedy(
 
 def _storage_message(consequence):
     return (
-        "Quota de stockage du serveur atteint (3 Mio, classeurs, index et vues "
-        f"compris) : {consequence} Supprimez des classeurs ou relancez le serveur "
-        "avec une valeur --max-storage-mb plus grande."
+        "Server storage quota reached (3 MiB, workbooks, indexes and views "
+        f"included): {consequence} Delete workbooks or restart the server "
+        "with a larger --max-storage-mb value."
     )
 
 
@@ -325,7 +324,7 @@ def test_time_limit_names_the_duration_and_the_setting(tmp_path, monkeypatch):
         )["error"]
         assert error["kind"] == "timeout"
         assert re.search(r"\b1 s\b", error["message"])
-        assert "« Opérations longues »" in error["message"]
+        assert "“Long operations”" in error["message"]
         assert all(child.poll() is not None for child in children)
     finally:
         app.close()
@@ -349,7 +348,7 @@ def test_storage_quota_names_the_quota_and_the_flag(tmp_path, monkeypatch, child
         ]
         assert error["kind"] == "storage_limit"
         assert error["message"] == _storage_message(
-            "l’opération a été arrêtée et son résultat n’a pas été conservé."
+            "the operation was stopped and its result was not kept."
         )
     finally:
         app.close()
@@ -366,7 +365,7 @@ def test_storage_refusal_names_the_quota_and_the_flag(tmp_path):
         code, body, _ = request(app, "POST", "/api/projects", {"workbook": workbook()})
         assert code == 413
         assert json.loads(body)["error"]["message"] == _storage_message(
-            "l’opération n’a pas pu démarrer."
+            "the operation could not start."
         )
     finally:
         app.close()
@@ -386,7 +385,7 @@ def test_storage_refusal_of_an_upload_chunk_says_the_transfer_stopped(tmp_path):
         code, body, _ = put(app, upload, raw)
         assert code == 413
         assert json.loads(body)["error"]["message"] == _storage_message(
-            "le transfert a été interrompu."
+            "the transfer was interrupted."
         )
     finally:
         app.close()
@@ -429,7 +428,7 @@ def test_a_data_directory_at_its_quota_refuses_a_new_task(tmp_path):
         )
         assert code == 413, body
         assert json.loads(body)["error"]["message"] == _storage_message(
-            "l’opération n’a pas pu démarrer."
+            "the operation could not start."
         )
     finally:
         app.close()
@@ -448,7 +447,7 @@ def test_a_backup_over_the_quota_names_the_quota_and_the_flag(tmp_path):
         code, body, _ = request(app, "GET", f"/api/projects/{project}/backup")
         assert code == 413
         assert json.loads(body)["error"]["message"] == _storage_message(
-            "la sauvegarde ou la restauration n’a pas pu démarrer."
+            "the backup or restore could not start."
         )
     finally:
         app.close()
@@ -470,7 +469,7 @@ def test_a_data_view_over_the_quota_names_the_quota_and_the_flag(tmp_path):
         answer = json.loads(body)
         assert answer["state"] == "failed"
         assert answer["error"] == _storage_message(
-            "la préparation de la vue des données n’a pas pu démarrer."
+            "the data view preparation could not start."
         )
     finally:
         app.close()
@@ -489,10 +488,10 @@ def test_child_memory_error_names_the_budget_ceiling_and_flag(tmp_path, monkeypa
             _import(memory_mb=512), _task_root(app), threading.Event()
         )["error"]
         assert error["kind"] == "memory_limit"
-        assert "0,5 Go (512 Mio)" in error["message"]
-        assert "plafond du serveur de 2 Go" in error["message"]
-        assert "« Mémoire par opération »" in error["message"]
-        assert "--memory-mb plus grande que 2048" in error["message"]
+        assert "0.5 GB (512 MiB)" in error["message"]
+        assert "server ceiling of 2 GB" in error["message"]
+        assert "“Memory per operation”" in error["message"]
+        assert "--memory-mb value larger than 2048" in error["message"]
     finally:
         app.close()
 
@@ -580,7 +579,7 @@ def test_windows_job_memory_cap_wins_over_the_exit_code(
         )["error"]
         if expected == "memory_limit":
             assert error["kind"] == "memory_limit"
-            assert re.search(rf"\b{memory_mb} Mio\b", error["message"])
+            assert re.search(rf"\b{memory_mb} MiB\b", error["message"])
             assert "--memory-mb" in error["message"]
         else:
             assert error["kind"] == ("stack_overflow" if reported else "unknown_exit")
@@ -613,7 +612,7 @@ def test_a_memory_cap_hit_then_another_failure_ends_as_memory_limit(
             _import(memory_mb=128), _task_root(app), threading.Event()
         )["error"]
         assert error["kind"] == "memory_limit"
-        assert re.search(r"\b128 Mio\b", error["message"])
+        assert re.search(r"\b128 MiB\b", error["message"])
         assert "Feuille illisible" in error["diagnostic"]
     finally:
         app.close()
@@ -681,7 +680,7 @@ def test_an_import_over_the_size_limit_names_the_limit_and_the_flag(tmp_path, pa
             code, raw, _ = request(app, "POST", "/api/projects", body)
         assert code == 413
         message = json.loads(raw)["error"]["message"]
-        assert "1 Mio" in message
+        assert "1 MiB" in message
         assert "--max-upload-mb" in message
     finally:
         app.close()

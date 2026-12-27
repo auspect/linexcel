@@ -158,5 +158,5 @@ def test_index_still_being_written_is_a_clear_conflict(app, monkeypatch):
         {"question": "Dans pending.xlsx, quelle est la valeur ?"},
     )
     assert code == 409, raw
-    assert "« pending.xlsx »" in json.loads(raw)["error"]["message"]
+    assert "“pending.xlsx”" in json.loads(raw)["error"]["message"]
     assert not app.store.ask.prepared

@@ -55,9 +55,8 @@ def index_unavailable(filename):
 
     return APIError(
         409,
-        f"« {filename} » est encore en cours d’import ou son index est "
-        "indisponible. Réessayez quand l’import est terminé, ou choisissez une "
-        "autre source.",
+        f"“{filename}” is still being imported or its index is unavailable. "
+        "Try again when the import finishes, or choose another source.",
     )
 
 
@@ -96,10 +95,7 @@ class AskService:
             "local": local_endpoint(config.ai_base_url),
             "explanation": None
             if available
-            else (
-                "Aucun modèle configuré pour les questions. "
-                "La recherche reste disponible."
-            ),
+            else ("No model configured for questions. Search remains available."),
             "retentionDays": config.ask_limits.retention_days,
             "retainedRuns": config.ask_limits.retained_runs,
         }
@@ -122,7 +118,7 @@ class AskService:
                         finishedAt=time.time(),
                         error={
                             "kind": "interrupted",
-                            "message": "Question interrompue au redémarrage.",
+                            "message": "Question interrupted by a restart.",
                         },
                     )
                     _write(path, task)
@@ -181,12 +177,12 @@ class AskService:
             or not isinstance(body.get("question"), str)
             or not 1 <= len(body["question"].strip()) <= 2000
         ):
-            raise APIError(400, "Question ou portée invalide")
+            raise APIError(400, "Invalid question or scope")
         if not self.config()["available"]:
             raise APIError(409, self.config()["explanation"])
         for key in ("project", "revision", "scope"):
             if key in body and (not isinstance(body[key], str) or len(body[key]) > 128):
-                raise APIError(400, "Portée invalide")
+                raise APIError(400, "Invalid scope")
         # Reading the source list needs the store lock only: every import,
         # replacement and deletion completes under it. The owner's mutation gate
         # is also held for a whole catalog rebuild, up to two minutes after a
@@ -258,9 +254,7 @@ class AskService:
                 len(revisions) > 32
                 or len(encoded(revisions).encode("utf-8")) > 64 * 1024
             ):
-                raise APIError(
-                    413, "Portée trop grande ; choisissez moins de classeurs"
-                )
+                raise APIError(413, "Scope too large; choose fewer workbooks")
             token = secrets.token_hex(32)
             prepared = {
                 "owner": owner,
@@ -300,7 +294,7 @@ class AskService:
             or not isinstance(body.get("token"), str)
             or type(body.get("remoteConsent", False)) is not bool
         ):
-            raise APIError(400, "Autorisation de question invalide")
+            raise APIError(400, "Invalid question authorization")
         with self.store.lock:
             prepared = self.prepared.get(body["token"])
             if (
@@ -308,15 +302,15 @@ class AskService:
                 or prepared["owner"] != owner
                 or prepared["expires"] <= time.time()
             ):
-                raise APIError(409, "Préparez à nouveau cette question")
+                raise APIError(409, "Prepare this question again")
             if not prepared["local"] and body.get("remoteConsent") is not True:
-                raise APIError(409, "Autorisation distante requise pour cette question")
+                raise APIError(409, "Remote authorization required for this question")
             if (
                 prepared["endpoint"] != self.store.config.ai_base_url
                 or prepared["model"] != self.store.config.ai_model
                 or not self.config()["available"]
             ):
-                raise APIError(409, "La configuration du modèle a changé")
+                raise APIError(409, "The model configuration changed")
             self.store._has_capacity()
             run_id = uuid.uuid4().hex
             root = self.directory(owner, run_id)
@@ -604,7 +598,7 @@ class AskService:
             self.cleanup(owner)
             task = self.store.tasks.get(run_id)
             if task is None or task["owner"] != owner or task["operation"] != "ask":
-                raise APIError(404, "Question introuvable")
+                raise APIError(404, "Question not found")
             public = self.store.public(task, include_result=False)
         # Authorization acquires the owner mutation gate before the store lock.
         return {"task": public, "run": self.result(owner, run_id)}
@@ -617,16 +611,16 @@ class AskService:
             or not isinstance(body["decision"], str)
             or body["decision"] not in {"confirm", "reject"}
         ):
-            raise APIError(400, "Décision invalide")
+            raise APIError(400, "Invalid decision")
         run = self.get(owner, run_id)["run"]
         if run["status"] != "answer_proposed":
-            raise APIError(409, "Aucune proposition disponible")
+            raise APIError(409, "No proposal available")
         with self.store.lock:
             root = self.directory(owner, run_id)
             path = root / "feedback.json"
             history = _read(path) if path.is_file() else []
             if len(history) >= 20:
-                raise APIError(409, "Limite de décisions atteinte")
+                raise APIError(409, "Decision limit reached")
             history.append(
                 {
                     "decision": body["decision"],

@@ -174,7 +174,7 @@ def test_no_model_search_remains_useful_and_ask_bypass_rejected(app):
     assert code == 409
     code, _, _ = request(app, "GET", "/api/library/search", QUERY_STRING="q=6")
     assert code == 200
-    with pytest.raises(APIError, match="préparation"):
+    with pytest.raises(APIError, match="preparation"):
         app.store.submit(
             hashlib.sha256(b"alice").hexdigest(), project["id"], "ask", None, {}
         )

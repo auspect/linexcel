@@ -294,11 +294,11 @@ def test_an_import_that_still_times_out_says_what_to_try(app, monkeypatch):
     assert error["suggestedSeconds"] == 2 * BUDGET
     assert error["previousIndex"] is True
     message = error["message"]
-    assert f"budget de {BUDGET} s" in message
-    assert "l’index précédent reste consultable" in message
-    assert f"le double ({2 * BUDGET} s)" in message
-    assert "ce n’est pas une estimation" in message
-    assert "« Opérations longues » dans Réglages › Limites par opération" in message
+    assert f"the {BUDGET} s budget" in message
+    assert "the previous index remains available" in message
+    assert f"twice as long ({2 * BUDGET} s)" in message
+    assert "this is not an estimate" in message
+    assert "“Long operations” in Settings › Operation limits" in message
     # The previous index is still published and read.
     code, nodes = call(app, "GET", f"/api/projects/{project}/nodes")
     assert code == 200, nodes

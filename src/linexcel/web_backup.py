@@ -134,10 +134,10 @@ def backup(store, owner: str, project_id: str) -> Path:
             if (t["owner"], t["projectId"]) == key
         ]
         if any(t["status"] not in TERMINAL for t in tasks):
-            raise _error("Attendez la fin des opérations avant la sauvegarde", 409)
+            raise _error("Wait for operations to finish before backing up", 409)
         project = _read(source / "project.json")
         if store._revision(source) != project["revision"]:
-            raise _error("Sources modifiées ; réimportez avant la sauvegarde", 409)
+            raise _error("Sources changed; reimport before backing up", 409)
         store._project_exports[key] = store._project_exports.get(key, 0) + 1
         files = [source / "workbook.xlsx", *sorted((source / "references").glob("*"))]
         for task in tasks:
@@ -162,7 +162,7 @@ def backup(store, owner: str, project_id: str) -> Path:
         destination = Path(filename)
     try:
         if len(files) > MAX_FILES:
-            raise _error("Trop de fichiers dans cet espace de travail", 413)
+            raise _error("Too many files in this workspace", 413)
         manifest = {
             "format": FORMAT,
             "version": VERSION,
@@ -181,7 +181,7 @@ def backup(store, owner: str, project_id: str) -> Path:
             for path in files:
                 name = path.relative_to(source).as_posix()
                 if not _valid_name(name) or path.is_symlink() or not path.is_file():
-                    raise _error("Fichier de sauvegarde non pris en charge")
+                    raise _error("Unsupported backup file")
                 digest, size = hashlib.sha256(), 0
                 with (
                     path.open("rb") as stream,
@@ -197,7 +197,7 @@ def backup(store, owner: str, project_id: str) -> Path:
                 )
             raw = json.dumps(manifest, ensure_ascii=False, allow_nan=False).encode()
             if len(raw) > MANIFEST_LIMIT:
-                raise _error("Manifeste de sauvegarde trop volumineux", 413)
+                raise _error("Backup manifest too large", 413)
             archive.writestr("manifest.json", raw)
         _check_space(store)
         return destination
@@ -215,7 +215,7 @@ def backup(store, owner: str, project_id: str) -> Path:
 
 def receive_restore(store, owner: str, stream, length: int) -> dict:
     if not 0 < length <= store.config.max_upload_mb * CHUNK:
-        raise _error("Archive trop volumineuse ou taille invalide", 413)
+        raise _error("Archive too large or invalid size", 413)
     directory = store.root / ".archives"
     directory.mkdir(exist_ok=True)
     descriptor, filename = tempfile.mkstemp(
@@ -228,9 +228,9 @@ def receive_restore(store, owner: str, stream, length: int) -> dict:
             while remaining:
                 chunk = stream.read(min(CHUNK, remaining))
                 if not chunk:
-                    raise _error("Transfert de sauvegarde incomplet")
+                    raise _error("Incomplete backup upload")
                 if len(chunk) > remaining:
-                    raise _error("Taille du transfert incohérente")
+                    raise _error("Inconsistent upload size")
                 target.write(chunk)
                 remaining -= len(chunk)
                 _check_space(store)
@@ -251,17 +251,17 @@ def restore(store, owner: str, archive_path: Path) -> dict:
             if len(members) > MAX_FILES + 1 or len(
                 {m.filename for m in members}
             ) != len(members):
-                raise _error("Archive contient trop de fichiers ou des doublons")
+                raise _error("Archive contains too many files or duplicates")
             info = archive.getinfo("manifest.json")
             if info.file_size > MANIFEST_LIMIT:
-                raise _error("Manifeste de sauvegarde trop volumineux", 413)
+                raise _error("Backup manifest too large", 413)
             manifest = json.loads(archive.read(info))
             if (
                 not isinstance(manifest, dict)
                 or manifest.get("format") != FORMAT
                 or manifest.get("version") != VERSION
             ):
-                raise _error("Version de sauvegarde non prise en charge")
+                raise _error("Unsupported backup version")
             project = manifest["project"]
             tasks = manifest["tasks"]
             entries = manifest["files"]
@@ -270,7 +270,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                 or not isinstance(tasks, list)
                 or not isinstance(entries, list)
             ):
-                raise _error("Manifeste de sauvegarde invalide")
+                raise _error("Invalid backup manifest")
             filename = store._filename(project.get("filename"), kept=True)
             name = project.get("name")
             references = project.get("references", [])
@@ -280,21 +280,21 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                 or not isinstance(references, list)
                 or len(references) > 32
             ):
-                raise _error("Métadonnées du classeur invalides")
+                raise _error("Invalid workbook metadata")
             references = [store._filename(value, kept=True) for value in references]
             if len(
                 {filename.casefold(), *(value.casefold() for value in references)}
             ) != 1 + len(references):
-                raise _error("Noms de fichiers en double")
+                raise _error("Duplicate filenames")
             listed = {e["path"]: e for e in entries}
             if len(listed) != len(entries) or set(listed) | {"manifest.json"} != {
                 m.filename for m in members
             }:
-                raise _error("Inventaire de sauvegarde incohérent")
+                raise _error("Inconsistent backup inventory")
             if "workbook.xlsx" not in listed or {
                 p for p in listed if p.startswith("references/")
             } != {"references/" + r for r in references}:
-                raise _error("Fichiers sources manquants")
+                raise _error("Missing source files")
             total = 0
             for item in members:
                 if item.filename == "manifest.json":
@@ -305,16 +305,16 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                     or item.is_dir()
                     or item.flag_bits & 1
                 ):
-                    raise _error("Chemin de sauvegarde invalide")
+                    raise _error("Invalid backup path")
                 if entry.get("bytes") != item.file_size or not re.fullmatch(
                     r"[a-f0-9]{64}", str(entry.get("sha256", ""))
                 ):
-                    raise _error("Empreinte ou taille de sauvegarde invalide")
+                    raise _error("Invalid backup digest or size")
                 if (
                     item.filename.endswith(("result-data.json", "result-preview.json"))
                     and item.file_size > MAX_RESULT_BYTES
                 ):
-                    raise _error("Résultat sauvegardé trop volumineux", 413)
+                    raise _error("Backed-up result too large", 413)
                 total += item.file_size
             task_ids = {}
             for task in tasks:
@@ -324,7 +324,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                     or task.get("operation") not in OPERATIONS
                     or task.get("status") not in TERMINAL
                 ):
-                    raise _error("Opération sauvegardée invalide")
+                    raise _error("Invalid backed-up operation")
                 if (
                     not isinstance(task.get("createdAt"), (int, float))
                     or isinstance(task.get("createdAt"), bool)
@@ -335,14 +335,14 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                         and not isinstance(task["result"], dict)
                     )
                 ):
-                    raise _error("Métadonnées d’opération invalides")
+                    raise _error("Invalid operation metadata")
                 if task["id"] in task_ids:
-                    raise _error("Opération sauvegardée en double")
+                    raise _error("Duplicate backed-up operation")
                 task_ids[task["id"]] = uuid.uuid4().hex
             for path in listed:
                 parts = PurePosixPath(path).parts
                 if parts[0] in {"tasks", "captures"} and parts[1] not in task_ids:
-                    raise _error("Fichier sans opération correspondante")
+                    raise _error("File without matching operation")
             with store.lock:
                 store._has_capacity()
                 _check_space(store, total + len(tasks) * 16384 + 65536)
@@ -362,20 +362,18 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                         while chunk := source.read(CHUNK):
                             copied += len(chunk)
                             if copied > entry["bytes"]:
-                                raise _error("Taille décompressée incohérente")
+                                raise _error("Inconsistent uncompressed size")
                             digest.update(chunk)
                             target.write(chunk)
                     if (
                         copied != entry["bytes"]
                         or digest.hexdigest() != entry["sha256"]
                     ):
-                        raise _error(
-                            "Empreinte de fichier incorrecte ; restauration annulée"
-                        )
+                        raise _error("Incorrect file digest; restore canceled")
                     if path.endswith(("result-data.json", "result-preview.json")):
                         value = json.loads(destination.read_text("utf-8"))
                         if not isinstance(value, dict):
-                            raise _error("Résultat sauvegardé invalide")
+                            raise _error("Invalid backed-up result")
                 from linexcel.macros import valid_excel_header
 
                 for logical, path in [
@@ -384,7 +382,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                 ]:
                     with path.open("rb") as stream:
                         if not valid_excel_header(stream.read(8), logical):
-                            raise _error("Fichier source invalide dans la sauvegarde")
+                            raise _error("Invalid source file in backup")
                 project_id = uuid.uuid4().hex
                 restored = {
                     "id": project_id,
@@ -403,7 +401,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                     project_id, file_sha256(stage / "workbook.xlsx")
                 )
                 if restored["revision"] != project.get("revision"):
-                    raise _error("Révision des sources différente du manifeste")
+                    raise _error("Source revision differs from manifest")
                 _write(stage / "project.json", restored)
                 restored_tasks = []
                 for original in tasks:
@@ -433,11 +431,11 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                         (root / f).is_file()
                         for f in ("result-data.json", "result-preview.json")
                     ):
-                        raise _error("Résultat sauvegardé manquant")
+                        raise _error("Missing backed-up result")
                     if task["operation"] == "capture" and task.get("resultAvailable"):
                         for part in ("result-data.json", "result-preview.json"):
                             if (root / part).stat().st_size > MANIFEST_LIMIT:
-                                raise _error("Métadonnées de capture trop volumineuses")
+                                raise _error("Capture metadata too large")
                             value = json.loads((root / part).read_text("utf-8"))
                             for index, shot in enumerate(value.get("screenshots", [])):
                                 shot["url"] = (
@@ -461,7 +459,7 @@ def restore(store, owner: str, archive_path: Path) -> dict:
                 published = True
                 return {"project": restored, "task": imported}
     except (zipfile.BadZipFile, KeyError, TypeError, ValueError, UnicodeError) as exc:
-        raise _error("Sauvegarde invalide ou incomplète") from exc
+        raise _error("Invalid or incomplete backup") from exc
     finally:
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
@@ -541,7 +539,7 @@ def recover_legacy(store, owner: str, identifier: str) -> dict:
                 continue
             previous = _read(path)
             if previous.get("recoveredTo"):
-                raise _error("Cet espace de travail a déjà été récupéré", 409)
+                raise _error("This workspace has already been recovered", 409)
             archive = backup(store, old_owner, project_id)
             try:
                 result = restore(store, owner, archive)
@@ -551,4 +549,4 @@ def recover_legacy(store, owner: str, identifier: str) -> dict:
                 return result
             finally:
                 archive.unlink(missing_ok=True)
-    raise _error("Ancien espace de travail introuvable", 404)
+    raise _error("Older workspace not found", 404)

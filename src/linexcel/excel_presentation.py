@@ -55,11 +55,11 @@ def _bounded_node(packed, remaining):
         decoder = zlib.decompressobj()
         decoded = decoder.decompress(packed, remaining + 1)
     except zlib.error as exc:
-        raise ValueError("Cellule indexée illisible") from exc
+        raise ValueError("Unreadable indexed cell") from exc
     if len(decoded) > remaining or decoder.unconsumed_tail:
-        raise PresentationLimitError("Zone de présentation trop volumineuse")
+        raise PresentationLimitError("Presentation area too large")
     if not decoder.eof:
-        raise ValueError("Cellule indexée incomplète")
+        raise ValueError("Incomplete indexed cell")
     # The existing decoder expands short keys and restores saved value aliases.
     # Its second inflation is safe after the complete stream passed this bound.
     return _unpack(packed), len(decoded)
@@ -67,10 +67,10 @@ def _bounded_node(packed, remaining):
 
 def _xml(archive, part):
     if archive.getinfo(part).file_size > MAX_METADATA_BYTES:
-        raise PresentationLimitError("Métadonnées de présentation trop volumineuses")
+        raise PresentationLimitError("Presentation metadata too large")
     data = archive.read(part)
     if b"\x00" in data or b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
-        raise ValueError("Déclaration XML non prise en charge")
+        raise ValueError("Unsupported XML declaration")
     return ET.fromstring(data)
 
 
@@ -84,7 +84,7 @@ class _SafeXML:
         data = self.source.read(size)
         combined = self.tail + data.upper()
         if b"\x00" in combined or b"<!DOCTYPE" in combined or b"<!ENTITY" in combined:
-            raise ValueError("Déclaration XML non prise en charge")
+            raise ValueError("Unsupported XML declaration")
         self.tail = combined[-16:]
         return data
 
@@ -183,7 +183,7 @@ def _read_styles(archive):
     whole part refused although nothing displayed needs them (F25).
     """
     if archive.getinfo("xl/styles.xml").file_size > MAX_WORKSHEET_BYTES:
-        raise PresentationLimitError("Métadonnées de présentation trop volumineuses")
+        raise PresentationLimitError("Presentation metadata too large")
     collections = {name: [] for name in _STYLE_COLLECTIONS}
     number_formats = []
     stack = []
@@ -200,12 +200,12 @@ def _read_styles(archive):
                 if section in collections:
                     collections[section].append(element)
                     if len(collections[section]) > MAX_STYLES:
-                        raise PresentationLimitError("Trop de styles de présentation")
+                        raise PresentationLimitError("Too many presentation styles")
                     continue
                 if section == "numFmts" and tag == "numFmt":
                     number_formats.append(element)
                     if len(number_formats) > MAX_STYLES:
-                        raise PresentationLimitError("Trop de styles de présentation")
+                        raise PresentationLimitError("Too many presentation styles")
                     continue
                 stack[1].remove(element)
                 element.clear()
@@ -224,7 +224,7 @@ def _styles(archive):
     for item in number_formats:
         code = item.get("formatCode", "General")
         if len(code) > MAX_FORMAT_LENGTH:
-            raise PresentationLimitError("Format numérique trop long pour cet aperçu")
+            raise PresentationLimitError("Number format too long for this preview")
         formats[_integer(item.get("numFmtId"))] = code
     result = {}
     for index, xf in enumerate(collections["cellXfs"]):
@@ -445,7 +445,7 @@ def sheet_presentation(
 ):
     """Read one bounded worksheet window without evaluating any formula."""
     if not 1 <= row <= 1048576 or not 1 <= column <= 16384:
-        raise ValueError("Coordonnées Excel hors limites")
+        raise ValueError("Excel coordinates out of range")
     rows, columns = max(1, min(MAX_ROWS, rows)), max(1, min(MAX_COLUMNS, columns))
     last_row, last_column = (
         min(1048576, row + rows - 1),
@@ -462,7 +462,7 @@ def sheet_presentation(
             MAX_PRESENTATION_BYTES + 65536,
         ):
             if packed is None:
-                raise PresentationLimitError("Cellule indexée trop volumineuse")
+                raise PresentationLimitError("Indexed cell too large")
             node, decoded_bytes = _bounded_node(
                 packed, MAX_PRESENTATION_BYTES - node_bytes
             )
@@ -478,19 +478,17 @@ def sheet_presentation(
             (part for name, part in _worksheet_parts(archive) if name == sheet), None
         )
         if part is None:
-            raise ValueError("Source OOXML de la feuille introuvable")
+            raise ValueError("OOXML worksheet source not found")
         if part not in archive.namelist():
             # Listed by the workbook, absent from the package: say so instead
             # of letting the missing entry read as an unknown sheet (F22).
             raise SheetSourceUnavailableError(
-                "La partie XML de cette feuille est absente du fichier : "
-                "elle n’a pas pu être lue à l’import. Les autres feuilles "
-                "restent consultables ; voir Diagnostics."
+                "This sheet's XML part is missing from the file: "
+                "it could not be read at import. The other sheets remain "
+                "available; see Diagnostics."
             )
         if archive.getinfo(part).file_size > MAX_WORKSHEET_BYTES:
-            raise PresentationLimitError(
-                "Feuille trop volumineuse pour cet aperçu statique"
-            )
+            raise PresentationLimitError("Sheet too large for this static preview")
         styles = _styles(archive)
         workbook_properties = _xml(archive, "xl/workbook.xml").find("{*}workbookPr")
         epoch1904 = _enabled(workbook_properties, "date1904", False)
@@ -518,7 +516,7 @@ def sheet_presentation(
                     count += 1
                     if count > MAX_ELEMENTS:
                         raise PresentationLimitError(
-                            "Feuille trop complexe pour cet aperçu statique"
+                            "Sheet too complex for this static preview"
                         )
                     stack.append(element)
                     if element.tag.rsplit("}", 1)[-1] == "row":
@@ -612,7 +610,7 @@ def sheet_presentation(
                         ):
                             if len(merges) >= MAX_MERGES:
                                 raise PresentationLimitError(
-                                    "Trop de cellules fusionnées dans cet aperçu"
+                                    "Too many merged cells in this preview"
                                 )
                             merges.append(
                                 {
@@ -700,7 +698,7 @@ def sheet_presentation(
             }
             record_bytes += len(json.dumps(record, ensure_ascii=False).encode("utf-8"))
             if record_bytes > MAX_PRESENTATION_BYTES:
-                raise PresentationLimitError("Zone de présentation trop volumineuse")
+                raise PresentationLimitError("Presentation area too large")
             records.append(record)
         result = {
             "sheet": sheet,
@@ -731,5 +729,5 @@ def sheet_presentation(
             len(json.dumps(result, ensure_ascii=False).encode("utf-8"))
             > MAX_PRESENTATION_BYTES
         ):
-            raise PresentationLimitError("Zone de présentation trop volumineuse")
+            raise PresentationLimitError("Presentation area too large")
         return result

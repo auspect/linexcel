@@ -391,7 +391,7 @@ def test_presentation_window_shows_saved_values_within_its_byte_budget(
     # openpyxl saves formulas without a cached value.
     assert cells["D6"] == ("", "missing", "=B6*2")
     monkeypatch.setattr("linexcel.excel_presentation.MAX_PRESENTATION_BYTES", 10)
-    with pytest.raises(PresentationLimitError, match="Zone de présentation"):
+    with pytest.raises(PresentationLimitError, match="Presentation area"):
         sheet_presentation(path / "workbook.xlsx", path / INDEX_FILENAME, "Data")
 
 
