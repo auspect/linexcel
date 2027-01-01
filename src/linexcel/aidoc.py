@@ -2274,6 +2274,7 @@ def document_workbook(
     """Generate a Markdown overview grounded in the workbook dossier.
 
     Provider resolution (first match wins; no implicit default):
+
     1. `provider`, a custom LLMProvider instance or callable
     2. `base_url` + `model` (or `LINEXCEL_AI_BASE_URL` + `LINEXCEL_AI_MODEL`),
        for any OpenAI-compatible endpoint

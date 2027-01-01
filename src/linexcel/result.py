@@ -1,6 +1,6 @@
 """High-level API, usable as a library (marimo, Jupyter, scripts).
 
-Minimal example, without backend or AI key:
+Minimal example, without backend or AI key::
 
     from linexcel import analyze
     result = analyze("my_workbook.xlsx")
@@ -8,7 +8,7 @@ Minimal example, without backend or AI key:
     result.save_html("out.html")
     print(result.stats)
 
-AI documentation is optional. Pick a provider explicitly (no default):
+AI documentation is optional. Pick a provider explicitly (no default)::
 
     result.document(base_url="http://localhost:11434/v1", model="qwen3.8")
 """
