@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # Critical review of linexcel 1.19.2 (batch 1)
 
 Date: 2026-11-14. Starting point: `v1.19.2` (`da1748f`), branch

@@ -8,10 +8,10 @@ import tomllib
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).parents[1]
 VERIFY_SCRIPT = ROOT / "scripts" / "verify_llms.py"
+BUILD_SCRIPT = ROOT / "scripts" / "build_llms.py"
 SITE_URL = "https://auspect.github.io/linexcel"
 LLMS_URL = f"{SITE_URL}/llms.txt"
 
@@ -19,6 +19,17 @@ LLMS_URL = f"{SITE_URL}/llms.txt"
 @pytest.fixture(scope="module")
 def verify_llms():
     spec = importlib.util.spec_from_file_location("verify_llms", VERIFY_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def build_llms():
+    pytest.importorskip("griffe2md")
+    spec = importlib.util.spec_from_file_location("build_llms", BUILD_SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -71,13 +82,16 @@ def test_repo_declares_llms_txt_dependency_config_and_links(verify_llms):
     """Repo config, docs deps, README, and docs home publish and advertise llms.txt."""
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     docs_deps = pyproject["project"]["optional-dependencies"]["docs"]
-    assert any(dep.startswith("mkdocs-llmstxt") for dep in docs_deps), (
-        "mkdocs-llmstxt must be listed in [project.optional-dependencies].docs"
+    assert any(dep.startswith("sphinx") for dep in docs_deps), (
+        "sphinx must be listed in [project.optional-dependencies].docs"
+    )
+    assert any(dep.startswith("griffe2md") for dep in docs_deps), (
+        "griffe2md must be listed in [project.optional-dependencies].docs"
     )
 
-    site_url, errors = verify_llms.verify_config(ROOT / "mkdocs.yml")
+    site_url, errors = verify_llms.verify_config(ROOT / "docs" / "llms.toml")
     assert site_url == SITE_URL
-    assert not errors, f"mkdocs.yml llms configuration errors: {errors}"
+    assert not errors, f"docs/llms.toml configuration errors: {errors}"
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     docs_home = (ROOT / "docs" / "index.md").read_text(encoding="utf-8")
@@ -86,10 +100,9 @@ def test_repo_declares_llms_txt_dependency_config_and_links(verify_llms):
 
 
 def test_real_docs_build_passes_llms_gate(verify_llms):
-    """Real docs build with mkdocs-llmstxt produces a clean site passing every check."""
-    pytest.importorskip("mkdocs")
-    pytest.importorskip("mkdocs_llmstxt")
-    rc = verify_llms.main(["--config", str(ROOT / "mkdocs.yml")])
+    pytest.importorskip("sphinx")
+    pytest.importorskip("griffe2md")
+    rc = verify_llms.main(["--config", str(ROOT / "docs" / "llms.toml")])
     assert rc == 0
 
 
@@ -146,12 +159,23 @@ def test_gate_fails_on_broken_internal_md_link(verify_llms, tmp_path, bad_link):
     )
 
 
-def test_gate_fails_on_unrendered_mkdocstrings_stub(verify_llms, tmp_path):
-    site = _write_synthetic_site(tmp_path)
-    (site / "api" / "result" / "index.md").write_text(
+@pytest.mark.parametrize(
+    "stub_body",
+    [
         "# linexcel.result\n\n::: linexcel.result\n",
-        encoding="utf-8",
-    )
+        "# linexcel.result\n\n.. automodule:: linexcel.result\n   :members:\n",
+        (
+            "# linexcel.result\n\n"
+            "```{eval-rst}\n"
+            ".. automodule:: linexcel.result\n"
+            "   :members:\n"
+            "```\n"
+        ),
+    ],
+)
+def test_gate_fails_on_unrendered_api_stub(verify_llms, tmp_path, stub_body):
+    site = _write_synthetic_site(tmp_path)
+    (site / "api" / "result" / "index.md").write_text(stub_body, encoding="utf-8")
     report = verify_llms.verify_site(site, site_url=SITE_URL)
     assert not report.ok
     assert "api/result/index.md" in report.unrendered_stubs
@@ -166,6 +190,17 @@ def test_gate_fails_on_unstripped_source_fold(verify_llms, tmp_path):
     report = verify_llms.verify_site(site, site_url=SITE_URL)
     assert not report.ok
     assert "api/result/index.md" in report.unstripped_source_folds
+
+
+def test_gate_fails_on_unstripped_sphinx_role(verify_llms, tmp_path):
+    site = _write_synthetic_site(tmp_path)
+    (site / "api" / "result" / "index.md").write_text(
+        "# linexcel.result\n\nUse :func:`analyze` to inspect a workbook.\n",
+        encoding="utf-8",
+    )
+    report = verify_llms.verify_site(site, site_url=SITE_URL)
+    assert not report.ok
+    assert "api/result/index.md" in report.unstripped_sphinx_roles
 
 
 @pytest.mark.parametrize(
@@ -237,28 +272,26 @@ def test_gate_fails_on_bad_llms_structure_and_full_output(verify_llms, tmp_path)
     assert any("llms-full.txt" in err for err in report.spec_errors)
 
 
-def test_gate_fails_on_nav_section_drift(verify_llms, tmp_path):
-    helper = tmp_path / "preprocess.py"
-    helper.write_text("def preprocess(soup, output): pass\n", encoding="utf-8")
-    cfg = tmp_path / "mkdocs.yml"
+def test_gate_fails_on_toctree_section_drift(verify_llms, tmp_path):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "index.md").write_text(
+        "# linexcel\n\n"
+        "```{toctree}\n"
+        ":hidden:\n"
+        ":caption: Guide\n\n"
+        "Command line <guide/cli>\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    cfg = docs_dir / "llms.toml"
     cfg.write_text(
-        yaml.safe_dump(
-            {
-                "site_name": "linexcel",
-                "site_url": SITE_URL,
-                "plugins": [
-                    "search",
-                    {
-                        "llmstxt": {
-                            "preprocess": "preprocess.py",
-                            "sections": {"Core": [{"index.md": "Home"}]},
-                        }
-                    },
-                ],
-                "nav": [{"Home": "index.md"}, {"CLI": "guide/cli.md"}],
-            },
-            sort_keys=False,
-        ),
+        'site_name = "linexcel"\n'
+        'site_description = "Data lineage"\n'
+        f'site_url = "{SITE_URL}"\n'
+        'llms_description = "Summary."\n\n'
+        '[sections."Core"]\n'
+        '"index.md" = ["Home", "Overview."]\n',
         encoding="utf-8",
     )
     _, errors = verify_llms.verify_config(cfg)
@@ -266,47 +299,37 @@ def test_gate_fails_on_nav_section_drift(verify_llms, tmp_path):
 
 
 def test_gate_fails_on_truncated_llms_txt(verify_llms, tmp_path):
-    """Truncating llms.txt below the configured mkdocs.yml sections must fail."""
     site = _write_synthetic_site(tmp_path)
     (site / "history").mkdir()
     (site / "history" / "index.md").write_text("# History\n", encoding="utf-8")
-    helper = tmp_path / "preprocess.py"
-    helper.write_text("def preprocess(soup, output): pass\n", encoding="utf-8")
-    cfg = tmp_path / "mkdocs.yml"
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "index.md").write_text(
+        "# linexcel\n\n"
+        "```{toctree}\n"
+        ":hidden:\n\n"
+        "Command line <guide/cli>\n"
+        "result <api/result>\n"
+        "History <history/index>\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    cfg = docs_dir / "llms.toml"
     cfg.write_text(
-        yaml.safe_dump(
-            {
-                "site_name": "linexcel",
-                "site_url": SITE_URL,
-                "plugins": [
-                    "search",
-                    {
-                        "llmstxt": {
-                            "preprocess": "preprocess.py",
-                            "sections": {
-                                "Core Guides": [
-                                    {"index.md": "Overview."},
-                                    {"guide/cli.md": "CLI reference."},
-                                ],
-                                "API Reference": [{"api/result.md": "Result object."}],
-                                "Optional": [{"history/index.md": "Archive index."}],
-                            },
-                        }
-                    },
-                ],
-                "nav": [
-                    {"Home": "index.md"},
-                    {"CLI": "guide/cli.md"},
-                    {"result": "api/result.md"},
-                    {"History": "history/index.md"},
-                ],
-            },
-            sort_keys=False,
-        ),
+        'site_name = "linexcel"\n'
+        'site_description = "Data lineage analysis for Excel workbooks"\n'
+        f'site_url = "{SITE_URL}"\n'
+        'llms_description = "Summary."\n\n'
+        '[sections."Core Guides"]\n'
+        '"index.md" = ["Home", "Overview."]\n'
+        '"guide/cli.md" = ["Command line", "CLI reference."]\n\n'
+        '[sections."API Reference"]\n'
+        '"api/result.md" = ["result", "Result object."]\n\n'
+        '[sections."Optional"]\n'
+        '"history/index.md" = ["History", "Archive index."]\n',
         encoding="utf-8",
     )
 
-    # Complete llms.txt (including nested history/index.md) passes against mkdocs.yml.
     full_llms = (
         "# linexcel\n\n"
         "> Data lineage analysis for Excel workbooks\n\n"
@@ -321,7 +344,6 @@ def test_gate_fails_on_truncated_llms_txt(verify_llms, tmp_path):
     (site / "llms.txt").write_text(full_llms, encoding="utf-8")
     assert verify_llms.main(["--site-dir", str(site), "--config", str(cfg)]) == 0
 
-    # Truncating llms.txt (dropping API Reference and Optional) must fail.
     truncated = full_llms.split("## API Reference")[0]
     (site / "llms.txt").write_text(truncated, encoding="utf-8")
     report = verify_llms.verify_site(site, site_url=SITE_URL, config_path=cfg)
@@ -331,34 +353,25 @@ def test_gate_fails_on_truncated_llms_txt(verify_llms, tmp_path):
     assert verify_llms.main(["--site-dir", str(site), "--config", str(cfg)]) == 1
 
 
-def test_llms_preprocess_strips_only_mkdocstrings_source_folds():
-    bs4 = pytest.importorskip("bs4")
-    preprocess_path = ROOT / "scripts" / "llms_preprocess.py"
-    assert preprocess_path.is_file(), "scripts/llms_preprocess.py must exist"
-    spec = importlib.util.spec_from_file_location("llms_preprocess", preprocess_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-
-    html = (
-        "<div>"
-        "<h2>analyze</h2>"
-        "<p>Analyze a workbook.</p>"
-        '<details class="quote">'
-        "<summary>Source code in <code>src/linexcel/analyzer.py</code></summary>"
-        "<pre>def analyze(): pass</pre>"
-        "</details>"
-        "<details>"
-        "<summary>Notes for users</summary>"
-        "<p>Keep this user-facing note.</p>"
-        "</details>"
-        "</div>"
+def test_build_llms_strips_source_folds_and_sphinx_roles(build_llms):
+    sample = (
+        "# linexcel.analyzer\n\n"
+        "See :func:`~linexcel.result.analyze` and :py:class:`TokenUsage`.\n\n"
+        '<details class="quote">\n'
+        "<summary>Source code in <code>src/linexcel/analyzer.py</code></summary>\n"
+        "<pre>def analyze(): pass</pre>\n"
+        "</details>\n\n"
+        "<details>\n"
+        "<summary>Notes for users</summary>\n"
+        "<p>Keep this user-facing note.</p>\n"
+        "</details>\n\n"
+        "```rst\n"
+        "Keep :func:`analyze` inside code fences.\n"
+        "```\n"
     )
-    soup = bs4.BeautifulSoup(html, "html.parser")
-    module.preprocess(soup, "site/api/analyzer/index.md")
-    rendered = str(soup)
-    assert "Source code in" not in rendered
-    assert "def analyze(): pass" not in rendered
-    assert "Analyze a workbook." in rendered
-    assert "Keep this user-facing note." in rendered
+    cleaned = build_llms.clean_markdown(sample, "api/analyzer.md", SITE_URL, {})
+    assert "Source code in" not in cleaned
+    assert "def analyze(): pass" not in cleaned
+    assert "Keep this user-facing note." in cleaned
+    assert "See `analyze` and `TokenUsage`." in cleaned
+    assert "Keep :func:`analyze` inside code fences." in cleaned

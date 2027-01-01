@@ -1,0 +1,129 @@
+:root {
+  --ink: #14241f;
+  --ink-2: #384a44;
+  --muted: #56685f;
+  --line: #dfe5e2;
+  --line-strong: #c4cfc9;
+  --line-contrast: #748c80;
+  --canvas: #f3f5f4;
+  --surface: #ffffff;
+  --surface-2: #eef2f0;
+  --accent: #145b4b;
+  --accent-tint: #e4f0ea;
+  --on-accent: #ffffff;
+  --ok: #1d6a4a;
+  --warn: #87580b;
+  --danger: #a3302a;
+  --ok-tint: color-mix(in srgb, var(--ok) 11%, var(--surface));
+  --warn-tint: color-mix(in srgb, var(--warn) 11%, var(--surface));
+  --danger-tint: color-mix(in srgb, var(--danger) 9%, var(--surface));
+  --dk-canvas: #0f1614;
+  --dk-surface: #151f1c;
+  --dk-surface-2: #1c2925;
+  --dk-ink: #e7efec;
+  --dk-ink-2: #b9c9c2;
+  --dk-muted: #8fa69c;
+  --dk-line: #273732;
+  --dk-line-strong: #374c45;
+  --dk-accent: #5fc2a8;
+  --dk-accent-tint: #17332b;
+  --dk-warn: #e0a846;
+  --dk-danger: #e27873;
+  --dk-warn-tint: color-mix(in srgb, var(--dk-warn) 16%, var(--dk-surface));
+  --dk-danger-tint: color-mix(in srgb, var(--dk-danger) 16%, var(--dk-surface));
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --sd-color-tabs-label-active: var(--ink);
+  --sd-color-tabs-underline-active: var(--accent);
+  --sd-color-tabs-overline: var(--line);
+  --sd-color-tabs-underline: var(--line);
+}
+
+body[data-theme='dark'] {
+  --sd-color-tabs-label-active: var(--dk-ink);
+  --sd-color-tabs-underline-active: var(--dk-accent);
+  --sd-color-tabs-overline: var(--dk-line);
+  --sd-color-tabs-underline: var(--dk-line);
+}
+
+@media (prefers-color-scheme: dark) {
+  body[data-theme='auto'] {
+    --sd-color-tabs-label-active: var(--dk-ink);
+    --sd-color-tabs-underline-active: var(--dk-accent);
+    --sd-color-tabs-overline: var(--dk-line);
+    --sd-color-tabs-underline: var(--dk-line);
+  }
+}
+
+table.docutils {
+  font-variant-numeric: tabular-nums;
+}
+
+div.highlight,
+.admonition,
+dl.py > dt {
+  border-radius: var(--r-md);
+}
+
+code.literal {
+  border-radius: var(--r-xs);
+}
+
+.sidebar-search {
+  border-radius: var(--r-sm);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-primary);
+  outline-offset: 2px;
+}
+
+.sidebar-tree .current-page > .reference {
+  background: var(--color-sidebar-item-background--current);
+  color: var(--color-foreground-primary);
+  font-weight: 600;
+  border-radius: var(--r-xs);
+  box-shadow: inset 3px 0 0 var(--color-brand-primary);
+}
+
+.sd-tab-set > input:checked + label {
+  border-bottom: 2px solid var(--color-brand-primary);
+  color: var(--color-foreground-primary);
+  font-weight: 600;
+}
+
+/* Windows contrast themes: explicit highlight bars where tints/shadows disappear. */
+@media (forced-colors: active) {
+  .sidebar-tree .current-page > .reference {
+    position: relative;
+    box-shadow: none;
+    outline: 1px solid Highlight;
+  }
+
+  .sidebar-tree .current-page > .reference::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 4px;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .sd-tab-set > input:checked + label {
+    position: relative;
+    border-bottom-color: Highlight;
+  }
+
+  .sd-tab-set > input:checked + label::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}

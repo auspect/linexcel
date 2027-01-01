@@ -1,6 +1,6 @@
 ---
-search:
-  exclude: true
+orphan: true
+nosearch: true
 ---
 
 > **Historical record, archived 2026-10-16.** This document describes an older

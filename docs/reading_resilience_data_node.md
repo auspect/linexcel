@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # Reading, resilience and the data node (batch 2)
 
 Date: 2026-11-14. Starting point: `e011ef3` (head of draft PR #149, `v1.19.2`

@@ -80,3 +80,61 @@ linking to a rendered Markdown version (`.../index.md`) of every page in this si
   factual and visual review on the current working tree.
 - [Specialized factual AI review](ai_factual_review.md). Typed claim evidence,
   independent source/image review and reproducible before/after comparison.
+
+```{toctree}
+:hidden:
+:caption: Guide
+
+Quick start <guide/quickstart>
+Execution budgets <guide/execution>
+Large workbooks in the web application <guide/large-workbooks>
+Engine safety <guide/engine-safety>
+Calculation investigation <guide/calculation-investigation>
+Browsing worksheet data <guide/datasette>
+Workbook library search <library>
+Search, lineage and questions <guide/library-questions>
+Optional Phoenix tracing <phoenix>
+Local question model limits <local-question-models>
+Agent workflow proposals <guide/agent-workflows>
+Acceptance evidence <guide/acceptance>
+Command line <guide/cli>
+Skill for coding agents <guide/agent-skill>
+MCP server <guide/mcp>
+Lineage coverage <guide/coverage>
+HTML export <guide/html>
+Workbook context & screenshots <guide/context>
+Choosing an AI provider <guide/providers>
+AI documentation <guide/ai>
+Static VBA and add-ins <guide/macros>
+Languages <guide/languages>
+Data handling <guide/data-handling>
+Local acceptance <manual_validation>
+```
+
+```{toctree}
+:hidden:
+:caption: Audits
+
+Continuous improvement plan <continuous_improvement_plan>
+Factual AI review <ai_factual_review>
+Open-source packages <package_research>
+Power Query <powerquery_audit>
+Formualizer upgrade audit <formualizer_upgrade_plan>
+Historical records <history/index>
+```
+
+```{toctree}
+:hidden:
+:caption: API Reference
+
+result <api/result>
+analyzer <api/analyzer>
+values <api/values>
+aidoc <api/aidoc>
+i18n <api/i18n>
+refs <api/refs>
+vba <api/vba>
+external <api/external>
+powerquery <api/powerquery>
+insights <api/insights>
+```

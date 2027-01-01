@@ -1,0 +1,60 @@
+site_name = "linexcel"
+site_description = "Data lineage analysis for Excel workbooks"
+site_url = "https://auspect.github.io/linexcel"
+llms_description = """\
+linexcel extracts Excel formulas, groups stretched R1C1 patterns, builds dependency graphs (cells, ranges, defined names, external links, Power Query, static VBA), and compares Excel's saved caches against fresh formualizer engine calculations. Deterministic and local by default; AI documentation is strictly opt-in.
+
+To answer a question about a workbook, run one command: each prints one JSON line of at most 25 items and 16 KiB, with a cursor for the rest and a command to retry after an error. `linexcel inspect <file>` (sheets, hidden ones, linked files), `linexcel sheets <file>`, `linexcel cell <file> 'Sheet1!B2'` (formulas and saved values), `linexcel calc <file> 'Sheet1!B2'` (recalculated beside saved), `linexcel trace <file> 'Sheet1!B2'` (what it reads, or what reads it with `--direction dependents`), `linexcel links <file>`, `linexcel risks <file>` (breaks, errors, unread inputs, stale results), `linexcel diff <old> <new>`, and `linexcel index <file>` to build the index first. `linexcel mcp` serves the same operations as MCP tools, and an installable agent skill says when to use which.
+
+Other entry points: `linexcel macros <file>` (static VBA without execution), `linexcel analyze <file>` (standalone HTML report, or the whole graph with `--json`), `linexcel serve` (lazy disk-indexed web application), `linexcel library` (multi-workbook search), and `from linexcel import analyze, read_macros`.
+
+Each link below points to a clean Markdown version (`.../index.md`) generated at docs build time."""
+
+[sections."Core Guides"]
+"index.md" = ["Home", "Project overview, install, and entry points for CLI, Python, and web app."]
+"guide/quickstart.md" = ["Quick start", "Python API quick start, targeted tracing, downstream impact, and limits."]
+"guide/cli.md" = ["Command line", "Complete CLI reference. Bounded questions (inspect, sheets, cell, trace, links, calc, risks, diff, index) with replies, cursors, limits and errors, then analyze, serve, macros, doctor and AI flags."]
+"guide/agent-skill.md" = ["Skill for coding agents", "Install the linexcel skill in any coding agent that reads the Agent Skills format."]
+"guide/mcp.md" = ["MCP server", "Local MCP server with nine workbook tools, from inspect to risks and diff, pagination, retries, and client setup."]
+"guide/execution.md" = ["Execution budgets", "Isolated execution budgets, memory/time limits, exit codes, and platform semantics."]
+"guide/coverage.md" = ["Lineage coverage", "What goes into the lineage graph (formulas, ranges, names, VBA, Power Query, external links) and known limits."]
+"guide/macros.md" = ["Static VBA and add-ins", "Static VBA extraction for .xlsm, .xlam, and .xla files without executing macros."]
+"guide/html.md" = ["HTML export", "The offline HTML reports of analyze (whole workbook) and serve (chosen cells)."]
+"guide/context.md" = ["Workbook context & screenshots", "Workbook context extraction (previews, comments, hidden columns) and LibreOffice screenshots."]
+"guide/engine-safety.md" = ["Engine safety", "Native engine crash protection, capability probes, and verification limitations."]
+"guide/data-handling.md" = ["Data handling", "Local-only defaults and exact disclosure of what leaves the machine when AI is opted in."]
+"guide/languages.md" = ["Languages", "Nine supported locales for report UI and AI prompts."]
+
+[sections."Web Application & Library"]
+"guide/large-workbooks.md" = ["Large workbooks in the web application", "Lazy indexed architecture, measured costs, and quotas for large workbooks in `linexcel serve`."]
+"guide/datasette.md" = ["Browsing worksheet data", "Read-only worksheet data presentation and embedded Datasette filtering/export."]
+"library.md" = ["Workbook library search", "Deterministic multi-workbook library search, cross-workbook lineage, link pinning, and optional grounded questions."]
+"guide/library-questions.md" = ["Search, lineage and questions", "How to search across loaded workbooks, follow external links, and review optional AI proposals."]
+"guide/providers.md" = ["Choosing an AI provider", "Configuring OpenAI-compatible AI endpoints (Ollama, vLLM, OpenRouter, custom callables)."]
+"guide/ai.md" = ["AI documentation", "Optional evidence-based AI node/workbook/vision documentation and token budgets."]
+"guide/agent-workflows.md" = ["Agent workflow proposals", "Contributor skills and proposed coding-agent workbook workflows."]
+"phoenix.md" = ["Optional Phoenix tracing", "Optional local OpenTelemetry/Phoenix export for library question traces."]
+"local-question-models.md" = ["Local question model limits", "Tool-calling requirements and observed limits of local models on library questions."]
+
+[sections."API Reference"]
+"api/result.md" = ["result", "`LineageResult` graph lookup, JSON/HTML export, screenshots, and optional documentation methods."]
+"api/analyzer.md" = ["analyzer", "`analyze_workbook()` and `analyze_file()`, behind `analyze()` and the command line."]
+"api/values.md" = ["values", "Engine vs saved-cache value representation and comparison helpers."]
+"api/refs.md" = ["refs", "Cell/range reference parsing, R1C1 canonicalization, and stretching helpers."]
+"api/external.md" = ["external", "External workbook link parsing and `--refs-dir` resolution."]
+"api/vba.md" = ["vba", "Static VBA parser and heuristic call/range reference scanner."]
+"api/powerquery.md" = ["powerquery", "Power Query M source extraction and static dependency scanner."]
+"api/insights.md" = ["insights", "Workbook context extraction and LibreOffice/Poppler sheet rendering."]
+"api/aidoc.md" = ["aidoc", "Optional AI documentation client, provider protocol, and token accounting."]
+"api/i18n.md" = ["i18n", "Supported interface and prompt language catalog."]
+
+[sections."Optional"]
+"manual_validation.md" = ["Local acceptance", "Local acceptance workflow (`validate_manual.py`) and visual/factual review protocol."]
+"guide/acceptance.md" = ["Acceptance evidence", "Recorded PR acceptance baseline and evidence notes."]
+"guide/calculation-investigation.md" = ["Calculation investigation", "Historical engine calculation experiments and recorded versions."]
+"continuous_improvement_plan.md" = ["Continuous improvement plan", "Internal maintenance priorities, issue evidence gates, and review notes."]
+"ai_factual_review.md" = ["Factual AI review", "Internal factual review rubric (`linexcel-factual-review-v6`) and dossier checks."]
+"package_research.md" = ["Open-source packages", "Evaluation of third-party packages and formatting libraries."]
+"powerquery_audit.md" = ["Power Query", "Audit of Power Query M extraction and static dependency coverage."]
+"formualizer_upgrade_plan.md" = ["Formualizer upgrade audit", "Formualizer engine upgrade audit, version probes, and compatibility gates."]
+"history/index.md" = ["Historical records", "Index of archived pre-1.15 design and audit records."]
