@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The documentation site builds with Sphinx (`dirhtml`, warnings fatal), MyST,
+  `sphinx-design`, and Furo styled with the `DESIGN.md` tokens in
+  `docs/_static/design-tokens.css` (checked by `tests/test_design_tokens.py`),
+  replacing MkDocs Material, `mkdocstrings`, and `mkdocs-llmstxt`. API reference
+  pages use Sphinx's native `autodoc`, `napoleon`, and `viewcode`, while
+  `scripts/build_llms.py` uses `griffe2md` and `docs/llms.toml` to emit
+  `llms.txt` and per-page `.../index.md` files during each build.
+
 ## [2.1.0] — 2026-12-27
 
 ### Changed
