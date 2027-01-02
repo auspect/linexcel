@@ -104,7 +104,7 @@ What this rests on in the product (`README.md`):
 - The standalone report of `linexcel analyze` (`src/linexcel/viewer.py`) and the
   investigation exported from the application (`src/linexcel/web_report.py`).
   They share the graph and `src/linexcel/assets/report.css`.
-- The documentation site: MkDocs Material, `docs/`, published at
+- The documentation site: Sphinx and Furo, `docs/`, published at
   https://auspect.github.io/linexcel/.
 - No marketing or landing page exists.
 

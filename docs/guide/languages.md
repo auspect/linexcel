@@ -49,15 +49,17 @@ The prompts are prose, one file per language, precisely so that translating
 them needs no Python: copy the `en/` directory, translate the three files,
 add the strings of the report.
 
-!!! note "Translation provenance"
+::::{admonition} Translation provenance
+:class: note
 
-    English and French were written by hand. The other seven languages, both the
-    interface strings *and* the AI system prompts, were produced with AI
-    assistance and have not been reviewed by native speakers.
+English and French were written by hand. The other seven languages, both the
+interface strings *and* the AI system prompts, were produced with AI
+assistance and have not been reviewed by native speakers.
 
-    This matters more for the prompts than for the interface: their wording
-    steers how the model writes each card, so an awkward phrasing degrades
-    output quality rather than just looking odd. Corrections are welcome.
-    Interface strings live in `linexcel.i18n` and `linexcel.report_strings`, and
-    prompts live under
-    `src/linexcel/assets/prompts/<language>/`.
+This matters more for the prompts than for the interface: their wording
+steers how the model writes each card, so an awkward phrasing degrades
+output quality rather than just looking odd. Corrections are welcome.
+Interface strings live in `linexcel.i18n` and `linexcel.report_strings`, and
+prompts live under
+`src/linexcel/assets/prompts/<language>/`.
+::::

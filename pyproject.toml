@@ -43,11 +43,12 @@ mcp = ["mcp>=2.3,<3", "anyio>=4.9,<5", "pydantic>=2.12,<3"]
 screenshots = ["playwright>=1.40", "pillow>=10"]
 tracing = ["opentelemetry-sdk>=1.39,<2", "opentelemetry-exporter-otlp-proto-http>=1.39,<2"]
 docs = [
-    "mkdocs>=1.6",
-    "mkdocs-material>=9.5",
-    "mkdocstrings[python]>=1.0.8",
+    "sphinx>=9.0,<10",
+    "myst-parser>=5.0,<6",
+    "sphinx-design>=0.8,<1",
+    "griffe2md>=1.5,<2",
     # It brings in soupsieve, whose security fixes (4.0) need Python 3.11.5.
-    "mkdocs-llmstxt>=0.5.1; python_full_version >= '3.11.5'",
+    "furo>=2025.12.19; python_full_version >= '3.11.5'",
 ]
 
 # The toolchain is a dependency group, not an extra: uv installs it on a plain

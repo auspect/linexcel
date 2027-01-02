@@ -1,14 +1,3 @@
-"""One set of colours for the application, the report and DESIGN.md.
-
-The application reads its tokens from `frontend/src/app.css`, the report of
-`linexcel analyze` from `src/linexcel/assets/report.css`, and both draw the
-graph with `frontend/src/flow.css`. Nothing shares the values at build time:
-these tests fail when a file states another value, when the graph reads a
-token one of its two pages does not define, when a stylesheet of the
-application writes a colour instead of naming a token, or when the template of
-the data view writes a colour that is not one of the application.
-"""
-
 import re
 from pathlib import Path
 
@@ -17,6 +6,7 @@ APP = ROOT / "frontend" / "src" / "app.css"
 FLOW = ROOT / "frontend" / "src" / "flow.css"
 LIBRARY = ROOT / "frontend" / "src" / "library-search.css"
 REPORT = ROOT / "src" / "linexcel" / "assets" / "report.css"
+DOCS = ROOT / "docs" / "_static" / "design-tokens.css"
 DATA_VIEW = ROOT / "src" / "linexcel" / "assets" / "datasette" / "base.html"
 DESIGN = ROOT / "DESIGN.md"
 
@@ -79,6 +69,14 @@ def test_the_report_and_the_application_give_a_token_the_same_value():
     }
 
 
+def test_the_docs_and_the_application_give_a_token_the_same_value():
+    app, docs = _root(APP), _root(DOCS)
+    design = _design_colours()
+    shared = sorted(set(app) & set(docs))
+    assert set(design) <= set(docs), sorted(set(design) - set(docs))
+    assert {name: docs[name] for name in shared} == {name: app[name] for name in shared}
+
+
 def test_the_graph_reads_only_tokens_that_both_of_its_pages_define():
     used = set(re.findall(r"var\(--([\w-]+)", _css(FLOW)))
     # Set by the graph library or by its own script, with a fallback where read.
@@ -106,7 +104,7 @@ def test_the_data_view_writes_only_colours_of_the_application():
 
 def test_a_stylesheet_of_the_application_names_a_token_for_each_colour():
     found = {}
-    for path in (APP, FLOW, LIBRARY):
+    for path in (APP, FLOW, LIBRARY, DOCS):
         text = _css(path)
         # Tokens are defined in `:root`; an icon is a picture, with its own strokes.
         text = re.sub(r":root\s*\{.*?\n\}", "", text, count=1, flags=re.DOTALL)

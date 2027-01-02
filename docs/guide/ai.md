@@ -292,12 +292,14 @@ billed regardless. The tally accumulates across every call made on the result;
 build a fresh `TokenUsage` and pass it as `usage=` to
 `aidoc.document_nodes()` if you need to scope it more finely.
 
-!!! warning "Tokens, not currency"
+::::{admonition} Tokens, not currency
+:class: warning
 
-    `TokenUsage` deliberately carries no price. Rates differ per provider,
-    model and region, and a table baked into the package would silently go
-    stale. Multiply by your own current rate, or run locally, where the rate
-    is zero.
+`TokenUsage` deliberately carries no price. Rates differ per provider,
+model and region, and a table baked into the package would silently go
+stale. Multiply by your own current rate, or run locally, where the rate
+is zero.
+::::
 
 ## Capping the bill
 
@@ -348,22 +350,24 @@ A budget already spent by earlier calls raises `AiDocError` rather than sending
 a request that would breach it. `token_budget=0`, or any non-positive value,
 raises `ValueError`; to send nothing at all, do not call `document()`.
 
-!!! tip "Estimating before you spend"
+::::{admonition} Estimating before you spend
+:class: tip
 
-    A dry run costs nothing: point `provider=` at a callable that records its
-    prompt and returns `""`. Empty documents are rejected, so this deliberately
-    raises `AiDocError` after processing the nodes. `result.token_usage` still
-    holds the estimated input cost of those calls.
+A dry run costs nothing: point `provider=` at a callable that records its
+prompt and returns `""`. Empty documents are rejected, so this deliberately
+raises `AiDocError` after processing the nodes. `result.token_usage` still
+holds the estimated input cost of those calls.
 
-    ```python
-    from linexcel.aidoc import AiDocError
+```python
+from linexcel.aidoc import AiDocError
 
-    try:
-        result.document(provider=lambda system, user, *, temperature=0.2: "")
-    except AiDocError:
-        pass  # Expected: an empty response is not valid documentation.
-    print(result.token_usage)  # ~ input cost of documenting this workbook
-    ```
+try:
+    result.document(provider=lambda system, user, *, temperature=0.2: "")
+except AiDocError:
+    pass  # Expected: an empty response is not valid documentation.
+print(result.token_usage)  # ~ input cost of documenting this workbook
+```
+::::
 
 Empty replies and responses that the endpoint marks as truncated or filtered
 are failures. Reported token usage from rejected replies remains counted toward

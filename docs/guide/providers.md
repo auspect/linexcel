@@ -23,56 +23,59 @@ uv add linexcel[ai]      # or: pip install "linexcel[ai]"
 
 Same two arguments every time; only the URL and the model name change.
 
-=== "Ollama (100% local)"
+::::{tab-set}
+:::{tab-item} Ollama (100% local)
 
-    Nothing leaves the machine and nothing is billed. The workbook, its values
-    and its comments stay on your disk.
+Nothing leaves the machine and nothing is billed. The workbook, its values
+and its comments stay on your disk.
 
-    ```python
-    docs = result.document(
-        base_url="http://localhost:11434/v1",
-        model="qwen3.8",
-    )
-    ```
+```python
+docs = result.document(
+    base_url="http://localhost:11434/v1",
+    model="qwen3.8",
+)
+```
 
-    No API key is needed; Ollama ignores the one the client sends.
+No API key is needed; Ollama ignores the one the client sends.
+:::
+:::{tab-item} OpenRouter
 
-=== "OpenRouter"
+One endpoint, many models. This is useful for comparing several against the same
+workbook without changing any code but the model string.
 
-    One endpoint, many models. This is useful for comparing several against the same
-    workbook without changing any code but the model string.
+```python
+docs = result.document(
+    base_url="https://openrouter.ai/api/v1",
+    model="<vendor>/<model>",
+    api_key="...",              # or set LINEXCEL_AI_API_KEY
+)
+```
+:::
+:::{tab-item} vLLM / LM Studio
 
-    ```python
-    docs = result.document(
-        base_url="https://openrouter.ai/api/v1",
-        model="<vendor>/<model>",
-        api_key="...",              # or set LINEXCEL_AI_API_KEY
-    )
-    ```
+A self-hosted server, local or on your own infrastructure.
 
-=== "vLLM / LM Studio"
+```python
+docs = result.document(
+    base_url="http://localhost:8000/v1",
+    model="<the model you served>",
+)
+```
+:::
+:::{tab-item} A vendor's own endpoint
 
-    A self-hosted server, local or on your own infrastructure.
+Most vendors expose an OpenAI-compatible URL alongside their native API;
+point `base_url=` at it and pass your key.
 
-    ```python
-    docs = result.document(
-        base_url="http://localhost:8000/v1",
-        model="<the model you served>",
-    )
-    ```
-
-=== "A vendor's own endpoint"
-
-    Most vendors expose an OpenAI-compatible URL alongside their native API;
-    point `base_url=` at it and pass your key.
-
-    ```python
-    docs = result.document(
-        base_url="https://api.<vendor>.example/v1",
-        model="<their model id>",
-        api_key="...",
-    )
-    ```
+```python
+docs = result.document(
+    base_url="https://api.<vendor>.example/v1",
+    model="<their model id>",
+    api_key="...",
+)
+```
+:::
+::::
 
 ### Environment variables
 
@@ -95,12 +98,14 @@ export LINEXCEL_AI_MODEL=qwen3.8
 docs = result.document()   # configured entirely by the environment
 ```
 
-!!! note "A model must always be named"
+::::{admonition} A model must always be named
+:class: note
 
-    `base_url=` without a model raises rather than falling back to one.
-    Endpoints do not agree on a default. `qwen3.8` means nothing to a hosted
-    API, and a hosted model id means nothing to Ollama, so linexcel does not
-    invent one.
+`base_url=` without a model raises rather than falling back to one.
+Endpoints do not agree on a default. `qwen3.8` means nothing to a hosted
+API, and a hosted model id means nothing to Ollama, so linexcel does not
+invent one.
+::::
 
 ## Model in the hostname, proxies and HTTPX
 
@@ -232,7 +237,6 @@ def my_llm(system_prompt: str, user_prompt: str, *, temperature: float = 0.2) ->
     # call whatever you like here
     return response_text
 
-
 docs = result.document(provider=my_llm)
 ```
 
@@ -242,7 +246,6 @@ alongside `generate`:
 
 ```python
 from linexcel.aidoc import TokenUsage
-
 
 class MyProvider:
     def generate(self, system_prompt, user_prompt, *, temperature=0.2, max_tokens=None):

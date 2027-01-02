@@ -59,6 +59,7 @@ validation_screenshots/
 
 # Docs build output
 site/
+.doctrees/
 
 graph.json
 frontend/node_modules/

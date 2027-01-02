@@ -1,14 +1,17 @@
 # Agent workflow proposals using linexcel
 
-!!! note "Installed skill for contributors"
-    Coding agents that change linexcel itself have one installed skill:
-    `.agents/skills/formualizer/SKILL.md`, with a Claude Code pointer in
-    `.claude/skills/formualizer/`. It makes the agent treat what it knows about
-    the formualizer engine as a hypothesis. It compares installed, locked and
-    published versions with
-    `uv run python .agents/skills/formualizer/scripts/inventory.py --online`,
-    probes behaviour on both versions, and lists the engine APIs that linexcel
-    never mentions.
+::::{admonition} Installed skill for contributors
+:class: note
+
+Coding agents that change linexcel itself have one installed skill:
+`.agents/skills/formualizer/SKILL.md`, with a Claude Code pointer in
+`.claude/skills/formualizer/`. It makes the agent treat what it knows about
+the formualizer engine as a hypothesis. It compares installed, locked and
+published versions with
+`uv run python .agents/skills/formualizer/scripts/inventory.py --online`,
+probes behaviour on both versions, and lists the engine APIs that linexcel
+never mentions.
+::::
 
 One skill is published for the users of linexcel: it answers questions about a
 workbook. [Install it](agent-skill.md) in your agent.

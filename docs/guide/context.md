@@ -55,36 +55,41 @@ Requires LibreOffice and Poppler's `pdftoppm`. Both are located on `PATH` or in
 their standard install directory, so the Windows and macOS installers work
 without any `PATH` setup:
 
-=== "Debian / Ubuntu"
+::::{tab-set}
+:::{tab-item} Debian / Ubuntu
 
-    ```bash
-    sudo apt install libreoffice-calc poppler-utils
-    ```
+```bash
+sudo apt install libreoffice-calc poppler-utils
+```
+:::
+:::{tab-item} Windows
 
-=== "Windows"
+```powershell
+winget install TheDocumentFoundation.LibreOffice
+winget install oschwartz10612.Poppler
+```
+:::
+:::{tab-item} macOS
 
-    ```powershell
-    winget install TheDocumentFoundation.LibreOffice
-    winget install oschwartz10612.Poppler
-    ```
-
-=== "macOS"
-
-    ```bash
-    brew install --cask libreoffice
-    brew install poppler
-    ```
+```bash
+brew install --cask libreoffice
+brew install poppler
+```
+:::
+::::
 
 LibreOffice runs headless with a throwaway user profile, so rendering works even
 while LibreOffice is open on the desktop, and never touches your own settings.
 
-!!! note "Screenshots are for readers first"
+::::{admonition} Screenshots are for readers first
+:class: note
 
-    The PNGs are embedded in the report for a human to look at, and the AI
-    overview never receives one: it is given the same facts in text form, read
-    deterministically from the file by `openpyxl`. So the overview describes the
-    sheets as they look even when no renderer is installed at all, and no vision
-    model is needed.
+The PNGs are embedded in the report for a human to look at, and the AI
+overview never receives one: it is given the same facts in text form, read
+deterministically from the file by `openpyxl`. So the overview describes the
+sheets as they look even when no renderer is installed at all, and no vision
+model is needed.
+::::
 
 ## Letting a model look at them
 
